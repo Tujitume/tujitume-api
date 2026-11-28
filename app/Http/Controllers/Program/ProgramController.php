@@ -599,6 +599,7 @@ class ProgramController extends Controller
             }
 
             $program->update($validated);
+            $this->syncFirstRoundWindow($program, $moments);
             if ($request->hasFile('cover_image')) {
                 app(\App\Service\Program\ProgramMedia::class)->storeCover($program, $request->file('cover_image'));
             } elseif ($request->boolean('remove_cover_image')) {
@@ -629,6 +630,8 @@ class ProgramController extends Controller
             ]);
 
         } catch (ValidationException $e) {
+            // A check after the save (Round 2's opening) can refuse it: nothing of this edit may stay
+            DB::rollBack();
             return response()->json(['message' => 'Validation failed.', 'errors' => $e->errors()], 422);
         } catch (\Exception $e) {
             DB::rollBack();
@@ -1215,6 +1218,41 @@ class ProgramController extends Controller
 
         return array_merge($validated, $moments, ['timezone' => $timezone]);
     }
+    /**
+     * The first round is the application window (it is created with the program's moments), and applicants and the
+     * program page go by the round. So a new opening or closing time saved on the program moves Round 1 too; without
+     * this the edit saved but nothing changed. A round already in review or finalized keeps its closing.
+     */
+    private function syncFirstRoundWindow(Program $program, array $moments): void
+    {
+        if ($moments === []) {
+            return;
+        }
+        $round = ProgramRound::where('program_id', $program->id)->where('round_number', 1)->first();
+        if (! $round) {
+            return;
+        }
+        $round->setRelation('program', $program);
+
+        if (isset($moments['application_opens_at']) && $program->opensAt()) {
+            $round->setWindowMoment('opens', $program->opensAt());
+        }
+        if (isset($moments['application_closes_at']) && $program->closesAt() && ! in_array($round->status, ['in_review', 'finalized'], true)) {
+            $closes = $program->closesAt();
+            $next = ProgramRound::where('program_id', $program->id)->where('round_number', 2)->first();
+            $nextOpens = $next?->opensAt();
+            if ($nextOpens && $nextOpens->lessThanOrEqualTo($closes)) {
+                throw ValidationException::withMessages([
+                    'application_closes_at' => ['Applications must close before Round 2 opens on ' . ProgramSchedule::describe($nextOpens, $next->scheduleTimezone()) . '.'],
+                ]);
+            }
+            $round->setWindowMoment('closes', $closes);
+        }
+        if ($round->isDirty()) {
+            $round->save();
+        }
+    }
+
     public function CreateApplicationRound($roundData, $questions, $program){
         // CREATE FIRST ROUND AUTOMATICALLY
         $round = ProgramRound::create([

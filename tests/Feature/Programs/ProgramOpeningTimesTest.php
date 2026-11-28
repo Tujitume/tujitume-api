@@ -193,3 +193,42 @@ describe('API output', function () {
             ->and(ProgramSchedule::timezone('Not/AZone'))->toBe('Africa/Nairobi');
     });
 });
+
+describe('Editing the program times moves Round 1', function () {
+    beforeEach(function () {
+        Carbon::setTestNow('2026-11-26 06:00:00');
+        $this->program->update(['status' => 'draft', 'timezone' => 'Africa/Nairobi', 'application_opens_at' => '2026-12-01T08:00:00+03:00', 'application_closes_at' => '2026-12-10T17:00:00+03:00']);
+        $this->round->update(['status' => 'draft', 'opens_at' => '2026-12-01T08:00:00+03:00', 'closes_at' => '2026-12-10T17:00:00+03:00']);
+    });
+
+    it('moves the first round when the program opening and closing times change', function () {
+        $this->actingAsOrgOwner()->postJson("/api/v1/programs/programs/{$this->program->id}", [
+            'application_opens_at' => '2026-12-01T10:30:00+03:00',
+            'application_closes_at' => '2026-12-10T21:15:00+03:00',
+        ] + ['timezone' => 'Africa/Nairobi'])->assertOk();
+
+        $round = $this->round->fresh();
+        expect($round->getRawOriginal('opens_at'))->toBe('2026-12-01 07:30:00')
+            ->and($round->getRawOriginal('closes_at'))->toBe('2026-12-10 18:15:00')
+            ->and($round->close_date->toDateString())->toBe('2026-12-10');
+    });
+
+    it('leaves the closing of a round already in review alone', function () {
+        $this->round->update(['status' => 'in_review']);
+
+        $this->actingAsOrgOwner()->postJson("/api/v1/programs/programs/{$this->program->id}", ['application_closes_at' => '2026-12-12T17:00:00+03:00'] + ['timezone' => 'Africa/Nairobi'])->assertOk();
+
+        expect($this->round->fresh()->getRawOriginal('closes_at'))->toBe('2026-12-10 14:00:00')
+            ->and($this->program->fresh()->getRawOriginal('application_closes_at'))->toBe('2026-12-12 14:00:00');
+    });
+
+    it('refuses a closing after Round 2 opens and keeps nothing of the edit', function () {
+        ProgramRound::factory()->create(['program_id' => $this->program->id, 'round_number' => 2, 'status' => 'draft', 'opens_at' => '2026-12-15T08:00:00+03:00', 'closes_at' => '2026-12-25T17:00:00+03:00']);
+
+        $this->actingAsOrgOwner()->postJson("/api/v1/programs/programs/{$this->program->id}", ['program_title' => 'Should not stick', 'application_closes_at' => '2026-12-16T17:00:00+03:00'] + ['timezone' => 'Africa/Nairobi'])
+            ->assertStatus(422)->assertJsonValidationErrors('application_closes_at');
+
+        expect($this->program->fresh()->program_title)->not->toBe('Should not stick')
+            ->and($this->round->fresh()->getRawOriginal('closes_at'))->toBe('2026-12-10 14:00:00');
+    });
+});
