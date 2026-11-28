@@ -62,6 +62,19 @@ class OwnerProgramListsTest extends ProgramTestCase
         $this->assertArrayHasKey('liked', $old->json('programs.0'));
     }
 
+    public function test_each_program_row_carries_its_round_1_status_for_the_not_open_flag(): void
+    {
+        $this->round->update(['status' => 'draft']);
+        \App\Models\Programs\Rounds\ProgramRound::factory()->create(['program_id' => $this->program->id, 'round_number' => 2, 'status' => 'published']);
+
+        $row = collect($this->actingAsOrgOwner()->getJson('/api/v1/programs/programs?page=1&per_page=50')->assertOk()->json('data.items'))
+            ->firstWhere('id', $this->program->id);
+
+        $this->assertCount(1, $row['rounds']);
+        $this->assertSame(1, (int) $row['rounds'][0]['round_number']);
+        $this->assertSame('draft', $row['rounds'][0]['status']['value'] ?? $row['rounds'][0]['status']);
+    }
+
     public function test_the_applications_overview_lists_on_the_server_and_keeps_the_old_response(): void
     {
         $this->makePrograms(14, ['status' => 'published']);

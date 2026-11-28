@@ -96,7 +96,9 @@ class ProgramController extends Controller
                     }
 
                     // The person's like and the owner (read for owner_website, and sent as before) in two queries, not two per program
-                    $query->with('owner')
+                    // Round 1 (its status and window) lets the table flag a program whose application round is not published yet
+                    $query->with(['owner', 'rounds' => fn ($q) => $q->where('round_number', 1)
+                            ->select(['id', 'program_id', 'round_number', 'status', 'open_date', 'close_date', 'opens_at', 'closes_at'])])
                         ->withExists(['liked as liked_by_me' => fn ($q) => $q->where('user_id', $user_id)]);
 
                     $list = OwnerProgramList::for($query, request());
