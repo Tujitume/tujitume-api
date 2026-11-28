@@ -104,6 +104,7 @@ class UserSettingController extends Controller
                 'currency'            => 'sometimes|string|max:10',
                 'timezone'            => 'sometimes|string|max:60',
                 'date_format'         => 'sometimes|string|max:20',
+                'time_format'         => 'sometimes|in:' . implode(',', UserSetting::TIME_FORMATS),
                 'supported_currencies'=> 'sometimes|nullable|array',
                 'supported_languages' => 'sometimes|nullable|array',
                 'profile_visibility'  => 'sometimes|in:public,private',

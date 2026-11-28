@@ -30,6 +30,9 @@ class UserSetting extends Model
 
     public const MODE_KEYS = ['light', 'dark', 'system'];
 
+    /** Settings > Time format: 24h (14:30) or 12h (2:30 PM). */
+    public const TIME_FORMATS = ['24h', '12h'];
+
     public const DEFAULTS = [
         'theme' => 'default',
         'mode' => 'system',
@@ -43,6 +46,7 @@ class UserSetting extends Model
         'timezone' => 'Africa/Nairobi', // a new row takes the device's zone instead, see defaults()
         'profile_visibility' => 'public',
         'date_format' => 'DD/MM/YYYY',
+        'time_format' => '24h',
         'supported_currencies' => null,
         'supported_languages' => null,
         'email_notifications' => true,
@@ -64,6 +68,7 @@ class UserSetting extends Model
         'timezone',
         'profile_visibility',
         'date_format',
+        'time_format',
         'supported_currencies',
         'supported_languages',
         'email_notifications',
