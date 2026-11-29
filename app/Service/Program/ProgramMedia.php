@@ -19,6 +19,19 @@ class ProgramMedia
     /** Validation rules for the cover upload (jpg, png or webp, up to 5 MB). */
     public const COVER_RULES = ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120'];
 
+    /**
+     * Messages for the cover rules. A file larger than PHP's upload_max_filesize never reaches the app: Laravel then only
+     * says "failed to upload", so say what really happened (and the limit this server has).
+     */
+    public static function coverMessages(): array
+    {
+        $limit = trim((string) ini_get('upload_max_filesize')) ?: '2M';
+
+        return [
+            'cover_image.uploaded' => "The cover image is larger than this server accepts ({$limit}B). Use a smaller picture or save it as JPG.",
+        ];
+    }
+
     private const VIDEO_HOSTS = [
         'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'youtube-nocookie.com', 'www.youtube-nocookie.com',
         'vimeo.com', 'www.vimeo.com', 'player.vimeo.com',

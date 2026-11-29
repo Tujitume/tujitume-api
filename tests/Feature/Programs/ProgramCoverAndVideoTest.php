@@ -29,6 +29,19 @@ class ProgramCoverAndVideoTest extends ProgramTestCase
         return $person;
     }
 
+    public function test_a_cover_larger_than_the_server_upload_limit_says_so(): void
+    {
+        // PHP refused the file (larger than upload_max_filesize): it never reaches the app as an upload
+        $tmp = tempnam(sys_get_temp_dir(), 'cover');
+        file_put_contents($tmp, 'x');
+        $tooBig = new UploadedFile($tmp, 'cover.png', 'image/png', UPLOAD_ERR_INI_SIZE, true);
+
+        $this->actingAsOrgOwner()->post($this->url('/cover'), ['cover_image' => $tooBig], ['Accept' => 'application/json'])
+            ->assertStatus(422)
+            ->assertJsonPath('errors.cover_image.0', fn ($message) => str_contains($message, 'larger than this server accepts'));
+        $this->assertNull($this->program->fresh()->cover_image);
+    }
+
     public function test_the_owner_uploads_replaces_and_removes_the_cover(): void
     {
         $this->actingAsOrgOwner()->post($this->url('/cover'), ['cover_image' => UploadedFile::fake()->image('cover.jpg', 1200, 600)], ['Accept' => 'application/json'])

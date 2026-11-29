@@ -26,7 +26,7 @@ class ProgramMediaController extends Controller
     {
         abort_unless(ProgramAccess::owns($program), 403, ProgramAccess::DENIED);
 
-        $request->validate(['cover_image' => array_merge(['required'], ProgramMedia::COVER_RULES)]);
+        $request->validate(['cover_image' => array_merge(['required'], ProgramMedia::COVER_RULES)], ProgramMedia::coverMessages());
 
         try {
             $this->media->storeCover($program, $request->file('cover_image'));
