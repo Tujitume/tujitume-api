@@ -15,18 +15,18 @@ class AiReviewDispatcher
     }
 
     /** Best effort and never part of the applicant's request failing: queue a review for an application that was just submitted. */
-    public static function safely(?ProgramApplication $application, bool $onlyIfSubmitted = false): void
+    public static function safely(?ProgramApplication $application, bool $onlyIfSubmitted = false, ?int $initiatedByUserId = null): void
     {
         try {
             if (! $application || ! config('ai_review.enabled')) return;
             if ($onlyIfSubmitted && ! in_array($application->fresh()->round_status, ProgramApplication::AI_REVIEWABLE_STATUSES, true)) return;
-            app(self::class)->dispatchFor($application->fresh());
+            app(self::class)->dispatchFor($application->fresh(), initiatedByUserId: $initiatedByUserId ?? auth()->id());
         } catch (\Throwable $e) {
             \Log::warning('AI review could not be queued', ['application_id' => $application?->id, 'class' => get_class($e)]);
         }
     }
 
-    public function dispatchFor(ProgramApplication $application, ?ProgramRound $round = null, bool $force = false, bool $run = true): ?ApplicationAiReview
+    public function dispatchFor(ProgramApplication $application, ?ProgramRound $round = null, bool $force = false, bool $run = true, ?int $initiatedByUserId = null): ?ApplicationAiReview
     {
         $round ??= $application->currentRound;
         if (! $round || ! $round->usesAi() || ! config('ai_review.enabled')) return null;
@@ -41,9 +41,10 @@ class AiReviewDispatcher
             ->where('input_hash', '!=', $hash)->where('status', '!=', ApplicationAiReview::STATUS_STALE)
             ->update(['status' => ApplicationAiReview::STATUS_STALE]);
 
+        $initiatedByUserId ??= auth()->id();
         $review = ApplicationAiReview::firstOrCreate(
             ['application_id' => $application->id, 'round_id' => $round->id, 'input_hash' => $hash],
-            ['program_id' => $round->program_id, 'mode' => $round->review_method, 'status' => ApplicationAiReview::STATUS_QUEUED, 'prompt_version' => config('ai_review.prompt_version'), 'initiated_by_user_id' => auth()->id()]
+            ['program_id' => $round->program_id, 'mode' => $round->review_method, 'status' => ApplicationAiReview::STATUS_QUEUED, 'prompt_version' => config('ai_review.prompt_version'), 'initiated_by_user_id' => $initiatedByUserId]
         );
 
         $busy = in_array($review->status, [ApplicationAiReview::STATUS_QUEUED, ApplicationAiReview::STATUS_EXTRACTING, ApplicationAiReview::STATUS_ANALYZING], true);
@@ -53,8 +54,8 @@ class AiReviewDispatcher
         if (! $review->wasRecentlyCreated && $force && ! $busy) {
             $review->update(['status' => ApplicationAiReview::STATUS_QUEUED, 'attempts' => 0, 'error' => null, 'completed_at' => null]);
         }
-        if (! $review->initiated_by_user_id && auth()->id()) {
-            $review->update(['initiated_by_user_id' => auth()->id()]);
+        if ($initiatedByUserId && ($review->wasRecentlyCreated || $force || ! $review->initiated_by_user_id)) {
+            $review->update(['initiated_by_user_id' => $initiatedByUserId]);
         }
 
         // Stopped by the program owner: the review waits (queued) and is started when they continue
@@ -71,7 +72,7 @@ class AiReviewDispatcher
             return $review;
         }
 
-        RunApplicationAiReviewJob::dispatch($review->id);
+        RunApplicationAiReviewJob::dispatch($review->id, $review->initiated_by_user_id);
 
         return $review;
     }

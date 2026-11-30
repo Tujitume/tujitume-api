@@ -269,7 +269,7 @@ class RoundQuestionController extends Controller
             DB::commit();
 
             // An answer changed after submission: the earlier AI review is stale, queue a new one
-            \App\Service\AiReview\AiReviewDispatcher::safely($application, true);
+            \App\Service\AiReview\AiReviewDispatcher::safely($application, true, $request->user()?->id);
 
             return response()->json([
                 'message' => 'Answer submitted successfully',

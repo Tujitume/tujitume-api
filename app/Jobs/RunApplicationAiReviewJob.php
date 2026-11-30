@@ -20,7 +20,7 @@ class RunApplicationAiReviewJob implements ShouldQueue, ShouldBeUnique
     public int $timeout = 240;
     public int $uniqueFor = 600;
 
-    public function __construct(public int $reviewId)
+    public function __construct(public int $reviewId, public ?int $initiatedByUserId = null)
     {
         $this->onQueue(config('ai_review.queue'));
     }
@@ -39,6 +39,10 @@ class RunApplicationAiReviewJob implements ShouldQueue, ShouldBeUnique
     {
         $review = ApplicationAiReview::find($this->reviewId);
         if (! $review || $review->isFinished() && $review->status !== ApplicationAiReview::STATUS_QUEUED) return;
+        if (! $review->initiated_by_user_id && $this->initiatedByUserId) {
+            $review->update(['initiated_by_user_id' => $this->initiatedByUserId]);
+            $review->refresh();
+        }
 
         // Stopped by the program owner after this job was queued: leave the review waiting; Continue starts it again
         if ($review->round?->ai_review_paused_at) return;

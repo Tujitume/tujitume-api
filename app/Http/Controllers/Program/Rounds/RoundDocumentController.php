@@ -108,7 +108,7 @@ class RoundDocumentController extends Controller
             DB::commit();
 
             // A document changed after submission: queue a fresh AI review (no-op for manual rounds)
-            \App\Service\AiReview\AiReviewDispatcher::safely(ProgramApplication::find($applicationId), true);
+            \App\Service\AiReview\AiReviewDispatcher::safely(ProgramApplication::find($applicationId), true, $request->user()?->id);
 
             return response()->json([
                 'message' => 'Document uploaded successfully',

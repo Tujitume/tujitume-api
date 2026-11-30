@@ -373,13 +373,14 @@ class AiReviewController extends Controller
             $round->forceFill(['ai_review_paused_at' => null])->save();
         }
         foreach ($reviews as $review) {
-            $review->update(['status' => 'queued', 'attempts' => 0, 'error' => null, 'started_at' => null, 'completed_at' => null]);
+            $review->update(['status' => 'queued', 'attempts' => 0, 'error' => null, 'started_at' => null, 'completed_at' => null,
+                'initiated_by_user_id' => auth()->id() ?: $review->initiated_by_user_id]);
         }
         if ($reviews->isNotEmpty()) {
             if (\App\Service\AiReview\BackgroundWork::needed()) {
                 \App\Service\AiReview\BackgroundWork::start($round);
             } else {
-                $reviews->each(fn ($review) => \App\Jobs\RunApplicationAiReviewJob::dispatch($review->id));
+                $reviews->each(fn ($review) => \App\Jobs\RunApplicationAiReviewJob::dispatch($review->id, $review->initiated_by_user_id));
             }
         }
         AiAudit::record('rerun_attention', $round->id, null, ['count' => $reviews->count()]);
@@ -434,6 +435,10 @@ class AiReviewController extends Controller
         // With a queue worker, the waiting reviews are queued and the worker takes them one by one. Without one (QUEUE_CONNECTION=sync) nothing
         // would ever pick them up, so a background command is started that works through the whole list by itself, one application after another.
         // Either way the page only has to ask once.
+        if (auth()->id()) {
+            ApplicationAiReview::where('round_id', $round->id)->where('status', 'queued')->whereNull('initiated_by_user_id')
+                ->update(['initiated_by_user_id' => auth()->id()]);
+        }
         $sync = config('queue.default') === 'sync';
         $limit = $sync ? 0 : 200;
         $started = 0;
@@ -447,13 +452,16 @@ class AiReviewController extends Controller
         } else {
             // 1. Reviews already waiting (the job is unique per review, so asking again never doubles the work)
             $stuckBefore = now()->subMinutes(2);
-            ApplicationAiReview::where('round_id', $round->id)->where('status', 'queued')->orderBy('updated_at')->orderBy('id')->limit($limit)->get(['id', 'updated_at'])
+            ApplicationAiReview::where('round_id', $round->id)->where('status', 'queued')->orderBy('updated_at')->orderBy('id')->limit($limit)->get(['id', 'updated_at', 'initiated_by_user_id'])
                 ->each(function ($review) use (&$started, $stuckBefore) {
                     // A review untouched for a couple of minutes may hold a leftover "one at a time" lock from a run that never finished
                     if ($review->updated_at->lt($stuckBefore)) {
                         \Illuminate\Support\Facades\Cache::lock('laravel_unique_job:'.\App\Jobs\RunApplicationAiReviewJob::class.'ai-review-'.$review->id)->forceRelease();
                     }
-                    \App\Jobs\RunApplicationAiReviewJob::dispatch($review->id);
+                    if (! $review->initiated_by_user_id && auth()->id()) {
+                        $review->update(['initiated_by_user_id' => auth()->id()]);
+                    }
+                    \App\Jobs\RunApplicationAiReviewJob::dispatch($review->id, $review->initiated_by_user_id);
                     $started++;
                 });
             // 2. Submitted applications that have no review at all yet

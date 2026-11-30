@@ -1882,7 +1882,7 @@ class ProgramRoundController extends Controller
             DB::commit();
 
             // AI-assisted / AI-only rounds: queue the review (a no-op for manual rounds)
-            \App\Service\AiReview\AiReviewDispatcher::safely($application);
+            \App\Service\AiReview\AiReviewDispatcher::safely($application, false, $request->user()?->id);
 
             // Thank the applicant, from the organization (best effort: never fails the submission)
             try {

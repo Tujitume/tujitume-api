@@ -2,6 +2,7 @@
 
 use App\Models\AiUsageLog;
 use App\Service\AiReview\AiReviewDispatcher;
+use Illuminate\Support\Facades\Bus;
 use Tests\Feature\Programs\AiReview\AiReviewTestCase;
 
 uses(AiReviewTestCase::class);
@@ -31,4 +32,17 @@ it('uses provider request IDs to avoid duplicate billing records and preserves t
     expect(AiUsageLog::count())->toBe(1)->and($again->id)->toBe($first->id)
         ->and($first->total_cost)->toBe('0.000435000000')
         ->and($first->pricing_snapshot['input_per_million'])->toBe('0.15');
+});
+
+it('persists an explicitly supplied submitter ID into the review and queued job without relying on ambient auth', function () {
+    $this->aiRound();
+    Bus::fake();
+
+    AiReviewDispatcher::safely($this->application, false, $this->orgUser->id);
+    $review = \App\Models\Programs\Ai\ApplicationAiReview::firstOrFail();
+
+    expect($review->initiated_by_user_id)->toBe($this->orgUser->id);
+    Bus::assertDispatched(\App\Jobs\RunApplicationAiReviewJob::class, fn ($job) =>
+        $job->reviewId === $review->id && $job->initiatedByUserId === $this->orgUser->id
+    );
 });
