@@ -42,6 +42,16 @@ class AiReviewsSweep extends Command
             $allReady = $submitted > 0 && $ready >= $submitted;
             $pending = max(0, $submitted - $ready);
 
+            // Commercial module seam: reviews paused for AI credits go back to the queue once credits are available again
+            if (app()->bound('commercial.ai_review_resume')) {
+                ApplicationAiReview::where('round_id', $round->id)->where('status', ApplicationAiReview::STATUS_PAUSED_CREDITS)->orderBy('updated_at')->limit(200)->get()
+                    ->each(function (ApplicationAiReview $review) {
+                        if (! app('commercial.ai_review_resume')($review)) return;
+                        $review->update(['status' => ApplicationAiReview::STATUS_QUEUED, 'error' => null]);
+                        if (! BackgroundWork::needed()) RunApplicationAiReviewJob::dispatch($review->id);
+                    });
+            }
+
             // 1. Carry on with whatever is waiting, whoever is (or is not) looking at the page
             if ($unreviewed + $queued > 0) {
                 if (BackgroundWork::needed()) {

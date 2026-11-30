@@ -61,6 +61,13 @@ class GoogleFormTypeGuesser
                     ['role' => 'user', 'content' => implode("\n", $lines)],
                 ],
             ]);
+        // Commercial module seam: metered as usage (non-billable import mapping); text length estimates tokens when none are returned
+        if (app()->bound('commercial.ai_task_meter')) {
+            app('commercial.ai_task_meter')(['operation' => 'google_form_types', 'user_id' => auth()->id(), 'provider' => 'amari', 'model' => config('services.amari.model'),
+                'status' => $response->successful() ? 'success' : 'failed', 'tokens_in' => (int) data_get($response->json(), 'usage.prompt_tokens', 0),
+                'tokens_out' => (int) data_get($response->json(), 'usage.completion_tokens', 0), 'text_chars' => mb_strlen($system) + mb_strlen(implode("\n", $lines)),
+                'request_id' => data_get($response->json(), 'id')]);
+        }
         if (! $response->successful()) {
             return [];
         }

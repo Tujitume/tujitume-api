@@ -28,6 +28,16 @@
 								</a>
 							</li>
 
+							{{-- Commercial module (pricing, proposals, contracts, credits, invoices); shown only while it is enabled --}}
+							@if(config('commercial.enabled') && \Illuminate\Support\Facades\Route::has('admin.commercial.console'))
+							<li class="{{ Request::is('admin/commercial*') ? 'active' : '' }}">
+								<a href="{{ route('admin.commercial.console') }}"><i class="fe fe-money"></i> <span>Commercial</span>
+									@php($openCommercialApprovals = \Illuminate\Support\Facades\Schema::hasTable('commercial_approvals') ? \Illuminate\Support\Facades\DB::table('commercial_approvals')->whereNull('decision')->count() : 0)
+									@if($openCommercialApprovals > 0)<span class="badge badge-pill badge-warning ml-1" title="Awaiting approval">{{ $openCommercialApprovals }}</span>@endif
+								</a>
+							</li>
+							@endif
+
 							<li class="{{ Request::is('admin/amari*') ? 'active' : '' }}">
 								<a href="{{ route('admin.amari.index') }}"><i class="fe fe-activity"></i> <span>Amari usage</span>
 									@php($amariLimitHits = \Illuminate\Support\Facades\Schema::hasTable('amari_usage_logs') ? \App\Models\Amari\AmariUsageLog::where('status', 'limited')->where('created_at', '>=', \App\Service\AI\AmariUsage::startOfToday())->distinct()->count(\Illuminate\Support\Facades\DB::raw('coalesce(cast(user_id as char), guest_key)')) : 0)

@@ -198,6 +198,8 @@ return [
         App\Providers\NotificationServiceProvider::class,
         App\Providers\MatchServiceProvider::class,
         App\Providers\AiListingServiceProvider::class,
+        // Commercial module (pricing, proposals, credits, metering, invoices); behind config('commercial.enabled'). Remove this line with the module.
+        App\Modules\Commercial\CommercialServiceProvider::class,
         //ConsoleTVs\Profanity\ProfanityServiceProvider::class,
     ])->toArray(),
 

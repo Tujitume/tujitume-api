@@ -1,0 +1,81 @@
+<?php
+
+namespace App\Modules\Commercial\Http\Controllers\Public;
+
+use App\Modules\Commercial\Documents\Pdf;
+use App\Modules\Commercial\Documents\ProposalPdf;
+use App\Modules\Commercial\Http\Controllers\Concerns\Responds;
+use App\Modules\Commercial\Models\Invoice;
+use App\Modules\Commercial\Models\Proposal;
+use App\Modules\Commercial\Pricing\ProposalBuilder;
+use App\Modules\Commercial\Pricing\ProposalService;
+use App\Modules\Commercial\Support\MoneyView;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Controller;
+
+/** Shareable proposal web view, click-to-accept, and signed temporary PDF downloads. */
+class PublicProposalController extends Controller
+{
+    use Responds;
+
+    public static function view(Proposal $p): array
+    {
+        return [
+            'number' => $p->number, 'version' => $p->version, 'status' => MoneyView::status('proposal', $p->status),
+            'organization_name' => $p->lead?->org_name, 'currency' => $p->currency, 'valid_until' => $p->valid_until?->toDateString(),
+            'can_accept' => $p->status === 'sent' && (! $p->valid_until || $p->valid_until->gte(now()->startOfDay())),
+            'accepted_at' => $p->accepted_at?->toIso8601String(), 'accepted_by' => $p->acceptance_meta['name'] ?? null,
+            'sections' => app(ProposalBuilder::class)->sections($p),
+            'pdf_url' => Pdf::signedUrl('proposal', $p->id),
+            'fx' => MoneyView::fx($p->fx_rate !== null ? (string) $p->fx_rate : null, $p->sent_at),
+        ];
+    }
+
+    public function show(string $token)
+    {
+        $p = $this->find($token);
+
+        return $p ? $this->ok('Proposal.', self::view($p)) : $this->fail('not_found', 'Proposal not found.', 404);
+    }
+
+    public function accept(Request $request, string $token, ProposalService $proposals)
+    {
+        $data = $request->validate(['name' => 'required|string|max:120', 'title' => 'nullable|string|max:120', 'email' => 'required|email|max:190', 'agree' => 'accepted']);
+        $p = $this->find($token);
+        if (! $p) return $this->fail('not_found', 'Proposal not found.', 404);
+        try {
+            $p = $proposals->accept($p, $data, $request->ip());
+        } catch (\DomainException $e) {
+            return $this->domain($e, 409);
+        }
+
+        return $this->ok('Thank you. Your acceptance is recorded.', self::view($p->fresh('lead')));
+    }
+
+    /** GET /api/v1/public/commercial/files/{type}/{id} (temporary signed URL only) */
+    public function download(Request $request, string $type, int $id)
+    {
+        if (! $request->hasValidSignature()) abort(403);
+        if ($type === 'proposal') {
+            $p = Proposal::findOrFail($id);
+            if (! $p->pdf_path || ! Pdf::disk()->exists($p->pdf_path)) app(ProposalPdf::class)->store($p);
+            $path = $p->fresh()->pdf_path;
+            $name = "{$p->number}-v{$p->version}.pdf";
+        } elseif ($type === 'invoice') {
+            $i = Invoice::findOrFail($id);
+            $path = app(\App\Modules\Commercial\Documents\InvoicePdf::class)->ensure($i);
+            $name = ($i->number ?: 'invoice').'.pdf';
+        } else {
+            abort(404);
+        }
+
+        return response(Pdf::disk()->get($path), 200, ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'inline; filename="'.$name.'"', 'Cache-Control' => 'private, no-store']);
+    }
+
+    private function find(string $token): ?Proposal
+    {
+        if (strlen($token) < 32) return null;
+
+        return Proposal::with('lead', 'lines')->where('share_token', $token)->whereIn('status', ['sent', 'accepted', 'expired'])->first();
+    }
+}

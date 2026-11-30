@@ -302,7 +302,7 @@ class PayStackController extends Controller
                     ->first();
                     $info=[ 'business_owner'=>$accepted_bids->business_id, 'manager'=>$owner->id];
                     $user['to'] = $customer->email;
-                    Mail::send('services.equip_release_request', $info, function($msg) use ($user){
+                    Mail::send('bids.equip_release_request', $info, function($msg) use ($user){
                          $msg->to($user['to']);
                          $msg->subject('Equipment release request!');
                     });

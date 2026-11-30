@@ -1,0 +1,180 @@
+<?php
+
+namespace App\Modules\Commercial\Notifications;
+
+use App\Models\Admin;
+use App\Models\Auth\User;
+use App\Modules\Commercial\Models\StaffPermission;
+use App\Service\Misc\AutomatedAccounts;
+use App\Service\Misc\ErrorLogService;
+use App\Service\Notification\EmailService;
+use App\Service\Notification\NotificationService;
+
+/**
+ * Commercial emails and bell notifications (D-010: module mailer on the existing EmailService + branded partials;
+ * ProgramNotificationService::getEventConfig is not edited). Customer messages carry only customer-facing text —
+ * never cost, factors, margins or provider data. Recipient guards match the platform's: generated test addresses,
+ * ended-trial addresses (@trial.invalid) and placeholder/imported users (no password) receive nothing.
+ */
+class CommercialNotifier
+{
+    public const CUSTOMER_EVENTS = [
+        'commercial.lead_received', 'commercial.credit_alert', 'commercial.credits_exhausted', 'commercial.continuation_requested', 'commercial.continuation_decided',
+        'commercial.bundle_purchased', 'commercial.invoice_issued', 'commercial.payment_received', 'commercial.pilot_discount_expiring',
+        'commercial.proposal_ready', 'commercial.ai_paused_deadline',
+    ];
+
+    public const INTERNAL_EVENTS = [
+        'commercial.new_lead', 'commercial.proposal_pending_approval', 'commercial.proposal_decided', 'commercial.pilot_review_due',
+        'commercial.metering_health', 'commercial.proposal_accepted', 'commercial.reconciliation_drift',
+    ];
+
+    /** @var array<int,array> sent messages (tests / health page) */
+    public static array $sent = [];
+
+    public function __construct(private EmailService $emailService = new EmailService())
+    {
+    }
+
+    /** @param iterable<User|string> $recipients users or email addresses */
+    public function customer(string $event, iterable $recipients, array $data = []): int
+    {
+        $config = $this->config($event, $data);
+        $n = 0;
+        foreach ($recipients as $r) {
+            $email = $r instanceof User ? $r->email : (string) $r;
+            if (! $this->deliverable($r, $email)) continue;
+            if ($r instanceof User) {
+                try {
+                    app(NotificationService::class)->create($r->id, $r->id, $config['title'], $config['action_url'] ?? null, 'commercial');
+                } catch (\Throwable $e) {
+                    // The email still goes out when the bell fails
+                }
+            }
+            $n += $this->mail($event, $email, $config, $r instanceof User ? ($r->first_name ?? $r->name ?? null) : null);
+        }
+
+        return $n;
+    }
+
+    public function internal(string $event, array $data = []): int
+    {
+        $config = $this->config($event, $data);
+        $emails = collect(config('commercial.intake.staff_notify_emails', []));
+        $managers = StaffPermission::whereIn('permission', $config['permissions'] ?? ['manage'])->pluck('admin_id');
+        $emails = $emails->merge(Admin::whereIn('id', $managers)->pluck('email'))->filter()->unique();
+        $n = 0;
+        foreach ($emails as $email) {
+            if (! $this->deliverable(null, $email)) continue;
+            $n += $this->mail($event, $email, $config, null);
+        }
+
+        return $n;
+    }
+
+    private function mail(string $event, string $email, array $config, ?string $firstName): int
+    {
+        self::$sent[] = ['event' => $event, 'email' => $email, 'subject' => $config['subject'], 'lines' => $config['lines']];
+        try {
+            $ok = $this->emailService->send($config['subject'], 'commercial.notice', [
+                'email_title' => $config['title'], 'first_name' => $firstName, 'lines' => $config['lines'],
+                'action_label' => $config['action_label'] ?? null, 'action_url' => $config['action_url'] ?? null,
+            ], $email);
+
+            return $ok ? 1 : 0;
+        } catch (\Throwable $e) {
+            ErrorLogService::report($e, ['area' => 'commercial.notify', 'event' => $event]);
+
+            return 0;
+        }
+    }
+
+    private function deliverable(mixed $recipient, ?string $email): bool
+    {
+        if (! $email || ! filter_var($email, FILTER_VALIDATE_EMAIL)) return false;
+        if (str_ends_with(strtolower($email), '@trial.invalid') || AutomatedAccounts::isEmail($email)) return false;
+        if ($recipient instanceof User && $recipient->getAttribute('password') === null) return false; // placeholder / imported
+
+        return true;
+    }
+
+    private function config(string $event, array $d): array
+    {
+        $front = rtrim((string) config('app.frontend_url'), '/');
+        $billing = $front.'/dashboard/billing';
+        $admin = rtrim((string) config('app.url'), '/').'/admin/commercial';
+        $v = fn ($k, $default = '') => e((string) ($d[$k] ?? $default));
+
+        return match ($event) {
+            'commercial.lead_received' => [
+                'subject' => 'Thank you for your interest in Tujitume', 'title' => ($d['source'] ?? '') === 'start_pilot' ? 'Your pilot request' : 'Your proposal request',
+                'lines' => [e((string) config('commercial.intake.auto_reply'))]],
+            'commercial.credit_alert' => [
+                'subject' => "You have used {$v('threshold')}% of your AI credits", 'title' => 'AI credit usage alert',
+                'lines' => ["Your organization has used {$v('percent_used')}% of this period's AI credits ({$v('used')} of {$v('total')}).",
+                    (int) ($d['threshold'] ?? 0) >= 100 ? 'AI actions may pause until more credits are added, depending on your settings.' : 'You can buy a prepaid bundle or review your controls in Billing & AI usage.'],
+                'action_label' => 'Open Billing & AI usage', 'action_url' => $billing],
+            'commercial.credits_exhausted' => [
+                'subject' => 'Your AI credits are used up', 'title' => 'AI credits used up',
+                'lines' => ['Your organization has used all available AI credits for this period.', $v('behaviour', 'AI actions are paused until credits are added.')],
+                'action_label' => 'Add credits', 'action_url' => $billing],
+            'commercial.continuation_requested' => [
+                'subject' => 'Approval needed: continue AI usage', 'title' => 'Your approval is needed',
+                'lines' => ['AI credits are used up, so AI actions are paused.', 'As account administrator you can approve a prepaid bundle or a limited pay-as-you-go continuation, or decline.'],
+                'action_label' => 'Review the request', 'action_url' => $billing.'?tab=requests'],
+            'commercial.continuation_decided' => [
+                'subject' => 'AI usage request '.$v('decision'), 'title' => 'AI usage request '.$v('decision'),
+                'lines' => [$v('summary', 'The request was decided.')], 'action_label' => 'Open Billing & AI usage', 'action_url' => $billing],
+            'commercial.bundle_purchased' => [
+                'subject' => 'Credits added: '.$v('credits').' credits', 'title' => 'Credits added',
+                'lines' => [$v('credits').' prepaid credits were added to your organization'.(isset($d['expires']) ? ', valid until '.$v('expires') : '').'.'],
+                'action_label' => 'View credits', 'action_url' => $billing.'?tab=credits'],
+            'commercial.invoice_issued' => [
+                'subject' => 'Invoice '.$v('number').' from Tujitume', 'title' => 'New invoice',
+                'lines' => ['Invoice '.$v('number').' for '.$v('total').' ('.$v('total_kes').') is due on '.$v('due_date').'.', 'You can pay it with M-Pesa in Billing & AI usage.'],
+                'action_label' => 'View invoice', 'action_url' => $billing.'?tab=invoices'],
+            'commercial.payment_received' => [
+                'subject' => 'Payment received for '.$v('number'), 'title' => 'Payment received',
+                'lines' => ['We received '.$v('amount').' for invoice '.$v('number').'. Thank you.'],
+                'action_label' => 'View invoices', 'action_url' => $billing.'?tab=invoices'],
+            'commercial.pilot_discount_expiring' => [
+                'subject' => 'Your pilot price ends on '.$v('expiry'), 'title' => 'Pilot price ending',
+                'lines' => ['Your pilot subscription price of '.$v('pilot').' ends on '.$v('expiry').'.', 'From then on the normal price of '.$v('normal').' applies.'],
+                'action_label' => 'Open Billing & AI usage', 'action_url' => $billing],
+            'commercial.proposal_ready' => [
+                'subject' => 'Your Tujitume proposal '.$v('number'), 'title' => 'Your proposal is ready',
+                'lines' => ['Thank you for your time. Your tailored proposal covers implementation, the subscription, included AI credits and options for additional usage.', 'It is valid until '.$v('valid_until').'.'],
+                'action_label' => 'View the proposal', 'action_url' => $d['url'] ?? $front],
+            'commercial.ai_paused_deadline' => [
+                'subject' => 'AI review paused in '.$v('round_name'), 'title' => 'AI review paused: credits exhausted',
+                'lines' => ['AI review in '.$v('round_name').' is paused because AI credits are used up. The review period ends on '.$v('review_end').'.', 'Applications are waiting, not failed: they continue automatically when credits are added.'],
+                'action_label' => 'Add credits', 'action_url' => $billing],
+            'commercial.new_lead' => ['permissions' => ['manage'],
+                'subject' => 'New lead: '.$v('org_name').' ('.$v('source').')', 'title' => 'New commercial lead',
+                'lines' => [$v('org_name').' — '.$v('contact_name').' ('.$v('contact_email').')','Reference '.$v('reference').'. No price has been quoted.'],
+                'action_label' => 'Open lead', 'action_url' => $admin.'#/leads/'.$v('id')],
+            'commercial.proposal_pending_approval' => ['permissions' => ['approve'],
+                'subject' => 'Proposal awaiting approval: '.$v('number'), 'title' => 'Proposal awaiting approval',
+                'lines' => ['Proposal '.$v('number').' v'.$v('version').' for '.$v('org_name').' needs a decision.', $v('violations', '0').' guardrail item(s) need review.'],
+                'action_label' => 'Open approvals', 'action_url' => $admin.'#/approvals'],
+            'commercial.proposal_decided' => [
+                'subject' => 'Proposal '.$v('number').' '.$v('decision'), 'title' => 'Proposal '.$v('decision'),
+                'lines' => [$v('comment', '—')], 'action_label' => 'Open proposal', 'action_url' => $admin.'#/proposals/'.$v('id')],
+            'commercial.proposal_accepted' => [
+                'subject' => 'Proposal accepted: '.$v('number'), 'title' => 'Proposal accepted',
+                'lines' => [$v('name').' accepted proposal '.$v('number').' for '.$v('org_name').'. Create the contract and complete the launch checklist.'],
+                'action_label' => 'Open proposal', 'action_url' => $admin.'#/proposals/'.$v('id')],
+            'commercial.pilot_review_due' => [
+                'subject' => 'Pilot review due: '.$v('org_name'), 'title' => 'Pilot review due',
+                'lines' => ['The pilot review for '.$v('org_name').' is due on '.$v('due_at').'. The review report is ready in the console.'],
+                'action_label' => 'Open pilot review', 'action_url' => $admin.'#/contracts/'.$v('contract_id')],
+            'commercial.metering_health' => ['permissions' => ['manage', 'finance'],
+                'subject' => 'Metering needs attention', 'title' => 'Metering health',
+                'lines' => [$v('summary')], 'action_label' => 'Open metering health', 'action_url' => $admin.'#/health'],
+            'commercial.reconciliation_drift' => ['permissions' => ['finance'],
+                'subject' => 'Credit ledger drift detected', 'title' => 'Ledger reconciliation',
+                'lines' => [$v('summary')], 'action_label' => 'Open metering health', 'action_url' => $admin.'#/health'],
+            default => throw new \InvalidArgumentException("Unknown commercial event {$event}"),
+        };
+    }
+}

@@ -1,0 +1,116 @@
+<?php
+
+use App\Modules\Commercial\Credits\ContinuationService;
+use App\Modules\Commercial\Credits\CreditGate;
+use App\Modules\Commercial\Credits\CreditLedger;
+use App\Modules\Commercial\Models\ContinuationRequest;
+use App\Modules\Commercial\Models\OrgFlag;
+use App\Modules\Commercial\Money\Credits;
+use Tests\Feature\Commercial\CommercialTestCase;
+
+uses(CommercialTestCase::class);
+
+beforeEach(function () {
+    $this->activePolicy();
+    $this->activeRateCard(); // 2 credits per review
+    $this->gate = app(CreditGate::class);
+    $this->org = $this->organization->id;
+});
+
+function cmDrain($test, $contract): void
+{
+    app(CreditLedger::class)->consume($contract, Credits::of(app(CreditLedger::class)->balance($contract)->available), 'drain:'.uniqid());
+}
+
+it('has enforcement off by default: always allows and reserves nothing (shadow)', function () {
+    config(['commercial.enforcement' => env('COMMERCIAL_ENFORCEMENT', 'off')]);
+    expect(config('commercial.enforcement'))->toBe('off');
+    $c = $this->activeContract();
+    cmDrain($this, $c);
+
+    $d = $this->gate->authorize($this->org, 'application_review', 1, ['reference_key' => 'k1']);
+    expect($d->allowed())->toBeTrue()->and($d->shadow)->toBeTrue()->and($d->reservationId)->toBeNull();
+});
+
+it('lets organizations without a contract through and meters in shadow (Q-UNCONTRACTED)', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $d = $this->gate->authorize($this->org, 'application_review', 1);
+    expect($d->allowed())->toBeTrue()->and($d->shadow)->toBeTrue();
+});
+
+it('reserves prepaid credits when available under enforcement', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $c = $this->activeContract();
+    $d = $this->gate->authorize($this->org, 'application_review', 1, ['reference_key' => 'k2']);
+
+    expect($d->allowed())->toBeTrue()->and($d->chargeBasis)->toBe('prepaid')
+        ->and(app(CreditLedger::class)->balance($c)->reserved)->toBe('2.0000');
+});
+
+it('hard_stop pauses when credits run out', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $c = $this->activeContract(['control_mode' => 'hard_stop']);
+    cmDrain($this, $c);
+
+    $d = $this->gate->authorize($this->org, 'application_review', 1);
+    expect($d->decision)->toBe('pause')->and($d->reason)->toBe('credits_exhausted');
+});
+
+it('admin_approval opens exactly one continuation request and waits; a PAYG continuation then allows usage up to the approved amount', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $c = $this->activeContract(['control_mode' => 'admin_approval']);
+    cmDrain($this, $c);
+
+    expect($this->gate->authorize($this->org, 'application_review', 1)->decision)->toBe('pending_approval');
+    expect($this->gate->authorize($this->org, 'application_review', 1)->decision)->toBe('pending_approval');
+    expect(ContinuationRequest::where('contract_id', $c->id)->where('status', 'open')->count())->toBe(1);
+
+    $req = ContinuationRequest::where('contract_id', $c->id)->first();
+    // approve PAYG up to USD 4.50 = 4 credits at 1.125
+    app(ContinuationService::class)->approve($req, $this->orgUser, 'payg_continuation', null, 450, 7);
+    $first = $this->gate->authorize($this->org, 'application_review', 1, ['reference_key' => 'p1']);
+    expect($first->allowed())->toBeTrue()->and($first->chargeBasis)->toBe('payg');
+    app(CreditLedger::class)->consume($c, Credits::of('2'), 'p1:use', 'p1');
+    app(ContinuationService::class)->recordPaygUse($c, Credits::of('2'));
+    app(CreditLedger::class)->consume($c, Credits::of('2'), 'p2:use', null, true);
+    app(ContinuationService::class)->recordPaygUse($c, Credits::of('2'));
+
+    // 4 credits used = USD 4.50; one more review (2 credits) would exceed the approved amount
+    expect($this->gate->authorize($this->org, 'application_review', 1)->allowed())->toBeFalse();
+});
+
+it('capped_payg continues at the PAYG rate until the monthly cap, then pauses', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $c = $this->activeContract(['control_mode' => 'capped_payg', 'monthly_cap_minor' => 500]); // USD 5.00 cap
+    cmDrain($this, $c);
+
+    $ok = $this->gate->authorize($this->org, 'application_review', 1, ['reference_key' => 'c1']);
+    expect($ok->chargeBasis)->toBe('payg');
+    app(CreditLedger::class)->consume($c, Credits::of('4'), 'c1:use', 'c1'); // 4 × 1.125 = 4.50
+    $paused = $this->gate->authorize($this->org, 'application_review', 1);
+    expect($paused->decision)->toBe('pause')->and($paused->reason)->toBe('monthly_cap_reached');
+});
+
+it('warn mode never pauses', function () {
+    config(['commercial.enforcement' => 'warn']);
+    $c = $this->activeContract(['control_mode' => 'hard_stop']);
+    cmDrain($this, $c);
+    $d = $this->gate->authorize($this->org, 'application_review', 1);
+
+    expect($d->allowed())->toBeTrue()->and($d->warning)->toBe('credits_exhausted');
+});
+
+it('enforces per organization through an override flag only', function () {
+    $c = $this->activeContract(['control_mode' => 'hard_stop']);
+    cmDrain($this, $c);
+    expect($this->gate->authorize($this->org, 'application_review', 1)->allowed())->toBeTrue();
+
+    OrgFlag::create(['organization_id' => $this->org, 'enforcement' => 'enforce']);
+    expect($this->gate->authorize($this->org, 'application_review', 1)->allowed())->toBeFalse();
+});
+
+it('pauses a suspended contract under enforcement', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $this->activeContract(['status' => 'suspended']);
+    expect($this->gate->authorize($this->org, 'application_review', 1)->reason)->toBe('contract_suspended');
+});

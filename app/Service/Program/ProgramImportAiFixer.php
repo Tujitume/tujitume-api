@@ -172,6 +172,11 @@ TXT;
 
         $this->dropped = 0;
         $response = $client->complete(new LlmRequest($messages, $schema, (int) ($cfg['max_output_tokens'] ?? 3000)));
+        // Commercial module seam: metered as usage (non-billable import mapping); never affects the answer
+        if (app()->bound('commercial.ai_task_meter')) {
+            app('commercial.ai_task_meter')(['operation' => 'import_ai_fix', 'user_id' => auth()->id(), 'provider' => 'import_ai', 'model' => $response->model,
+                'tokens_in' => $response->tokensIn, 'tokens_out' => $response->tokensOut, 'request_id' => $response->requestId]);
+        }
 
         $tables = collect($problems)->pluck('table', 'key');
         $cellsOf = collect($problems)->mapWithKeys(fn ($p) => [$p['key'] => $p['cells'] ?? []]);

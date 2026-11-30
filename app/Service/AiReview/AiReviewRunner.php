@@ -20,8 +20,24 @@ class AiReviewRunner
     ) {
     }
 
+    /** What the current run did, for usage metering (Commercial module seam); null until a run really starts. */
+    private ?array $metered = null;
+
     /** @return array{release:?int} seconds to wait before running again, or null when finished */
     public function run(ApplicationAiReview $review): array
+    {
+        $this->metered = null;
+        $result = $this->process($review);
+        // Commercial module seam: one usage event per run (never fails the review; the hook swallows its own errors)
+        if ($this->metered !== null && app()->bound('commercial.ai_review_meter')) {
+            $fresh = $review->fresh();
+            app('commercial.ai_review_meter')($fresh, $this->metered + ['status' => $fresh->status]);
+        }
+
+        return $result;
+    }
+
+    private function process(ApplicationAiReview $review): array
     {
         $review->loadMissing(['application', 'round.program.owner']);
         $application = $review->application;
@@ -41,12 +57,22 @@ class AiReviewRunner
 
         $review->update(['status' => ApplicationAiReview::STATUS_EXTRACTING, 'started_at' => now(), 'attempts' => $review->attempts + 1]);
 
+        // Commercial module seam: AI credits pre-flight. Out of credits means waiting (paused_credits), never failed; the
+        // attempt is given back and the review resumes by itself when credits arrive (PausedWork / ai-reviews:sweep).
+        if (app()->bound('commercial.ai_review_gate') && ($pause = app('commercial.ai_review_gate')($review))) {
+            $review->update(['status' => ApplicationAiReview::STATUS_PAUSED_CREDITS, 'error' => $pause['pause'], 'attempts' => max(0, $review->attempts - 1)]);
+
+            return ['release' => null];
+        }
+        $this->metered = ['ai_called' => false, 'documents' => []];
+
         // 1. Extract documents locally, 2. deterministic checks (always saved, even if AI fails)
         try {
             $input = $this->inputs->build($application, $round);
         } catch (\Throwable $e) {
             return $this->fail($review, 'Application content could not be prepared.');
         }
+        $this->metered['documents'] = array_map(fn ($d) => array_intersect_key($d, array_flip(['file_hash', 'method', 'status', 'page_count'])), $input['documents'] ?? []);
         $deterministic = $this->checker->check($round, $input);
         $notes = ['notes' => $input['notes'], 'documents' => array_map(fn ($d) => ['label' => $d['label'], 'status' => $d['status'], 'method' => $d['method'], 'pages' => $d['page_count']], $input['documents']), 'issues' => $input['extraction_issues']];
         $review->update([
@@ -56,6 +82,7 @@ class AiReviewRunner
 
         // 3. AI analysis
         $withScores = true;
+        $this->metered['ai_called'] = true;
         try {
             $out = $this->analyzer->analyze($review, $round, $program, $input, $withScores);
         } catch (AiUnavailableException $e) {

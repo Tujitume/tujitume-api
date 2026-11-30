@@ -12,3 +12,4 @@ These pages describe the current backend contracts for frontend integration. Pro
 | Messages, contacts, meetings and notification reads | [Communication](communication/README.md) |
 | LIPR and wallet payment route changes | [Payments](payments/README.md) |
 | Service listing creation | [Services](services/README.md) |
+| Pricing, proposals, AI credits, billing and M-Pesa invoice payments | [Commercial](Commercial/README.md) |

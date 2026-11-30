@@ -18,6 +18,8 @@ class ApplicationAiReview extends Model
     public const STATUS_FAILED = 'failed';
     public const STATUS_NEEDS_ATTENTION = 'needs_attention';
     public const STATUS_STALE = 'stale';
+    /** Waiting for AI credits (Commercial module). Not finished and not failed: it resumes when credits arrive. */
+    public const STATUS_PAUSED_CREDITS = 'paused_credits';
 
     protected $guarded = [];
 

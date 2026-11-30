@@ -33,6 +33,9 @@ class SubscriptionAccess
     /** The organisation's (or person's) plan is running: not expired, not switched off */
     public static function active(User $user): bool
     {
+        // An organisation on an active commercial (pilot) contract has its plan through the contract (Commercial module seam)
+        if (app()->bound('commercial.contract_access') && app('commercial.contract_access')($user)) return true;
+
         return BusinessSubscriptions::where('investor_id', SubscriptionHolder::idFor($user))
             ->where('active', 1)
             ->where('expire_date', '>', now())

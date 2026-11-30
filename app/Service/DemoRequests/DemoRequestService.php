@@ -64,6 +64,9 @@ class DemoRequestService
         $this->mailer->received($request);
         $this->mailer->teamNotice($request);
 
+        // Commercial module seam: "Start a Pilot" / "Request a Proposal" requests also open a lead in the pricing pipeline
+        if (app()->bound('commercial.lead_from_demo')) app('commercial.lead_from_demo')($request);
+
         return $request;
     }
 

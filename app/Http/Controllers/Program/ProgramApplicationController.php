@@ -540,11 +540,7 @@ class ProgramApplicationController extends Controller
             }
 
             // AI-assisted / AI-only rounds: queue the review (a no-op for manual rounds)
-<<<<<<< Updated upstream
-            if (! $knockedOut) \App\Service\AiReview\AiReviewDispatcher::safely($application);
-=======
-            \App\Service\AiReview\AiReviewDispatcher::safely($application, false, Auth::id());
->>>>>>> Stashed changes
+            if (! $knockedOut) \App\Service\AiReview\AiReviewDispatcher::safely($application, false, Auth::id());
 
             // E M A I L
             // The route is public (guests can apply), so the signed-in applicant comes from the token, not the web guard

@@ -9,6 +9,7 @@
         "aws/aws-sdk-php": "^3.258",
         "beyondcode/laravel-websockets": "^1.14",
         "consoletvs/profanity": "^3.5",
+        "dompdf/dompdf": "^3.0",
         "guzzlehttp/guzzle": "^7.2",
         "guzzlehttp/psr7": "^2.0",
         "intervention/image": "^3.11",
