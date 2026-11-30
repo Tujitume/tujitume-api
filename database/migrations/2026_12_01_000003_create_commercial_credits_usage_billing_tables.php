@@ -10,8 +10,23 @@ use Illuminate\Support\Facades\Schema;
  */
 return new class extends Migration
 {
+    private const TABLES = ['commercial_credit_allotments', 'commercial_credit_ledger', 'commercial_balances', 'commercial_credit_reservations',
+        'commercial_usage_events', 'commercial_cost_allocations', 'commercial_period_closes', 'commercial_continuation_requests',
+        'commercial_invoices', 'commercial_invoice_lines', 'commercial_payments', 'commercial_fx_rates', 'commercial_alerts_sent',
+        'commercial_number_sequences', 'commercial_metering_failures', 'commercial_audit_logs'];
+
     public function up(): void
     {
+        // MySQL cannot roll back CREATE TABLE: a run that failed part way left some of these tables behind without
+        // recording the migration. They are new and empty, so they are dropped and rebuilt; never when one holds data.
+        foreach (self::TABLES as $table) {
+            if (! Schema::hasTable($table)) continue;
+            if (\Illuminate\Support\Facades\DB::table($table)->exists()) {
+                throw new \RuntimeException("{$table} already exists and contains data; not recreating it. Check the database before migrating.");
+            }
+            Schema::drop($table);
+        }
+
         Schema::create('commercial_credit_allotments', function (Blueprint $t) {
             $t->id();
             $t->unsignedBigInteger('organization_id')->index();
@@ -122,7 +137,8 @@ return new class extends Migration
             $t->bigInteger('amount_micros');
             $t->json('driver_values')->nullable();
             $t->timestamps();
-            $t->unique(['organization_id', 'period', 'component']);
+            // Explicit name: the default one is 67 characters, over MySQL's 64-character identifier limit
+            $t->unique(['organization_id', 'period', 'component'], 'commercial_cost_alloc_org_period_component_unique');
         });
 
         Schema::create('commercial_period_closes', function (Blueprint $t) {
