@@ -176,9 +176,21 @@ class ProposalAdminController extends Controller
             'credit_terms.validity_days' => 'nullable|integer|min:1|max:3650', 'credit_terms.rollover' => 'nullable|boolean', 'credit_terms.usage_period' => 'nullable|in:monthly,quarterly,annual',
             'pilot_start' => 'nullable|date', 'pilot_end' => 'nullable|date', 'valid_until' => 'nullable|date', 'review_after_days' => 'nullable|integer|min:60|max:90',
             'content' => 'nullable|array', 'commitment' => 'nullable|array', 'ai' => 'nullable|array',
+            'subscription.support_hours_per_month' => 'nullable|array', 'subscription.support_hours_per_month.*.role' => 'required|string',
+            'subscription.support_hours_per_month.*.hours' => ['required', 'regex:/^\d{1,6}(\.\d{1,2})?$/'],
+            'subscription.drivers' => 'nullable|array', 'subscription.drivers.*' => ['nullable', 'regex:/^\d{1,12}(\.\d{1,4})?$/'],
+            'subscription.platform_driver_totals.*' => ['nullable', 'regex:/^\d{1,12}(\.\d{1,4})?$/'],
+            'cost_components.*' => ['nullable', 'regex:/^\d{1,12}(\.\d{1,6})?$/'],
+            'ai.scenarios' => 'nullable|array', 'ai.scenarios.*' => 'nullable|array', 'ai.scenarios.*.*' => ['nullable', 'regex:/^\d{1,12}(\.\d{1,4})?$/'],
         ]);
 
-        return $request->except(['lead_id']);
+        // JSON decimals (10.5) arrive as PHP floats; the money classes accept exact strings only
+        $input = $request->except(['lead_id']);
+        array_walk_recursive($input, function (&$v) {
+            if (is_float($v)) $v = rtrim(rtrim(sprintf('%.6F', $v), '0'), '.');
+        });
+
+        return $input;
     }
 
     private function row(Proposal $p): array

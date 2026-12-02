@@ -42,12 +42,12 @@ final class Micros
     {
         $places = Money::DECIMALS[$currency] ?? 2;
 
-        return Money::minor(Dec::toInt(Dec::div(Dec::mul($this->value, bcpow('10', (string) $places)), self::PER_UNIT)), $currency);
+        return Money::minor(Dec::toInt(Dec::div(Dec::mul($this->value, Bc::pow10($places)), self::PER_UNIT)), $currency);
     }
 
     public static function fromMoney(Money $m): self
     {
-        return new self(Dec::toInt(Dec::div(Dec::mul($m->minor, self::PER_UNIT), bcpow('10', (string) $m->decimals()))));
+        return new self(Dec::toInt(Dec::div(Dec::mul($m->minor, self::PER_UNIT), Bc::pow10($m->decimals()))));
     }
 
     public function isZero(): bool { return $this->value === 0; }

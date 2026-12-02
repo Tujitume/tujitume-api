@@ -36,18 +36,18 @@ final class Dec
         return self::of(is_int($v) ? $v : (string) $v);
     }
 
-    public static function add(int|string $a, int|string $b, int $scale = self::SCALE): string { return bcadd(self::of($a), self::of($b), $scale); }
-    public static function sub(int|string $a, int|string $b, int $scale = self::SCALE): string { return bcsub(self::of($a), self::of($b), $scale); }
-    public static function mul(int|string $a, int|string $b, int $scale = self::SCALE): string { return bcmul(self::of($a), self::of($b), $scale); }
+    public static function add(int|string $a, int|string $b, int $scale = self::SCALE): string { return Bc::add(self::of($a), self::of($b), $scale); }
+    public static function sub(int|string $a, int|string $b, int $scale = self::SCALE): string { return Bc::sub(self::of($a), self::of($b), $scale); }
+    public static function mul(int|string $a, int|string $b, int $scale = self::SCALE): string { return Bc::mul(self::of($a), self::of($b), $scale); }
 
     public static function div(int|string $a, int|string $b, int $scale = self::SCALE): string
     {
-        if (bccomp(self::of($b), '0', self::SCALE) === 0) throw new InvalidArgumentException('Division by zero.');
+        if (Bc::comp(self::of($b), '0', self::SCALE) === 0) throw new InvalidArgumentException('Division by zero.');
 
-        return bcdiv(self::of($a), self::of($b), $scale);
+        return Bc::div(self::of($a), self::of($b), $scale);
     }
 
-    public static function cmp(int|string $a, int|string $b): int { return bccomp(self::of($a), self::of($b), self::SCALE); }
+    public static function cmp(int|string $a, int|string $b): int { return Bc::comp(self::of($a), self::of($b), self::SCALE); }
     public static function isZero(int|string $a): bool { return self::cmp($a, 0) === 0; }
     public static function isNegative(int|string $a): bool { return self::cmp($a, 0) < 0; }
     public static function max(int|string $a, int|string $b): string { return self::cmp($a, $b) >= 0 ? self::of($a) : self::of($b); }
@@ -60,8 +60,8 @@ final class Dec
         $neg = str_starts_with($v, '-');
         $abs = $neg ? substr($v, 1) : $v;
         $half = '0.'.str_repeat('0', $places).'5';
-        $rounded = bcadd($abs, $half, $places);
-        if ($neg && bccomp($rounded, '0', $places) !== 0) $rounded = '-'.$rounded;
+        $rounded = Bc::add($abs, $half, $places);
+        if ($neg && Bc::comp($rounded, '0', $places) !== 0) $rounded = '-'.$rounded;
 
         return $rounded;
     }
@@ -76,8 +76,8 @@ final class Dec
     public static function ceilInt(int|string $v): int
     {
         $v = self::of($v);
-        $floor = bcadd($v, '0', 0);
-        if (self::cmp($v, $floor) > 0) $floor = bcadd($floor, '1', 0);
+        $floor = Bc::add($v, '0', 0);
+        if (self::cmp($v, $floor) > 0) $floor = Bc::add($floor, '1', 0);
 
         return (int) $floor;
     }

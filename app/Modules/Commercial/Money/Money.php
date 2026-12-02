@@ -29,14 +29,14 @@ final class Money implements JsonSerializable
     {
         $places = self::DECIMALS[strtoupper($currency)] ?? 2;
 
-        return self::minor(Dec::toInt(Dec::mul($amount, bcpow('10', (string) $places))), $currency);
+        return self::minor(Dec::toInt(Dec::mul($amount, Bc::pow10($places))), $currency);
     }
 
     public function decimals(): int { return self::DECIMALS[$this->currency]; }
 
     public function toDecimal(): string
     {
-        return Dec::div($this->minor, bcpow('10', (string) $this->decimals()), $this->decimals());
+        return Dec::div($this->minor, Bc::pow10($this->decimals()), $this->decimals());
     }
 
     public function add(Money $o): self { $this->same($o); return new self($this->minor + $o->minor, $this->currency); }
