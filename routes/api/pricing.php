@@ -76,6 +76,8 @@ Route::middleware(['web', 'commercial.enabled'])->prefix('api/v1/commercial/admi
         Route::get('leads/{lead}', [LeadAdminController::class, 'show'])->whereNumber('lead');
         Route::patch('leads/{lead}', [LeadAdminController::class, 'update'])->whereNumber('lead');
         Route::post('leads/{lead}/scopes', [LeadAdminController::class, 'storeScope'])->whereNumber('lead');
+        Route::post('leads/{lead}/invite', [LeadAdminController::class, 'invite'])->whereNumber('lead')->middleware('throttle:10,1');
+        Route::get('organizations', [LeadAdminController::class, 'organizations']);
         Route::get('time-entries', [LeadAdminController::class, 'timeEntries']);
         Route::post('time-entries', [LeadAdminController::class, 'storeTimeEntry']);
         Route::patch('time-entries/{entry}', [LeadAdminController::class, 'updateTimeEntry'])->whereNumber('entry');

@@ -73,7 +73,13 @@ class PaymentRecorder
         $admins = $invoice->organization_id ? OrgAccess::accountAdmins((int) $invoice->organization_id) : collect();
         app(CommercialNotifier::class)->customer('commercial.payment_received', $admins, ['number' => $invoice->number, 'amount' => Money::minor((int) $payment->amount_minor, $payment->currency)->format()]);
 
-        if ($invoice->status !== 'paid' || ! $invoice->bundle_option_id) return;
+        if ($invoice->status !== 'paid') return;
+        // AI paused for the overdue invoice continues (the gate decides again)
+        if (! $invoice->bundle_option_id) {
+            if ($invoice->organization_id) app(PausedWork::class)->resume((int) $invoice->organization_id);
+
+            return;
+        }
         $option = BundleOption::find($invoice->bundle_option_id);
         $contract = Contract::find($invoice->contract_id);
         if (! $option || ! $contract) return;

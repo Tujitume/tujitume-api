@@ -131,7 +131,7 @@ class DemoRequestMailer
     }
 
     /** The one-time link to /auth/create/program. */
-    public function registrationInvite(string $email, ?string $name, string $inviteLink, \DateTimeInterface $expiresAt, ?DemoRequest $r = null): bool
+    public function registrationInvite(string $email, ?string $name, string $inviteLink, \DateTimeInterface $expiresAt, ?DemoRequest $r = null, bool $hasAgreement = false): bool
     {
         $first = $name ? (preg_split('/\s+/', trim($name))[0] ?? $name) : null;
         $expires = $r ? $r->onRequesterClock($expiresAt) : \Carbon\Carbon::instance($expiresAt)->format('D j M Y, H:i').' (UTC)';
@@ -140,8 +140,11 @@ class DemoRequestMailer
             'title' => 'Set up your workspace',
             'greeting' => $first ? 'Hi '.$first.',' : 'Hello,',
             'paragraphs' => [
-                'You have been invited to create your organization\'s Tujitume account and workspace.',
-                'The link below is personal: it only works for '.$email.' and only once. After you create the account you will choose a subscription plan and pay, and then your workspace opens.',
+                $hasAgreement ? 'Thank you for accepting our proposal. The next step is to create your organization\'s Tujitume account and workspace.'
+                    : 'You have been invited to create your organization\'s Tujitume account and workspace.',
+                'The link below is personal: it only works for '.$email.' and only once. '.($hasAgreement
+                    ? 'You do not need to choose a subscription plan: your plan is the one in the proposal you accepted, and our team activates it after you register.'
+                    : 'After you create the account you will choose a subscription plan and pay, and then your workspace opens.'),
             ],
             'details' => ['Link valid until' => $expires],
             'button_href' => $inviteLink,

@@ -114,3 +114,27 @@ it('pauses a suspended contract under enforcement', function () {
     $this->activeContract(['status' => 'suspended']);
     expect($this->gate->authorize($this->org, 'application_review', 1)->reason)->toBe('contract_suspended');
 });
+
+it('pauses AI while an invoice is overdue and continues once it is paid; bundles and enforcement off never pause', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $c = $this->activeContract(['control_mode' => 'hard_stop']);
+    $builder = app(\App\Modules\Commercial\Billing\InvoiceBuilder::class);
+    $invoice = $builder->manual($c, [['description' => 'Subscription', 'unit_price_minor' => 20000]], null);
+    $try = fn (string $k) => $this->gate->authorize($this->org, 'application_review', 1, ['reference_key' => $k]);
+
+    $invoice->update(['due_date' => now()->toDateString()]);
+    expect($try('o1')->allowed())->toBeTrue(); // still payable today
+    $invoice->update(['due_date' => now()->subDay()->toDateString()]);
+    expect($try('o2')->reason)->toBe('invoice_overdue')->and($this->gate->pauseState($this->org)['reason'])->toBe('invoice_overdue');
+
+    config(['commercial.enforcement' => 'warn']);
+    expect($try('o3')->allowed())->toBeTrue()->and($try('o4')->warning)->toBe('invoice_overdue');
+    config(['commercial.enforcement' => 'off']);
+    expect($try('o5')->allowed())->toBeTrue();
+
+    config(['commercial.enforcement' => 'enforce']);
+    app(\App\Modules\Commercial\Billing\PaymentRecorder::class)->recordManual($invoice->fresh(), 20000, 'bank', 'TX', 1);
+    expect($try('o6')->allowed())->toBeTrue()->and($this->gate->pauseState($this->org)['paused'])->toBeFalse();
+    \Illuminate\Support\Facades\DB::table('commercial_invoices')->where('id', $invoice->id)->update(['kind' => 'bundle', 'status' => 'overdue', 'amount_paid_minor' => 0]);
+    expect($try('o7')->allowed())->toBeTrue();
+});

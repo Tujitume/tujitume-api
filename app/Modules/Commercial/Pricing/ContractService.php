@@ -6,6 +6,8 @@ use App\Models\Organizations\Organization;
 use App\Modules\Commercial\Billing\InvoiceBuilder;
 use App\Modules\Commercial\Credits\AllotmentService;
 use App\Modules\Commercial\Credits\PausedWork;
+use App\Modules\Commercial\Models\Allotment;
+use App\Modules\Commercial\Models\Balance;
 use App\Modules\Commercial\Models\BundleOption;
 use App\Modules\Commercial\Models\Contract;
 use App\Modules\Commercial\Models\PilotReview;
@@ -45,9 +47,11 @@ class ContractService
         $policy = PricingPolicy::forCalculator($proposal->policy_id);
         $card = $proposal->rate_card_id ? RateCard::find($proposal->rate_card_id) : RateCard::where('status', 'active')->orderByDesc('version')->first();
 
-        return DB::transaction(function () use ($proposal, $data, $adminId, $sub, $impl, $start, $policy, $card) {
+        $organizationId = $data['organization_id'] ?? $proposal->organization_id ?? app(CustomerAccount::class)->organizationFor($proposal->lead)?->id;
+
+        return DB::transaction(function () use ($proposal, $data, $adminId, $sub, $impl, $start, $policy, $card, $organizationId) {
             $contract = Contract::create([
-                'organization_id' => $data['organization_id'] ?? $proposal->organization_id, 'proposal_id' => $proposal->id, 'lead_id' => $proposal->lead_id,
+                'organization_id' => $organizationId, 'proposal_id' => $proposal->id, 'lead_id' => $proposal->lead_id,
                 'plan_code' => 'custom', 'status' => 'pending', 'start_date' => $start->toDateString(),
                 'end_date' => $data['end_date'] ?? $proposal->pilot_end?->toDateString(), 'pilot_end_date' => $proposal->pilot_end?->toDateString(),
                 'billing_period' => $proposal->billing_period, 'subscription_minor' => (int) ($sub?->normal_price_minor ?? 0),
@@ -84,8 +88,9 @@ class ContractService
                 && ($contract->control_mode !== 'capped_payg' || (int) $contract->monthly_cap_minor > 0)],
             ['key' => 'billing_contact', 'label' => 'Billing contact set', 'ok' => (bool) ($contract->billing_contact_user_id || $contract->billing_email)],
             ['key' => 'organization_linked', 'label' => 'Organization linked', 'ok' => (bool) ($contract->organization_id && Organization::whereKey($contract->organization_id)->exists())],
-            ['key' => 'rate_card_pinned', 'label' => 'Credit rate card version pinned', 'ok' => (bool) $contract->rate_card_id],
+            ['key' => 'rate_card_pinned', 'label' => 'Credit rate card version pinned', 'ok' => $contract->rate_card_id || RateCard::where('status', 'active')->exists()],
             ['key' => 'credit_terms', 'label' => 'Credit validity and rollover set', 'ok' => ! empty($terms['validity_days']) && array_key_exists('rollover', $terms)],
+            ['key' => 'dates_valid', 'label' => 'End date is after the start date', 'ok' => ! $contract->end_date || $contract->end_date->gt($contract->start_date)],
             ['key' => 'no_other_active_contract', 'label' => 'No other active contract for this organization', 'ok' => ! Contract::where('organization_id', $contract->organization_id)
                 ->where('status', 'active')->where('id', '!=', $contract->id)->exists()],
         ];
@@ -98,6 +103,11 @@ class ContractService
         if ($missing) throw new ProposalBlocked('launch_checklist_incomplete', array_map(fn ($i) => ['code' => $i['key'], 'severity' => 'block', 'message' => $i['label']], $missing));
 
         DB::transaction(function () use ($contract, $adminId) {
+            // A contract created before any rate card was active is pinned to the active one now
+            if (! $contract->rate_card_id) {
+                $card = RateCard::where('status', 'active')->orderByDesc('version')->firstOrFail();
+                $contract->update(['rate_card_id' => $card->id, 'rate_card_version' => $card->version]);
+            }
             $months = InvoiceBuilder::PERIOD_MONTHS[$contract->billing_period] ?? 1;
             $contract->update(['status' => 'active', 'launched_at' => now(), 'launched_by' => $adminId,
                 'next_invoice_date' => Carbon::parse($contract->start_date)->addMonthsNoOverflow($months)->toDateString()]);
@@ -129,9 +139,24 @@ class ContractService
     {
         $allowed = array_intersect_key($data, array_flip(['billing_contact_user_id', 'billing_email', 'end_date', 'review_due_at', 'organization_id', 'credit_terms']));
         if (isset($allowed['credit_terms'])) $allowed['credit_terms'] = array_merge($contract->credit_terms ?? [], $allowed['credit_terms']);
+        // Credits, invoices and usage belong to the organization from launch (or the first credits) on
+        if (array_key_exists('organization_id', $allowed) && (int) $allowed['organization_id'] !== (int) $contract->organization_id
+            && ($contract->status !== 'pending' || Allotment::where('contract_id', $contract->id)->exists())) {
+            throw new \DomainException('organization_locked');
+        }
+        if (! empty($allowed['end_date'])) {
+            $end = Carbon::parse($allowed['end_date']);
+            if ($end->lte($contract->start_date)) throw new \DomainException('end_before_start');
+            // The pilot end follows the contract end while both are the same date
+            if ($contract->pilot_end_date && $contract->end_date && $contract->pilot_end_date->isSameDay($contract->end_date)) $allowed['pilot_end_date'] = $end->toDateString();
+        }
         $before = $contract->only(array_keys($allowed));
         $contract->update($allowed);
+        // Viewing a pending contract opens its (empty) balance row: a changed organization replaces it
+        if ($contract->wasChanged('organization_id')) Balance::where('contract_id', $contract->id)->delete();
         Audit::record('contract.updated', $contract, $before, $contract->only(array_keys($allowed)));
+        // A corrected end date may open the current period's included credits (idempotent per period)
+        if ($contract->status === 'active' && $contract->wasChanged('end_date')) $this->allotments->allotIncluded($contract, Carbon::parse($contract->start_date)->max(now()));
         if (isset($data['control_mode'])) $this->updateControls($contract, $data['control_mode'], $data['monthly_cap_minor'] ?? null);
 
         return $contract->fresh();

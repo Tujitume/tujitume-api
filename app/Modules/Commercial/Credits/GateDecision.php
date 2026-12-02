@@ -45,6 +45,7 @@ final class GateDecision
             'pending_approval' => 'AI actions are paused because your AI credits are used up. An administrator can approve more credits in Billing & AI usage.',
             'monthly_cap_reached' => 'AI actions are paused because this month\'s pay-as-you-go spending cap is reached.',
             'contract_suspended' => 'AI actions are paused because your Tujitume contract is suspended.',
+            'invoice_overdue' => 'AI actions are paused because an invoice is overdue. Pay it in Billing & AI usage to continue.',
             default => null,
         };
     }

@@ -32,12 +32,15 @@ class ContractAdminController extends Controller
     public function show(int $contract, ContractService $contracts)
     {
         $c = Contract::with('organization:id,name', 'bundleOptions', 'allotments')->findOrFail($contract);
-        $balance = app(CreditLedger::class)->balance($c);
+        // No credits before an organization is linked (every credit record belongs to one)
+        $balance = $c->organization_id ? app(CreditLedger::class)->balance($c)
+            : new \App\Modules\Commercial\Models\Balance(['contract_id' => $c->id, 'available' => '0', 'reserved' => '0', 'payg_credits' => '0']);
 
         return $this->ok('Contract.', $this->row($c) + [
             'detail' => $c->toArray(), 'checklist' => $contracts->checklist($c), 'balance' => $balance->toArray(),
             'usage' => $c->status === 'active' ? app(ThresholdAlerts::class)->usage($c) : null,
             'pilot_review' => PilotReview::where('contract_id', $c->id)->first(),
+            'customer' => app(\App\Modules\Commercial\Pricing\CustomerAccount::class)->summary(\App\Modules\Commercial\Models\Lead::find($c->lead_id)),
         ]);
     }
 
@@ -126,6 +129,7 @@ class ContractAdminController extends Controller
         $data = $request->validate(['source' => 'required|in:goodwill,adjustment', 'credits' => ['required', 'regex:/^-?\d{1,12}(\.\d{1,4})?$/'],
             'reason' => 'required|string|max:1000', 'expires_at' => 'nullable|date|after:today']);
         if ($data['source'] === 'goodwill' && str_starts_with($data['credits'], '-')) return $this->fail('validation_failed', 'Goodwill credits must be positive.', 422);
+        if (! Contract::findOrFail($contract)->organization_id) return $this->domain(new \DomainException('organization_not_linked'), 422);
 
         return $this->ok('Adjustment requested; another approver must approve it.', $approvals->requestAdjustment(Contract::findOrFail($contract), $data['source'], $data['credits'],
             $data['reason'], $data['expires_at'] ?? null, (int) $request->user('admin')->id), 201);

@@ -22,6 +22,7 @@ use App\Modules\Commercial\Support\OrgAccess;
  *       admin_approval  one open continuation request + pause, until a bundle or a limited PAYG continuation
  *       capped_payg     allow at the PAYG rate until the monthly cap, then pause (monthly_cap_reached)
  *       auto_recharge   not offered (no stored payment method); behaves as hard_stop
+ *   overdue invoice (not a bundle) → paused until it is paid, whatever the control and the credits left
  *   no active contract → Q-UNCONTRACTED: allow, meter in shadow
  */
 class CreditGate
@@ -45,6 +46,10 @@ class CreditGate
         if ($contract->status === 'suspended') {
             return $mode === 'enforce' ? GateDecision::pause('contract_suspended', $contract->id) : GateDecision::allow('none', warning: 'contract_suspended', contractId: $contract->id);
         }
+        if ($contract->hasOverdueInvoice()) {
+            if ($mode === 'enforce') return GateDecision::pause('invoice_overdue', $contract->id);
+            $overdue = 'invoice_overdue';
+        }
 
         $credits = $this->rateCards->credits($contract, $actionType, $estimatedUnits);
         if (! $credits->isPositive()) return GateDecision::allow('none', contractId: $contract->id);
@@ -52,7 +57,7 @@ class CreditGate
         $policy = PricingPolicy::forContract($contract);
         $key = (string) ($context['reference_key'] ?? ('gate:'.$actionType.':'.uniqid('', true)));
         $reservation = $this->ledger->reserve($contract, $key, $actionType, $credits, $policy->reservationTtlMinutes());
-        if ($reservation) return GateDecision::allow('prepaid', $reservation->id, $key, contractId: $contract->id);
+        if ($reservation) return GateDecision::allow('prepaid', $reservation->id, $key, warning: $overdue ?? null, contractId: $contract->id);
 
         // Not enough prepaid credits
         $decision = $this->exhausted($contract, $policy, $credits, $key);
@@ -124,6 +129,11 @@ class CreditGate
         if (! $contract || OrgAccess::enforcement($organizationId) !== 'enforce' || OrgAccess::isInternal($organizationId)) return $none;
         if ($contract->status === 'suspended') {
             $d = GateDecision::pause('contract_suspended');
+
+            return ['paused' => true, 'reason' => $d->reason, 'message' => $d->message()];
+        }
+        if ($contract->hasOverdueInvoice()) {
+            $d = GateDecision::pause('invoice_overdue');
 
             return ['paused' => true, 'reason' => $d->reason, 'message' => $d->message()];
         }

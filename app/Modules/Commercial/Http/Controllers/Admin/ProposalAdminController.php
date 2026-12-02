@@ -174,7 +174,7 @@ class ProposalAdminController extends Controller
             'custom_development' => 'nullable|array', 'integrations' => 'nullable|array', 'concessions' => 'nullable|array',
             'concessions.*.expires_at' => 'nullable|date', 'cost_components' => 'nullable|array', 'credit_terms' => 'nullable|array',
             'credit_terms.validity_days' => 'nullable|integer|min:1|max:3650', 'credit_terms.rollover' => 'nullable|boolean', 'credit_terms.usage_period' => 'nullable|in:monthly,quarterly,annual',
-            'pilot_start' => 'nullable|date', 'pilot_end' => 'nullable|date', 'valid_until' => 'nullable|date', 'review_after_days' => 'nullable|integer|min:60|max:90',
+            'pilot_start' => 'nullable|date', 'pilot_end' => ['nullable', 'date', ...($request->filled('pilot_start') ? ['after:pilot_start'] : [])], 'valid_until' => 'nullable|date', 'review_after_days' => 'nullable|integer|min:60|max:90',
             'content' => 'nullable|array', 'commitment' => 'nullable|array', 'ai' => 'nullable|array',
             'subscription.support_hours_per_month' => 'nullable|array', 'subscription.support_hours_per_month.*.role' => 'required|string',
             'subscription.support_hours_per_month.*.hours' => ['required', 'regex:/^\d{1,6}(\.\d{1,2})?$/'],

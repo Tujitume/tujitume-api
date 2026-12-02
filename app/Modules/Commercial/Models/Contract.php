@@ -46,6 +46,13 @@ class Contract extends Model
         return $this->subscriptionMinorOn($date) !== (int) $this->subscription_minor;
     }
 
+    /** An unpaid invoice past its due date (bundles are optional purchases and never count). */
+    public function hasOverdueInvoice(): bool
+    {
+        return Invoice::where('contract_id', $this->id)->whereIn('status', ['issued', 'overdue'])->where('kind', '!=', 'bundle')
+            ->whereDate('due_date', '<', now()->toDateString())->whereColumn('amount_paid_minor', '<', 'total_minor')->exists();
+    }
+
     public function includedCreditsPerPeriod(): string
     {
         return (string) ($this->credit_terms['included_credits_per_period'] ?? '0');

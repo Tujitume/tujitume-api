@@ -180,7 +180,9 @@ class ProposalService
         $proposal->update(['status' => 'accepted', 'accepted_at' => now(), 'acceptance_meta' => $meta]);
         Audit::record('proposal.accepted', $proposal, ['status' => 'sent'], ['acceptance' => $meta], $staffId ? ['admin', $staffId] : ['system', null]);
         $this->leads->advance($proposal->lead, 'accepted');
-        app(CommercialNotifier::class)->internal('commercial.proposal_accepted', ['number' => $proposal->number, 'name' => $meta['name'], 'org_name' => $proposal->lead?->org_name, 'id' => $proposal->id]);
+        // The customer registers their organization next; the contract is linked to it
+        $signUp = $proposal->lead ? app(CustomerAccount::class)->inviteOnAcceptance($proposal->lead) : '';
+        app(CommercialNotifier::class)->internal('commercial.proposal_accepted', ['sign_up' => $signUp, 'number' => $proposal->number, 'name' => $meta['name'], 'org_name' => $proposal->lead?->org_name, 'id' => $proposal->id]);
 
         return $proposal->fresh();
     }

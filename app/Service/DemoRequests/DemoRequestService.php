@@ -190,7 +190,7 @@ class DemoRequestService
      * "Give full access" in the admin: emails the requester a one-time link to /auth/create/program. Sending again
      * replaces the earlier link.
      */
-    public function grantFullAccess(DemoRequest $r, ?int $adminId = null): ProgramRegistrationInvite
+    public function grantFullAccess(DemoRequest $r, ?int $adminId = null, bool $hasAgreement = false): ProgramRegistrationInvite
     {
         if (! in_array($r->status, [...DemoRequest::TRIAL_STATUSES, DemoRequest::STATUS_PENDING, DemoRequest::STATUS_PROPOSAL_SENT], true)) {
             throw new \RuntimeException('Full access can only be given to an open request.');
@@ -204,8 +204,8 @@ class DemoRequestService
                 ? DemoRequest::STATUS_FULL_ACCESS_REQUESTED : $r->status,
         ]);
 
-        $this->mailer->registrationInvite($r->email, $r->name, ProgramRegistrationInvite::urlFor($token), $invite->expires_at, $r);
-        if (! $adminId) {
+        $this->mailer->registrationInvite($r->email, $r->name, ProgramRegistrationInvite::urlFor($token), $invite->expires_at, $r, $hasAgreement);
+        if (! $adminId && ! $hasAgreement) {
             $this->mailer->teamNoticeFullAccess($r);
         }
 
@@ -213,10 +213,10 @@ class DemoRequestService
     }
 
     /** An invite for any email address, from the admin (not tied to a request). */
-    public function inviteEmail(string $email, ?string $name, int $adminId): ProgramRegistrationInvite
+    public function inviteEmail(string $email, ?string $name, ?int $adminId, bool $hasAgreement = false): ProgramRegistrationInvite
     {
         [$invite, $token] = ProgramRegistrationInvite::issue($email, $name, null, $adminId);
-        $this->mailer->registrationInvite($invite->email, $name, ProgramRegistrationInvite::urlFor($token), $invite->expires_at);
+        $this->mailer->registrationInvite($invite->email, $name, ProgramRegistrationInvite::urlFor($token), $invite->expires_at, null, $hasAgreement);
 
         return $invite;
     }

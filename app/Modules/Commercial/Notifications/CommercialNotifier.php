@@ -77,6 +77,8 @@ class CommercialNotifier
         self::$sent[] = ['event' => $event, 'email' => $email, 'subject' => $config['subject'], 'lines' => $config['lines']];
         try {
             $ok = $this->emailService->send($config['subject'], 'commercial.notice', [
+                // These come from Tujitume (the seller), not from the recipient's own organization
+                'brand' => \App\Service\Notification\EmailBrand::defaults(),
                 'email_title' => $config['title'], 'first_name' => $firstName, 'lines' => $config['lines'],
                 'action_label' => $config['action_label'] ?? null, 'action_url' => $config['action_url'] ?? null,
             ], $email);
@@ -162,7 +164,7 @@ class CommercialNotifier
                 'lines' => [$v('comment', '—')], 'action_label' => 'Open proposal', 'action_url' => $admin.'#/proposals/'.$v('id')],
             'commercial.proposal_accepted' => [
                 'subject' => 'Proposal accepted: '.$v('number'), 'title' => 'Proposal accepted',
-                'lines' => [$v('name').' accepted proposal '.$v('number').' for '.$v('org_name').'. Create the contract and complete the launch checklist.'],
+                'lines' => [$v('name').' accepted proposal '.$v('number').' for '.$v('org_name').'. Create the contract and complete the launch checklist. '.$v('sign_up')],
                 'action_label' => 'Open proposal', 'action_url' => $admin.'#/proposals/'.$v('id')],
             'commercial.pilot_review_due' => [
                 'subject' => 'Pilot review due: '.$v('org_name'), 'title' => 'Pilot review due',

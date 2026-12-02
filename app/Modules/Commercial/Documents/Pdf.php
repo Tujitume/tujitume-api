@@ -15,12 +15,28 @@ class Pdf
         $options = new Options();
         $options->set('isRemoteEnabled', false);
         $options->set('defaultFont', 'DejaVu Sans');
-        $pdf = new Dompdf($options);
-        $pdf->loadHtml(view($view, $data)->render());
-        $pdf->setPaper('A4');
-        $pdf->render();
+        // Font metrics cache outside vendor/, which the web user may not be able to write
+        $cache = storage_path('framework/cache/dompdf');
+        if (is_dir($cache) || @mkdir($cache, 0775, true)) $options->set('fontCache', $cache);
+        $html = view($view, $data)->render();
 
-        return (string) $pdf->output();
+        // Without ext-mbstring its polyfill raises iconv notices while a font's display name is read (harmless for the
+        // document), and Laravel would turn them into exceptions. Everything else still reaches the normal handler.
+        $previous = set_error_handler(function (int $no, string $message, string $file = '', int $line = 0) use (&$previous) {
+            if (str_starts_with($message, 'iconv')) return true;
+
+            return $previous ? $previous($no, $message, $file, $line) : false;
+        });
+        try {
+            $pdf = new Dompdf($options);
+            $pdf->loadHtml($html);
+            $pdf->setPaper('A4');
+            $pdf->render();
+
+            return (string) $pdf->output();
+        } finally {
+            restore_error_handler();
+        }
     }
 
     public static function disk()

@@ -2,9 +2,12 @@
 
 namespace App\Modules\Commercial\Http\Controllers\Admin;
 
+use App\Models\Auth\User;
+use App\Models\Organizations\Organization;
 use App\Modules\Commercial\Http\Controllers\Concerns\Responds;
 use App\Modules\Commercial\Models\Lead;
 use App\Modules\Commercial\Models\TimeEntry;
+use App\Modules\Commercial\Pricing\CustomerAccount;
 use App\Modules\Commercial\Pricing\LeadService;
 use App\Modules\Commercial\Pricing\Reporting;
 use App\Modules\Commercial\Support\Audit;
@@ -39,7 +42,7 @@ class LeadAdminController extends Controller
 
         return $this->ok('Lead.', $this->row($l) + ['qualification' => $l->qualification, 'notes' => $l->notes, 'staff_notes' => $l->staff_notes,
             'integration_tags' => $l->integration_tags, 'utm' => $l->utm, 'organization_id' => $l->organization_id, 'demo_request_id' => $l->demo_request_id,
-            'lost_reason' => $l->lost_reason, 'scopes' => $l->scopes, 'proposals' => $l->proposals, 'time_entries' => $l->timeEntries]);
+            'customer' => app(CustomerAccount::class)->summary($l), 'lost_reason' => $l->lost_reason, 'scopes' => $l->scopes, 'proposals' => $l->proposals, 'time_entries' => $l->timeEntries]);
     }
 
     public function update(Request $request, int $lead, LeadService $leads)
@@ -63,6 +66,32 @@ class LeadAdminController extends Controller
         }
 
         return $this->ok('Lead updated.', $this->row($l->fresh()));
+    }
+
+    /** Emails the customer the one-time link to register their organization. */
+    public function invite(Request $request, int $lead, CustomerAccount $customers)
+    {
+        $l = Lead::findOrFail($lead);
+        try {
+            $customers->invite($l, (int) $request->user('admin')->id);
+        } catch (\DomainException $e) {
+            return $this->domain($e);
+        }
+
+        return $this->ok('Sign-up link emailed to '.$l->contact_email.'. Link the organization once they have registered.', $customers->summary($l));
+    }
+
+    /** Organization picker: name, owner email or id (trial organizations are left out). */
+    public function organizations(Request $request)
+    {
+        $s = trim((string) $request->query('q'));
+        $rows = Organization::query()->where(fn ($q) => $q->whereNull('is_trial')->orWhere('is_trial', false))
+            ->when($s !== '', fn ($q) => $q->where(fn ($w) => $w->where('name', 'like', "%{$s}%")->orWhere('email', 'like', "%{$s}%")->orWhere('id', ctype_digit($s) ? (int) $s : 0)
+                ->orWhereIn('owner_user_id', User::where('email', 'like', "%{$s}%")->select('id'))))
+            ->orderByDesc('id')->limit(20)->get(['id', 'name', 'email', 'owner_user_id']);
+        $owners = User::whereIn('id', $rows->pluck('owner_user_id')->filter())->pluck('email', 'id');
+
+        return $this->ok('Organizations.', $rows->map(fn ($o) => ['id' => $o->id, 'name' => $o->name, 'email' => $owners[$o->owner_user_id] ?? $o->email])->all());
     }
 
     public function storeScope(Request $request, int $lead, LeadService $leads)

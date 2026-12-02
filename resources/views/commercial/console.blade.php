@@ -78,6 +78,15 @@
     const select = (name, label, options, value = '') => `<div><label class="cc-l">${esc(label)}</label><select class="form-control form-control-sm" name="${name}">${options.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${String(v) === String(value ?? '') ? 'selected' : ''}>${esc(l)}</option>`; }).join('')}</select></div>`;
     const area = (name, label, value = '') => `<div style="grid-column:1/-1"><label class="cc-l">${esc(label)}</label><textarea class="form-control form-control-sm" rows="2" name="${name}">${esc(value)}</textarea></div>`;
     const formData = (form) => Object.fromEntries(new FormData(form).entries());
+    // Organization picker: type to search, choose "#id · name"
+    const orgPicker = (label, org) => `<div><label class="cc-l">${esc(label)}</label><input class="form-control form-control-sm" name="organization" list="cc-orgs" data-org autocomplete="off" placeholder="Type a name or email" value="${org ? esc('#' + org.id + ' · ' + (org.name || '')) : ''}"><datalist id="cc-orgs"></datalist></div>`;
+    const orgId = (v) => { const m = /^#?(\d+)(?:\s|$)/.exec((v || '').trim()); return m ? +m[1] : null; };
+    function bindOrgPicker() { const i = view.querySelector('[data-org]'); if (!i) return; let t;
+        const load = async () => { try { const r = await api('/organizations?' + new URLSearchParams({ q: i.value.startsWith('#') ? '' : i.value })); document.getElementById('cc-orgs').innerHTML = r.data.map((o) => `<option value="${esc('#' + o.id + ' · ' + o.name)}">${esc(o.email || '')}</option>`).join(''); } catch (e) {} };
+        i.oninput = () => { clearTimeout(t); t = setTimeout(load, 300); }; i.onfocus = load; }
+    const customerInfo = (c) => !c ? '' : `<div class="cc-sub mt-2">${c.organization ? `Customer organization: <strong>#${esc(c.organization.id)} ${esc(c.organization.name)}</strong>` : `${esc(c.contact_email || 'The customer')} has no organization yet. Send the sign-up link so they can register.`}${c.invite ? ` Sign-up link: ${esc(c.invite.state)}, sent ${esc((c.invite.sent_at || '').slice(0, 10))}.` : ''}</div>
+        ${!c.organization && c.lead_id ? `<button type="button" class="btn btn-sm btn-outline-success mt-1" data-invite="${esc(c.lead_id)}">Send sign-up link to customer</button>` : ''}`;
+    const bindInvite = () => view.querySelectorAll('[data-invite]').forEach((b) => b.onclick = async () => { if (!confirm('Email the customer a one-time link to register their organization?')) return; b.disabled = true; await run(() => post('/leads/' + b.dataset.invite + '/invite'), (x) => x.message); b.disabled = false; });
     const query = () => Object.fromEntries(new URLSearchParams((location.hash.split('?')[1]) || ''));
 
     // ── router ───────────────────────────────────────────────────────────────
@@ -120,9 +129,9 @@
         <div class="cc-card"><div class="d-flex justify-content-between flex-wrap"><div><h4 class="mb-0">${esc(l.org_name)}</h4><div class="cc-sub">${esc(l.reference)} · ${esc(l.source?.label)} · ${esc(l.contact_name)} &lt;${esc(l.contact_email)}&gt; ${esc(l.contact_role || '')}</div></div><div>${badge(l.status)}</div></div>
             <hr>${qual || empty('No qualification answers.')}${l.notes ? `<div class="cc-sub">Notes: ${esc(l.notes)}</div>` : ''}</div>
         <div class="cc-card"><h5>Pipeline</h5><form id="ls" class="cc-grid">
-            ${select('status', 'Status', LEAD_STATUSES, l.status)}${field('lost_reason', 'Lost reason (when lost)', l.lost_reason || '')}${field('organization_id', 'Linked organization id', l.organization_id || '', 'number')}
+            ${select('status', 'Status', LEAD_STATUSES, l.status)}${field('lost_reason', 'Lost reason (when lost)', l.lost_reason || '')}${orgPicker('Linked organization', l.organization_id ? (l.customer?.organization || { id: l.organization_id }) : null)}
             ${field('integration_tags', 'Integration tags (comma separated)', (l.integration_tags || []).join(', '))}${area('staff_notes', 'Staff notes (evidence: willingness to pay, adoption)', l.staff_notes || '')}
-            <div><button class="btn btn-sm btn-primary mt-3">Save</button> <a class="btn btn-sm btn-success mt-3" href="#/calculator?lead=${l.id}">Open calculator</a></div></form></div>
+            <div><button class="btn btn-sm btn-primary mt-3">Save</button> <a class="btn btn-sm btn-success mt-3" href="#/calculator?lead=${l.id}">Open calculator</a></div></form>${customerInfo(l.customer)}</div>
         <div class="cc-card"><h5>Scoping (versioned)</h5>${table([['v', (s) => s.version], ['Summary', (s) => esc(s.summary || '')], ['Custom development', (s) => esc((s.custom_development_items || []).map((i) => i.description).join('; '))],
             ['Volumes', (s) => `<code class="small">${esc(JSON.stringify(s.volumes || {}))}</code>`], ['Control preference', (s) => esc(s.ai_control_preference || '')]], l.scopes, 'No scope yet.')}
             <form id="sc" class="cc-grid mt-3">${area('summary', 'Scope summary')}${area('minimum_outcome', 'Minimum pilot outcome')}${area('inclusions', 'Included (one per line)')}${area('exclusions', 'Excluded (one per line)')}
@@ -134,8 +143,10 @@
             <form id="te" class="cc-grid mt-2">${select('type', 'Type', ['implementation', 'support', 'account_management', 'custom_work'])}${field('role', 'Role (matches a staff rate)', 'implementation')}${field('hours', 'Hours', '', 'text')}
             ${field('entry_date', 'Date', new Date().toISOString().slice(0, 10), 'date')}${select('is_recurring_custom', 'Recurring custom work?', [['0', 'No'], ['1', 'Yes']])}${field('note', 'Note')}<div><button class="btn btn-sm btn-outline-primary mt-3">Log time</button></div></form></div>`;
         const lines = (s) => (s || '').split('\n').map((x) => x.trim()).filter(Boolean);
+        bindOrgPicker(); bindInvite();
         document.getElementById('ls').onsubmit = async (e) => { e.preventDefault(); const d = formData(e.target);
-            await run(() => post('/leads/' + id, { status: d.status, lost_reason: d.lost_reason || null, organization_id: d.organization_id ? +d.organization_id : null, staff_notes: d.staff_notes, integration_tags: d.integration_tags.split(',').map((x) => x.trim()).filter(Boolean) }, 'PATCH'), 'Lead saved.'); };
+            if (d.organization && !orgId(d.organization)) { flash('Choose the organization from the list.', 'danger'); return; }
+            await run(() => post('/leads/' + id, { status: d.status, lost_reason: d.lost_reason || null, organization_id: orgId(d.organization), staff_notes: d.staff_notes, integration_tags: d.integration_tags.split(',').map((x) => x.trim()).filter(Boolean) }, 'PATCH'), 'Lead saved.'); };
         document.getElementById('sc').onsubmit = async (e) => { e.preventDefault(); const d = formData(e.target); const vol = (n) => n ? { ai_actions: { application_review: +n } } : undefined;
             const r = await run(() => post('/leads/' + id + '/scopes', { summary: d.summary, minimum_outcome: d.minimum_outcome, inclusions: lines(d.inclusions), exclusions: lines(d.exclusions), third_party_dependencies: lines(d.third_party_dependencies),
                 custom_development_items: lines(d.custom).map((x) => ({ description: x })), volumes: { normal: vol(d.n_reviews), high: vol(d.h_reviews), exceptional: vol(d.x_reviews) }, ai_control_preference: d.ai_control_preference || null }), 'Scope saved.');
@@ -252,8 +263,8 @@
         view.querySelectorAll('[data-a]').forEach((b) => b.onclick = async () => {
             const a = b.dataset.a;
             if (a === 'pdf') { const r = await run(() => api('/proposals/' + id + '/pdf')); if (r) window.open(r.data.url, '_blank'); return; }
-            if (a === 'contract') { const org = prompt('Organization id to link (the customer\'s Tujitume organization):'); if (!org) return; const start = prompt('Start date (YYYY-MM-DD):', new Date().toISOString().slice(0, 10));
-                const r = await run(() => post('/contracts', { proposal_id: +id, organization_id: +org, start_date: start }), 'Contract created.'); if (r) location.hash = '#/contracts/' + r.data.id; return; }
+            if (a === 'contract') { const start = prompt('Start date (YYYY-MM-DD):', new Date().toISOString().slice(0, 10)); if (!start) return;
+                const r = await run(() => post('/contracts', { proposal_id: +id, start_date: start }), 'Contract created.'); if (r) location.hash = '#/contracts/' + r.data.id; return; }
             let body = {};
             if (['reject', 'request-changes'].includes(a)) { const c = prompt('Comment for the preparer (required):'); if (!c) return; body.comment = c; }
             if (a === 'approve') body.comment = prompt('Approval comment (optional):') || null;
@@ -280,7 +291,7 @@
     // ── Contracts ────────────────────────────────────────────────────────────
     async function contracts() {
         const r = await api('/contracts');
-        view.innerHTML = `<div class="cc-card">${table([['#', (c) => `<a href="#/contracts/${c.id}">${c.id}</a>`], ['Organization', (c) => esc(c.organization_name || c.organization_id)], ['Status', (c) => badge(c.status)], ['Start → end', (c) => esc(c.start_date + ' → ' + (c.end_date || ''))],
+        view.innerHTML = `<div class="cc-card">${table([['#', (c) => `<a href="#/contracts/${c.id}">${c.id}</a>`], ['Organization', (c) => esc(c.organization_name || c.organization_id || 'not linked yet')], ['Status', (c) => badge(c.status)], ['Start → end', (c) => esc(c.start_date + ' → ' + (c.end_date || ''))],
             ['Subscription', (c) => money(c.subscription_minor) + (c.pilot_subscription_minor !== null ? `<div class="cc-sub">pilot ${money(c.pilot_subscription_minor)} until ${esc(c.discount_expiry_date)}</div>` : '')], ['Control', (c) => esc(c.control_mode || '—')], ['Review due', (c) => esc(c.review_due_at || '')]], r.data.items, 'No contracts yet. Create one from an accepted proposal.')}${pager(r.data.pagination, '#/contracts?')}</div>`;
     }
     async function contractDetail(id) {
@@ -291,7 +302,8 @@
         <div class="mt-2">${st === 'pending' ? '<button class="btn btn-sm btn-success mr-1" data-a="launch">Launch</button>' : ''}${st === 'active' ? '<button class="btn btn-sm btn-outline-warning mr-1" data-a="suspend">Suspend</button>' : ''}${st === 'suspended' ? '<button class="btn btn-sm btn-outline-success mr-1" data-a="resume">Resume</button>' : ''}
             ${st !== 'ended' ? '<button class="btn btn-sm btn-outline-danger mr-1" data-a="end">End</button>' : ''}<button class="btn btn-sm btn-outline-primary mr-1" data-a="review">Pilot review report</button><button class="btn btn-sm btn-outline-primary" data-a="renewal">Draft renewal</button></div></div>
         <div class="row"><div class="col-lg-6"><div class="cc-card"><h5>Launch checklist</h5>${c.checklist.map((i) => `<div>${i.ok ? '✅' : '⬜'} ${esc(i.label)}</div>`).join('')}
-            <form id="ce" class="cc-grid mt-3">${field('billing_email', 'Billing email', d.billing_email || '')}${select('control_mode', 'Control', ['admin_approval', 'hard_stop', 'capped_payg'], d.control_mode)}
+            ${customerInfo(c.customer)}
+            <form id="ce" class="cc-grid mt-3">${st === 'pending' ? orgPicker('Organization', c.organization_id ? { id: c.organization_id, name: c.organization_name } : c.customer?.organization) : ''}${field('billing_email', 'Billing email', d.billing_email || '')}${select('control_mode', 'Control', ['admin_approval', 'hard_stop', 'capped_payg'], d.control_mode)}
             ${field('cap', 'Monthly PAYG cap (USD)', d.monthly_cap_minor ? (d.monthly_cap_minor / 100).toFixed(2) : '')}${field('validity_days', 'Credit validity days', d.credit_terms?.validity_days || '', 'number')}
             ${select('rollover', 'Rollover', [['0', 'No'], ['1', 'Yes']], d.credit_terms?.rollover ? '1' : '0')}${field('end_date', 'End date', (d.end_date || '').slice(0, 10), 'date')}<div><button class="btn btn-sm btn-primary mt-3">Save</button></div></form></div>
             <div class="cc-card"><h5>Credits</h5><div class="cc-grid"><div><div class="cc-sub">Available</div><div class="cc-kpi">${esc(c.balance.available)}</div></div><div><div class="cc-sub">Reserved</div><div class="cc-kpi">${esc(c.balance.reserved)}</div></div>
@@ -300,8 +312,10 @@
             <form id="ca" class="cc-grid mt-2">${select('source', 'Manual credits (needs a second approver)', ['goodwill', 'adjustment'])}${field('credits', 'Credits (adjustment may be negative)')}${field('expires_at', 'Expires', '', 'date')}${field('reason', 'Reason (required)')}<div><button class="btn btn-sm btn-outline-primary mt-3">Request</button></div></form></div></div>
         <div class="col-lg-6"><div class="cc-card"><h5>Ledger (append-only)</h5>${table([['When', (e) => esc((e.created_at || '').slice(0, 16))], ['Type', (e) => esc(e.entry_type)], ['Credits', (e) => esc(e.credits)], ['Balance after', (e) => esc(e.balance_after)], ['Key', (e) => `<code class="small">${esc(e.idempotency_key)}</code>`]], ledger.items, 'No entries.')}</div>
             <div class="cc-card" id="cpr"><h5>Pilot review</h5>${c.pilot_review ? `<div class="cc-sub">due ${esc((c.pilot_review.due_at || '').slice(0, 10))} · ${esc(c.pilot_review.status)}</div>` : '<div class="cc-sub">Created at launch.</div>'}</div></div></div>`;
+        bindOrgPicker(); bindInvite();
         document.getElementById('ce').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target);
-            const r = await run(() => post('/contracts/' + id, { billing_email: f.billing_email || null, control_mode: f.control_mode, monthly_cap_minor: toMinor(f.cap), end_date: f.end_date || null, credit_terms: { validity_days: f.validity_days ? +f.validity_days : null, rollover: f.rollover === '1' } }, 'PATCH'), 'Contract saved.'); if (r) route(); };
+            if (f.organization && !orgId(f.organization)) { flash('Choose the organization from the list.', 'danger'); return; }
+            const r = await run(() => post('/contracts/' + id, { ...(st === 'pending' ? { organization_id: orgId(f.organization) } : {}), billing_email: f.billing_email || null, control_mode: f.control_mode, monthly_cap_minor: toMinor(f.cap), end_date: f.end_date || null, credit_terms: { validity_days: f.validity_days ? +f.validity_days : null, rollover: f.rollover === '1' } }, 'PATCH'), 'Contract saved.'); if (r) route(); };
         document.getElementById('ca').onsubmit = async (e) => { e.preventDefault(); const f = formData(e.target); await run(() => post('/contracts/' + id + '/credits/adjust', { ...f, expires_at: f.expires_at || null }), (x) => x.message); };
         view.querySelectorAll('[data-a]').forEach((b) => b.onclick = async () => {
             const a = b.dataset.a;
