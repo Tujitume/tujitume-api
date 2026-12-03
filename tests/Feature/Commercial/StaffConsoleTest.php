@@ -42,6 +42,17 @@ it('takes a policy from the seeded draft (values missing) through four-eyes appr
     $this->actingAsStaff($finance)->patchJson("/api/v1/commercial/admin/policies/{$seed->id}", ['contingency_pct' => '5'])->assertStatus(409);
 });
 
+it('says which settings wait for the second approver, only when something does', function () {
+    $this->activePolicy();
+    $this->activeRateCard();
+    $save = fn (array $o = []) => $this->actingAsStaff($this->staff(['manage', 'finance']))->putJson('/api/v1/commercial/admin/pricing-settings', $o + ['min_subscription' => '1000', 'min_gross_margin_pct' => '50',
+        'impl_target_margin_pct' => '40', 'contingency_pct' => '10', 'max_pilot_discount_months' => 6, 'default_credit_validity_days' => 30, 'default_control' => 'admin_approval',
+        'implementation_hourly_cost' => '55', 'support_hourly_cost' => '35', 'ai_costs' => ['application_review' => '1'], 'fx_rate' => '131'])->assertOk()->json('message');
+    expect($save())->toBe('Saved. These settings are used from now on.')->and(Approval::count())->toBe(0)
+        ->and($save(['contingency_pct' => '12']))->toBe('Saved. Waiting for approval: the price rules. The rest is used from now on.')
+        ->and($save(['ai_costs' => ['application_review' => '2']]))->toBe('Saved. Waiting for approval: the AI credit rates. The rest is used from now on.');
+});
+
 it('derives a rate card from reference costs and activates it on approval', function () {
     $this->activePolicy();
     $finance = $this->staff(['finance']);

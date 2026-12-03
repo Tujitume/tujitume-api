@@ -3,17 +3,20 @@
 namespace App\Modules\Commercial\Http\Controllers\Admin;
 
 use App\Modules\Commercial\Http\Controllers\Concerns\Responds;
-use App\Modules\Commercial\Models\ActionType;
+use App\Modules\Commercial\Models\Approval;
 use App\Modules\Commercial\Models\Policy;
 use App\Modules\Commercial\Models\RateCard;
+use App\Modules\Commercial\Money\Dec;
 use App\Modules\Commercial\Policy\PricingPolicy;
+use App\Modules\Commercial\Policy\PricingSettings;
 use App\Modules\Commercial\Policy\RecordApprovals;
-use App\Modules\Commercial\Pricing\PricingCalculator;
+use App\Modules\Commercial\Pricing\RateCards;
 use App\Modules\Commercial\Support\Audit;
+use App\Modules\Commercial\Support\StaffAccess;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 
-/** Pricing policy versions and credit rate cards (derived by the calculator, approved, activated). */
+/** Pricing settings (one form), pricing policy versions and credit rate cards (derived by the calculator, approved, activated). */
 class PolicyAdminController extends Controller
 {
     use Responds;
@@ -23,17 +26,44 @@ class PolicyAdminController extends Controller
         return $this->ok('Policies.', Policy::orderByDesc('version')->get()->map(fn ($p) => $p->toArray() + ['missing' => (new PricingPolicy($p))->missing()]));
     }
 
+    /** The few numbers behind every price, in one form. */
+    public function settings(PricingSettings $settings)
+    {
+        return $this->ok('Pricing settings.', $settings->current());
+    }
+
+    public function saveSettings(Request $request, PricingSettings $settings)
+    {
+        $money = ['required', 'regex:/^\d{1,9}(\.\d{1,6})?$/'];
+        $pct = ['required', 'regex:/^\d{1,2}(\.\d{1,2})?$/']; // below 100
+        $data = $request->validate([
+            'min_subscription' => $money, 'min_gross_margin_pct' => $pct, 'impl_target_margin_pct' => $pct, 'contingency_pct' => $pct,
+            'max_pilot_discount_months' => 'required|integer|min:0|max:24', 'default_credit_validity_days' => 'required|integer|min:1|max:3650', 'default_control' => 'required|in:hard_stop,admin_approval,capped_payg',
+            'implementation_hourly_cost' => $money, 'support_hourly_cost' => $money, 'ai_costs' => 'nullable|array', 'ai_costs.*' => ['nullable', 'regex:/^\d{1,9}(\.\d{1,6})?$/'],
+            'fx_rate' => ['nullable', 'regex:/^\d{1,6}(\.\d{1,8})?$/'],
+        ], ['*.regex' => 'Enter a number, e.g. 25 or 25.50 (percentages below 100).']);
+        // JSON numbers become exact strings
+        $data = array_map(fn ($v) => is_int($v) || is_float($v) ? Dec::trim(sprintf('%.6F', $v)) : $v, $data);
+        $data['ai_costs'] = array_map(fn ($v) => is_int($v) || is_float($v) ? Dec::trim(sprintf('%.6F', $v)) : $v, $data['ai_costs'] ?? []);
+        $last = (int) Approval::max('id');
+        try {
+            $current = $settings->save($data, (int) $request->user('admin')->id);
+        } catch (\DomainException $e) {
+            return $this->domain($e, 422);
+        }
+        // With a second approver the price rules and the credit rates wait; hourly costs and the exchange rate never do
+        $waits = Approval::whereNull('decision')->where('id', '>', $last)->orderBy('id')->pluck('subject_type')->unique()
+            ->map(fn ($type) => ['policy' => 'the price rules', 'rate_card' => 'the AI credit rates'][$type] ?? $type)->implode(' and ');
+
+        return $this->ok($waits === '' ? 'Saved. These settings are used from now on.' : 'Saved. Waiting for approval: '.$waits.'. The rest is used from now on.', $current);
+    }
+
     /** New draft version (copy of the newest version, overlaid with the request). */
     public function storePolicy(Request $request)
     {
-        $base = Policy::orderByDesc('version')->first();
-        $data = $this->policyData($request);
-        $attrs = array_merge($base ? collect($base->getAttributes())->except(['id', 'version', 'status', 'approved_by', 'activated_at', 'created_at', 'updated_at'])->all() : [], $data);
-        foreach (['min_subscription_minor', 'alert_thresholds', 'charge_policy'] as $j) if (isset($attrs[$j]) && is_string($attrs[$j])) $attrs[$j] = json_decode($attrs[$j], true);
-        $p = Policy::create($attrs + ['version' => (int) Policy::max('version') + 1, 'status' => 'draft', 'created_by' => $request->user('admin')->id]);
-        Audit::record('policy.created', $p, null, $p->toArray());
+        $p = PricingSettings::newVersion($this->policyData($request), (int) $request->user('admin')->id);
 
-        return $this->ok('Draft policy created.', $p->fresh()->toArray() + ['missing' => (new PricingPolicy($p->fresh()))->missing()], 201);
+        return $this->ok('Draft policy created.', $p->toArray() + ['missing' => (new PricingPolicy($p))->missing()], 201);
     }
 
     public function updatePolicy(Request $request, int $policy)
@@ -50,7 +80,10 @@ class PolicyAdminController extends Controller
     public function requestPolicyApproval(Request $request, int $policy, RecordApprovals $approvals)
     {
         try {
-            return $this->ok('Approval requested.', $approvals->request('policy', Policy::findOrFail($policy), (int) $request->user('admin')->id), 201);
+            $approval = $approvals->request('policy', Policy::findOrFail($policy), (int) $request->user('admin')->id);
+            if (StaffAccess::single()) app(RateCards::class)->refreshActive((int) $request->user('admin')->id);
+
+            return $this->ok(StaffAccess::single() ? 'The policy is in use.' : 'Approval requested.', $approval, 201);
         } catch (\DomainException $e) {
             return $this->domain($e, 422);
         }
@@ -62,26 +95,21 @@ class PolicyAdminController extends Controller
     }
 
     /** Derive a draft rate card: credits_per_unit = reference loaded cost × prepaid factor / credit value. */
-    public function deriveRateCard(Request $request)
+    public function deriveRateCard(Request $request, RateCards $cards)
     {
-        $policy = PricingPolicy::forCalculator($request->integer('policy_id') ?: null);
-        $actions = ActionType::where('active', true)->whereNotNull('reference_loaded_cost_micros')->get();
-        $missing = ActionType::where('active', true)->where('is_billable', true)->whereNull('reference_loaded_cost_micros')->pluck('key');
-        if ($missing->isNotEmpty()) return $this->fail('reference_costs_missing', 'Set reference costs for: '.$missing->implode(', ').'.', 422);
-        $card = RateCard::create(['version' => (int) RateCard::max('version') + 1, 'status' => 'draft', 'policy_id' => $policy->id(), 'created_by' => $request->user('admin')->id]);
-        foreach ($actions as $a) {
-            $card->lines()->create(['action_type' => $a->key, 'reference_loaded_cost_micros' => $a->reference_loaded_cost_micros, 'factor_used' => $policy->prepaidFactor(),
-                'credits_per_unit' => PricingCalculator::creditsPerUnit((int) $a->reference_loaded_cost_micros, $policy->prepaidFactor(), $policy->creditValue())]);
+        try {
+            $card = $cards->derive(PricingPolicy::forCalculator($request->integer('policy_id') ?: null), (int) $request->user('admin')->id);
+        } catch (\DomainException $e) {
+            return $this->domain($e, 422);
         }
-        Audit::record('rate_card.derived', $card, null, ['lines' => $card->lines()->get()->toArray()]);
 
-        return $this->ok('Draft rate card derived.', $card->load('lines'), 201);
+        return $this->ok('Draft rate card derived.', $card, 201);
     }
 
     public function requestRateCardApproval(Request $request, int $rateCard, RecordApprovals $approvals)
     {
         try {
-            return $this->ok('Approval requested.', $approvals->request('rate_card', RateCard::findOrFail($rateCard), (int) $request->user('admin')->id), 201);
+            return $this->ok(StaffAccess::single() ? 'The rate card is in use.' : 'Approval requested.', $approvals->request('rate_card', RateCard::findOrFail($rateCard), (int) $request->user('admin')->id), 201);
         } catch (\DomainException $e) {
             return $this->domain($e, 422);
         }

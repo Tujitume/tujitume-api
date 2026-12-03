@@ -2,7 +2,7 @@
     "info": {
         "name": "Tujitume Commercial (pricing, credits, billing)",
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-        "description": "Commercial module API. Docs: documentation/frontend/api/v1/Commercial. Admin requests use the admin session cookie (sign in at /admin/login) and {{csrf}}."
+        "description": "Commercial module API. Docs: documentation/frontend/api/v1/Commercial. Organization requests use {{token}} (the \"Sign in\" request). Admin requests use the admin session cookie (sign in at /admin/login) and {{csrf}}. {{invitation_token}} is the token of the emailed account link, {{share_token}} the one of a proposal link."
     },
     "variable": [
         {
@@ -19,6 +19,10 @@
         },
         {
             "key": "share_token",
+            "value": ""
+        },
+        {
+            "key": "invitation_token",
             "value": ""
         }
     ],
@@ -56,7 +60,7 @@
                     }
                 },
                 {
-                    "name": "Submit lead (Start a Pilot)",
+                    "name": "Website request (Start a Pilot)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -70,21 +74,52 @@
                             }
                         ],
                         "url": {
-                            "raw": "{{base_url}}/api/v1/public/commercial/leads",
+                            "raw": "{{base_url}}/api/v1/contact/request-demo",
                             "host": [
                                 "{{base_url}}"
                             ],
                             "path": [
                                 "api",
                                 "v1",
-                                "public",
-                                "commercial",
-                                "leads"
+                                "contact",
+                                "request-demo"
                             ]
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"source\": \"start_pilot\",\n    \"organization\": {\n        \"name\": \"Green Fund\",\n        \"country\": \"Kenya\",\n        \"contact_name\": \"Amina\",\n        \"contact_email\": \"amina@greenfund.org\"\n    },\n    \"volume\": {\n        \"applications\": 800\n    },\n    \"ai\": {\n        \"ai_reviews\": true\n    },\n    \"consent\": true\n}"
+                            "raw": "{\n    \"name\": \"Amina Otieno\",\n    \"org\": \"Green Fund\",\n    \"email\": \"amina@greenfund.org\",\n    \"request_type\": \"pilot\",\n    \"notes\": \"We review applications by hand and it takes weeks.\",\n    \"timezone\": \"Africa/Nairobi\",\n    \"website\": \"\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Website request (Request a Proposal)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/contact/request-demo",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "contact",
+                                "request-demo"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"name\": \"Jo Doe\",\n    \"org\": \"Acme Trust\",\n    \"email\": \"jo@acme.org\",\n    \"request_type\": \"proposal\",\n    \"notes\": \"Three programs a year.\",\n    \"timezone\": \"Africa/Nairobi\",\n    \"website\": \"\"\n}"
                         }
                     }
                 },
@@ -149,7 +184,433 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"name\": \"Amina\",\n    \"email\": \"amina@greenfund.org\",\n    \"agree\": true\n}"
+                            "raw": "{\n    \"name\": \"Amina Otieno\",\n    \"title\": \"Head of programs\",\n    \"email\": \"amina@greenfund.org\",\n    \"agree\": true,\n    \"version\": 1\n}"
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Account link",
+            "item": [
+                {
+                    "name": "Invitation",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/organization-invitations/{{invitation_token}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "organization-invitations",
+                                "{{invitation_token}}"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Email me a new link",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/organization-invitations/resend",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "organization-invitations",
+                                "resend"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"token\": \"{{invitation_token}}\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Choose a password",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/organization-invitations/accept",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "organization-invitations",
+                                "accept"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"token\": \"{{invitation_token}}\",\n    \"password\": \"Secret123\",\n    \"password_confirmation\": \"Secret123\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Sign in",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/login",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "login"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"email\": \"amina@greenfund.org\",\n    \"password\": \"Secret123\",\n    \"browserLoginCheck\": 1\n}"
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "Organization (pilot and proposal requests)",
+            "item": [
+                {
+                    "name": "Requests",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/org/requests",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "org",
+                                "requests"
+                            ]
+                        },
+                        "auth": {
+                            "type": "bearer",
+                            "bearer": [
+                                {
+                                    "key": "token",
+                                    "value": "{{token}}",
+                                    "type": "string"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Pilot request (form and answers)",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/org/requests/pilot",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "org",
+                                "requests",
+                                "pilot"
+                            ]
+                        },
+                        "auth": {
+                            "type": "bearer",
+                            "bearer": [
+                                {
+                                    "key": "token",
+                                    "value": "{{token}}",
+                                    "type": "string"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Proposal request (form and answers)",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/org/requests/proposal",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "org",
+                                "requests",
+                                "proposal"
+                            ]
+                        },
+                        "auth": {
+                            "type": "bearer",
+                            "bearer": [
+                                {
+                                    "key": "token",
+                                    "value": "{{token}}",
+                                    "type": "string"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Save draft",
+                    "request": {
+                        "method": "PUT",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/org/requests/pilot/draft",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "org",
+                                "requests",
+                                "pilot",
+                                "draft"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"answers\": {\n        \"org\": \"Green Fund\",\n        \"objectives\": \"Scale 50 agri SMEs and cut review time.\",\n        \"applications\": 900\n    },\n    \"step\": 2\n}"
+                        },
+                        "auth": {
+                            "type": "bearer",
+                            "bearer": [
+                                {
+                                    "key": "token",
+                                    "value": "{{token}}",
+                                    "type": "string"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Start again (clear draft)",
+                    "request": {
+                        "method": "DELETE",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/org/requests/pilot/draft",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "org",
+                                "requests",
+                                "pilot",
+                                "draft"
+                            ]
+                        },
+                        "auth": {
+                            "type": "bearer",
+                            "bearer": [
+                                {
+                                    "key": "token",
+                                    "value": "{{token}}",
+                                    "type": "string"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Send pilot request",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/org/requests/pilot",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "org",
+                                "requests",
+                                "pilot"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"answers\": {\n        \"org\": \"Green Fund\",\n        \"orgType\": \"foundation\",\n        \"country\": \"Kenya\",\n        \"contact\": \"Amina Otieno\",\n        \"email\": \"amina@greenfund.org\",\n        \"role\": \"Head of programs\",\n        \"programType\": \"accelerator\",\n        \"activePrograms\": 2,\n        \"objectives\": \"Scale 50 agri SMEs and cut review time.\",\n        \"start\": \"2027-01-15\",\n        \"durationMonths\": 3,\n        \"applications\": 900,\n        \"reviewers\": 6,\n        \"users\": 10,\n        \"documents\": 3,\n        \"workflows\": [\n            \"eligibility\",\n            \"scoring\",\n            \"reporting\"\n        ],\n        \"rounds\": 2,\n        \"technology\": [\n            \"sso\"\n        ],\n        \"integrations\": \"Salesforce CRM\",\n        \"aiFeatures\": [\n            \"ai_reviews\"\n        ],\n        \"aiVolume\": \"about 900 applications\",\n        \"support\": [\n            \"training\"\n        ]\n    },\n    \"acknowledged\": true\n}"
+                        },
+                        "auth": {
+                            "type": "bearer",
+                            "bearer": [
+                                {
+                                    "key": "token",
+                                    "value": "{{token}}",
+                                    "type": "string"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Send proposal request",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/org/requests/proposal",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "org",
+                                "requests",
+                                "proposal"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"answers\": {\n        \"org\": \"Acme Trust\",\n        \"orgType\": \"ngo\",\n        \"country\": \"Kenya\",\n        \"contact\": \"Jo Doe\",\n        \"email\": \"jo@acme.org\",\n        \"role\": \"Director\",\n        \"problem\": \"Reviews take too long.\",\n        \"period\": \"12m\",\n        \"basis\": \"typical\",\n        \"programs\": 3,\n        \"applications\": 4000,\n        \"peakMonth\": 800,\n        \"staff\": 20,\n        \"reviewers\": 15,\n        \"workflows\": [\n            \"intake\",\n            \"eligibility\",\n            \"scoring\",\n            \"disbursement\"\n        ],\n        \"rounds\": 2,\n        \"reviewMode\": \"assisted\",\n        \"aiTasks\": [\n            \"eligibility\",\n            \"summaries\"\n        ],\n        \"aiApplications\": 4000,\n        \"aiControl\": \"payg\",\n        \"readiness\": \"broad\",\n        \"initialScope\": \"full\",\n        \"success\": \"Decisions in two weeks.\"\n    },\n    \"acknowledged\": true\n}"
+                        },
+                        "auth": {
+                            "type": "bearer",
+                            "bearer": [
+                                {
+                                    "key": "token",
+                                    "value": "{{token}}",
+                                    "type": "string"
+                                }
+                            ]
                         }
                     }
                 }
@@ -847,7 +1308,7 @@
                     }
                 },
                 {
-                    "name": "Leads",
+                    "name": "Requests to do",
                     "request": {
                         "method": "GET",
                         "header": [
@@ -865,7 +1326,7 @@
                             }
                         ],
                         "url": {
-                            "raw": "{{base_url}}/api/v1/commercial/admin/leads",
+                            "raw": "{{base_url}}/api/v1/commercial/admin/leads?view=todo",
                             "host": [
                                 "{{base_url}}"
                             ],
@@ -875,12 +1336,61 @@
                                 "commercial",
                                 "admin",
                                 "leads"
+                            ],
+                            "query": [
+                                {
+                                    "key": "view",
+                                    "value": "todo"
+                                }
                             ]
                         }
                     }
                 },
                 {
-                    "name": "Lead",
+                    "name": "Requests (all, search)",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/leads?q=green&page=1",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "leads"
+                            ],
+                            "query": [
+                                {
+                                    "key": "q",
+                                    "value": "green"
+                                },
+                                {
+                                    "key": "page",
+                                    "value": "1"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Request",
                     "request": {
                         "method": "GET",
                         "header": [
@@ -909,6 +1419,117 @@
                                 "admin",
                                 "leads",
                                 "1"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Update request",
+                    "request": {
+                        "method": "PATCH",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/leads/1",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "leads",
+                                "1"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"contact_email\": \"amina@greenfund.org\",\n    \"contact_role\": \"Head of programs\",\n    \"staff_notes\": \"Call on Monday.\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Close request",
+                    "request": {
+                        "method": "PATCH",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/leads/1",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "leads",
+                                "1"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"status\": \"lost\",\n    \"lost_reason\": \"No budget this year\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Email the account link",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/leads/1/invite",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "leads",
+                                "1",
+                                "invite"
                             ]
                         }
                     }
@@ -948,7 +1569,164 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"summary\": \"One accelerator program\",\n    \"custom_development_items\": [\n        {\n            \"description\": \"SSO connector\"\n        }\n    ],\n    \"volumes\": {\n        \"normal\": {\n            \"ai_actions\": {\n                \"application_review\": 80\n            }\n        }\n    }\n}"
+                            "raw": "{\n    \"summary\": \"One accelerator program\",\n    \"inclusions\": [\n        \"Eligibility screening\",\n        \"Scoring and review\"\n    ],\n    \"custom_development_items\": [\n        {\n            \"description\": \"SSO connector\",\n            \"hours\": \"24\"\n        }\n    ],\n    \"volumes\": {\n        \"normal\": {\n            \"ai_actions\": {\n                \"application_review\": 80\n            }\n        }\n    },\n    \"ai_control_preference\": \"admin_approval\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Organizations",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/organizations?q=green",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "organizations"
+                            ],
+                            "query": [
+                                {
+                                    "key": "q",
+                                    "value": "green"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Calculator defaults",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/leads/1/calculator-defaults",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "leads",
+                                "1",
+                                "calculator-defaults"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Calculator defaults (worked out again)",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/leads/1/calculator-defaults?proposal=1&fresh=1",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "leads",
+                                "1",
+                                "calculator-defaults"
+                            ],
+                            "query": [
+                                {
+                                    "key": "proposal",
+                                    "value": "1"
+                                },
+                                {
+                                    "key": "fresh",
+                                    "value": "1"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Calculator run (recalculate)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/calculator/run",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "calculator",
+                                "run"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"implementation\": {\n        \"hours\": [\n            {\n                \"role\": \"implementation\",\n                \"hours\": \"36\"\n            }\n        ]\n    },\n    \"implementation_fee_minor\": 330000,\n    \"subscription\": {\n        \"proposed_minor\": 50000,\n        \"pilot_minor\": null,\n        \"discount_expiry_date\": null,\n        \"pilot_start\": \"2027-01-15\",\n        \"included_credits\": \"300\",\n        \"support_hours_per_month\": [\n            {\n                \"role\": \"support\",\n                \"hours\": \"2\"\n            }\n        ],\n        \"drivers\": {\n            \"applications\": 900,\n            \"documents\": 2700,\n            \"users\": 16,\n            \"programs\": 2\n        }\n    },\n    \"bundles\": [\n        {\n            \"name\": \"150 credits\",\n            \"credits\": \"150\",\n            \"factor\": \"2.00\",\n            \"validity_days\": 30\n        }\n    ],\n    \"control_mode\": \"admin_approval\",\n    \"monthly_cap_minor\": null,\n    \"credit_terms\": {\n        \"usage_period\": \"monthly\",\n        \"rollover\": false,\n        \"validity_days\": 31\n    },\n    \"ai\": {\n        \"scenarios\": {\n            \"normal\": {\n                \"application_review\": 300\n            },\n            \"high\": {\n                \"application_review\": 450\n            },\n            \"exceptional\": {\n                \"application_review\": 600\n            }\n        }\n    },\n    \"integrations\": [\n        {\n            \"description\": \"Salesforce CRM\",\n            \"price_minor\": 146700\n        }\n    ],\n    \"pilot_start\": \"2027-01-15\",\n    \"pilot_end\": \"2027-04-14\",\n    \"auto\": [\n        \"implementation_fee\",\n        \"subscription\",\n        \"included_credits\",\n        \"bundle\",\n        \"cap\"\n    ]\n}"
                         }
                     }
                 },
@@ -1023,12 +1801,267 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"lead_id\": 1,\n    \"implementation_fee_minor\": 250000,\n    \"subscription\": {\n        \"proposed_minor\": 150000,\n        \"included_credits\": \"200\"\n    },\n    \"control_mode\": \"admin_approval\",\n    \"credit_terms\": {\n        \"usage_period\": \"monthly\",\n        \"validity_days\": 31,\n        \"rollover\": false\n    }\n}"
+                            "raw": "{\n    \"lead_id\": 1,\n    \"implementation\": {\n        \"hours\": [\n            {\n                \"role\": \"implementation\",\n                \"hours\": \"36\"\n            }\n        ]\n    },\n    \"implementation_fee_minor\": 330000,\n    \"subscription\": {\n        \"proposed_minor\": 50000,\n        \"pilot_minor\": null,\n        \"discount_expiry_date\": null,\n        \"pilot_start\": \"2027-01-15\",\n        \"included_credits\": \"300\",\n        \"support_hours_per_month\": [\n            {\n                \"role\": \"support\",\n                \"hours\": \"2\"\n            }\n        ],\n        \"drivers\": {\n            \"applications\": 900,\n            \"documents\": 2700,\n            \"users\": 16,\n            \"programs\": 2\n        }\n    },\n    \"bundles\": [\n        {\n            \"name\": \"150 credits\",\n            \"credits\": \"150\",\n            \"factor\": \"2.00\",\n            \"validity_days\": 30\n        }\n    ],\n    \"control_mode\": \"admin_approval\",\n    \"monthly_cap_minor\": null,\n    \"credit_terms\": {\n        \"usage_period\": \"monthly\",\n        \"rollover\": false,\n        \"validity_days\": 31\n    },\n    \"ai\": {\n        \"scenarios\": {\n            \"normal\": {\n                \"application_review\": 300\n            },\n            \"high\": {\n                \"application_review\": 450\n            },\n            \"exceptional\": {\n                \"application_review\": 600\n            }\n        }\n    },\n    \"integrations\": [\n        {\n            \"description\": \"Salesforce CRM\",\n            \"price_minor\": 146700\n        }\n    ],\n    \"pilot_start\": \"2027-01-15\",\n    \"pilot_end\": \"2027-04-14\",\n    \"auto\": [\n        \"implementation_fee\",\n        \"subscription\",\n        \"included_credits\",\n        \"bundle\",\n        \"cap\"\n    ]\n}"
                         }
                     }
                 },
                 {
-                    "name": "Submit for approval",
+                    "name": "Update proposal",
+                    "request": {
+                        "method": "PATCH",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/proposals/1",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "proposals",
+                                "1"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"implementation\": {\n        \"hours\": [\n            {\n                \"role\": \"implementation\",\n                \"hours\": \"36\"\n            }\n        ]\n    },\n    \"implementation_fee_minor\": 300000,\n    \"subscription\": {\n        \"proposed_minor\": 50000,\n        \"pilot_minor\": null,\n        \"discount_expiry_date\": null,\n        \"pilot_start\": \"2027-01-15\",\n        \"included_credits\": \"300\",\n        \"support_hours_per_month\": [\n            {\n                \"role\": \"support\",\n                \"hours\": \"2\"\n            }\n        ],\n        \"drivers\": {\n            \"applications\": 900,\n            \"documents\": 2700,\n            \"users\": 16,\n            \"programs\": 2\n        }\n    },\n    \"bundles\": [\n        {\n            \"name\": \"150 credits\",\n            \"credits\": \"150\",\n            \"factor\": \"2.00\",\n            \"validity_days\": 30\n        }\n    ],\n    \"control_mode\": \"admin_approval\",\n    \"monthly_cap_minor\": null,\n    \"credit_terms\": {\n        \"usage_period\": \"monthly\",\n        \"rollover\": false,\n        \"validity_days\": 31\n    },\n    \"ai\": {\n        \"scenarios\": {\n            \"normal\": {\n                \"application_review\": 300\n            },\n            \"high\": {\n                \"application_review\": 450\n            },\n            \"exceptional\": {\n                \"application_review\": 600\n            }\n        }\n    },\n    \"integrations\": [\n        {\n            \"description\": \"Salesforce CRM\",\n            \"price_minor\": 146700\n        }\n    ],\n    \"pilot_start\": \"2027-01-15\",\n    \"pilot_end\": \"2027-04-14\",\n    \"auto\": [\n        \"subscription\",\n        \"included_credits\",\n        \"bundle\",\n        \"cap\"\n    ],\n    \"concession_reason\": \"First customer in this sector.\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Approve and send (one admin)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/proposals/1/approve-and-send",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "proposals",
+                                "1",
+                                "approve-and-send"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Proposals",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/proposals?status=sent,accepted",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "proposals"
+                            ],
+                            "query": [
+                                {
+                                    "key": "status",
+                                    "value": "sent,accepted"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Proposal",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/proposals/1",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "proposals",
+                                "1"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Proposal PDF link",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/proposals/1/pdf",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "proposals",
+                                "1",
+                                "pdf"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Send (again)",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/proposals/1/send",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "proposals",
+                                "1",
+                                "send"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Record an acceptance",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/proposals/1/accept",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "proposals",
+                                "1",
+                                "accept"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"name\": \"Amina Otieno\",\n    \"title\": \"Head of programs\",\n    \"email\": \"amina@greenfund.org\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Submit for approval (second approver)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -1063,7 +2096,7 @@
                     }
                 },
                 {
-                    "name": "Approve",
+                    "name": "Approve (second approver)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -1102,42 +2135,7 @@
                     }
                 },
                 {
-                    "name": "Send",
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Accept",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            },
-                            {
-                                "key": "X-CSRF-TOKEN",
-                                "value": "{{csrf}}"
-                            }
-                        ],
-                        "url": {
-                            "raw": "{{base_url}}/api/v1/commercial/admin/proposals/1/send",
-                            "host": [
-                                "{{base_url}}"
-                            ],
-                            "path": [
-                                "api",
-                                "v1",
-                                "commercial",
-                                "admin",
-                                "proposals",
-                                "1",
-                                "send"
-                            ]
-                        }
-                    }
-                },
-                {
-                    "name": "Approvals queue",
+                    "name": "Approvals queue (second approver)",
                     "request": {
                         "method": "GET",
                         "header": [
@@ -1203,7 +2201,118 @@
                     }
                 },
                 {
-                    "name": "Create contract",
+                    "name": "Contracts",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/contracts?status=pending,active",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "contracts"
+                            ],
+                            "query": [
+                                {
+                                    "key": "status",
+                                    "value": "pending,active"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Contract",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/contracts/1",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "contracts",
+                                "1"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Update contract",
+                    "request": {
+                        "method": "PATCH",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/contracts/1",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "contracts",
+                                "1"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"billing_email\": \"finance@greenfund.org\",\n    \"control_mode\": \"capped_payg\",\n    \"monthly_cap_minor\": 50000,\n    \"credit_terms\": {\n        \"validity_days\": 31,\n        \"rollover\": false\n    }\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Create contract (only when missing)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -1271,6 +2380,151 @@
                                 "1",
                                 "launch"
                             ]
+                        }
+                    }
+                },
+                {
+                    "name": "Adjust credits",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/contracts/1/credits/adjust",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "contracts",
+                                "1",
+                                "credits",
+                                "adjust"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"source\": \"goodwill\",\n    \"credits\": \"50\",\n    \"reason\": \"Service interruption\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Renewal draft",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/contracts/1/renewal-draft",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "contracts",
+                                "1",
+                                "renewal-draft"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Pricing settings",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/pricing-settings",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "pricing-settings"
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Save pricing settings",
+                    "request": {
+                        "method": "PUT",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/pricing-settings",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "pricing-settings"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"implementation_hourly_cost\": \"50.00\",\n    \"support_hourly_cost\": \"30.00\",\n    \"ai_costs\": {\n        \"application_review\": \"0.50\"\n    },\n    \"contingency_pct\": \"10\",\n    \"impl_target_margin_pct\": \"40\",\n    \"min_gross_margin_pct\": \"50\",\n    \"min_subscription\": \"500.00\",\n    \"max_pilot_discount_months\": 6,\n    \"default_credit_validity_days\": 30,\n    \"default_control\": \"admin_approval\",\n    \"fx_rate\": \"129.5\"\n}"
                         }
                     }
                 },
@@ -1376,7 +2630,7 @@
                     }
                 },
                 {
-                    "name": "Invoices",
+                    "name": "Invoices to be paid",
                     "request": {
                         "method": "GET",
                         "header": [
@@ -1394,7 +2648,7 @@
                             }
                         ],
                         "url": {
-                            "raw": "{{base_url}}/api/v1/commercial/admin/invoices",
+                            "raw": "{{base_url}}/api/v1/commercial/admin/invoices?status=issued,overdue",
                             "host": [
                                 "{{base_url}}"
                             ],
@@ -1404,6 +2658,46 @@
                                 "commercial",
                                 "admin",
                                 "invoices"
+                            ],
+                            "query": [
+                                {
+                                    "key": "status",
+                                    "value": "issued,overdue"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "Invoice",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/invoices/1",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "invoices",
+                                "1"
                             ]
                         }
                     }
@@ -1443,7 +2737,40 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"amount_minor\": 400000,\n    \"method\": \"bank\",\n    \"reference\": \"BANK-001\"\n}"
+                            "raw": "{\n    \"amount_minor\": 400000,\n    \"method\": \"bank\",\n    \"reference\": \"BANK-001\",\n    \"received_at\": \"2026-12-10\"\n}"
+                        }
+                    }
+                },
+                {
+                    "name": "Payments",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-TOKEN",
+                                "value": "{{csrf}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/payments",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "payments"
+                            ]
                         }
                     }
                 },
@@ -1476,7 +2803,13 @@
                                 "commercial",
                                 "admin",
                                 "reports",
-                                "margin?group_by=customer"
+                                "margin"
+                            ],
+                            "query": [
+                                {
+                                    "key": "group_by",
+                                    "value": "customer"
+                                }
                             ]
                         }
                     }
@@ -1510,7 +2843,13 @@
                                 "commercial",
                                 "admin",
                                 "reports",
-                                "evidence?export=csv"
+                                "evidence"
+                            ],
+                            "query": [
+                                {
+                                    "key": "export",
+                                    "value": "csv"
+                                }
                             ]
                         }
                     }

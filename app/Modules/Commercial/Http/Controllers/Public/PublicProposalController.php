@@ -21,7 +21,8 @@ class PublicProposalController extends Controller
     public static function view(Proposal $p): array
     {
         return [
-            'number' => $p->number, 'version' => $p->version, 'status' => MoneyView::status('proposal', $p->status),
+            'number' => $p->number, 'version' => $p->version,
+            'status' => $p->status === 'superseded' ? ['value' => 'superseded', 'label' => 'Being updated', 'color' => 'neutral'] : MoneyView::status('proposal', $p->status),
             'organization_name' => $p->lead?->org_name, 'currency' => $p->currency, 'valid_until' => $p->valid_until?->toDateString(),
             'can_accept' => $p->status === 'sent' && (! $p->valid_until || $p->valid_until->gte(now()->startOfDay())),
             'accepted_at' => $p->accepted_at?->toIso8601String(), 'accepted_by' => $p->acceptance_meta['name'] ?? null,
@@ -33,16 +34,19 @@ class PublicProposalController extends Controller
 
     public function show(string $token)
     {
-        $p = $this->find($token);
+        $p = $this->newest($this->find($token));
 
         return $p ? $this->ok('Proposal.', self::view($p)) : $this->fail('not_found', 'Proposal not found.', 404);
     }
 
     public function accept(Request $request, string $token, ProposalService $proposals)
     {
-        $data = $request->validate(['name' => 'required|string|max:120', 'title' => 'nullable|string|max:120', 'email' => 'required|email|max:190', 'agree' => 'accepted']);
-        $p = $this->find($token);
-        if (! $p) return $this->fail('not_found', 'Proposal not found.', 404);
+        $data = $request->validate(['name' => 'required|string|max:120', 'title' => 'nullable|string|max:120', 'email' => 'required|email|max:190', 'agree' => 'accepted', 'version' => 'nullable|integer']);
+        $linked = $this->find($token);
+        if (! $linked) return $this->fail('not_found', 'Proposal not found.', 404);
+        $p = $this->newest($linked);
+        // Only the version the customer read can be accepted
+        if ((int) $p->version !== (int) ($data['version'] ?? $linked->version)) return $this->fail('proposal_replaced', 'A newer version of this proposal was sent. Please read it before accepting.', 409);
         try {
             $p = $proposals->accept($p, $data, $request->ip());
         } catch (\DomainException $e) {
@@ -76,6 +80,15 @@ class PublicProposalController extends Controller
     {
         if (strlen($token) < 32) return null;
 
-        return Proposal::with('lead', 'lines')->where('share_token', $token)->whereIn('status', ['sent', 'accepted', 'expired'])->first();
+        return Proposal::with('lead', 'lines')->where('share_token', $token)->whereIn('status', ['sent', 'accepted', 'expired', 'superseded'])->first();
+    }
+
+    /** The link of an earlier version opens the version sent after it (or that earlier one, closed, while it is being updated). */
+    private function newest(?Proposal $p): ?Proposal
+    {
+        if ($p?->status !== 'superseded') return $p;
+
+        return Proposal::with('lead', 'lines')->where('number', $p->number)->where('version', '>', $p->version)->whereNotNull('share_token')
+            ->whereIn('status', ['sent', 'accepted', 'expired'])->orderByDesc('version')->first() ?? $p;
     }
 }

@@ -32,8 +32,8 @@
 							@if(config('commercial.enabled') && \Illuminate\Support\Facades\Route::has('admin.commercial.console'))
 							<li class="{{ Request::is('admin/commercial*') ? 'active' : '' }}">
 								<a href="{{ route('admin.commercial.console') }}"><i class="fe fe-money"></i> <span>Commercial</span>
-									@php($openCommercialApprovals = \Illuminate\Support\Facades\Schema::hasTable('commercial_approvals') ? \Illuminate\Support\Facades\DB::table('commercial_approvals')->whereNull('decision')->count() : 0)
-									@if($openCommercialApprovals > 0)<span class="badge badge-pill badge-warning ml-1" title="Awaiting approval">{{ $openCommercialApprovals }}</span>@endif
+									@php($commercialTodo = app()->bound('commercial.todo_count') ? app('commercial.todo_count')() : 0)
+									@if($commercialTodo > 0)<span class="badge badge-pill badge-warning ml-1" title="Waiting for you">{{ $commercialTodo }}</span>@endif
 								</a>
 							</li>
 							@endif

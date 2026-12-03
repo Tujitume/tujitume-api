@@ -19,7 +19,7 @@ class CostCatalog
     {
         $date = ($at ?? now())->toDateString();
 
-        return CostItem::where('effective_from', '<=', $date)->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $date))->get();
+        return CostItem::whereDate('effective_from', '<=', $date)->where(fn ($q) => $q->whereNull('effective_to')->orWhereDate('effective_to', '>=', $date))->get();
     }
 
     /**
@@ -71,8 +71,17 @@ class CostCatalog
     {
         $date = ($at ?? now())->toDateString();
 
-        return StaffRate::where('role', $role)->where('effective_from', '<=', $date)
-            ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $date))->orderByDesc('effective_from')->first();
+        return StaffRate::where('role', $role)->whereDate('effective_from', '<=', $date)
+            ->where(fn ($q) => $q->whereNull('effective_to')->orWhereDate('effective_to', '>=', $date))->orderByDesc('effective_from')->first();
+    }
+
+    /** Roles that have a rate today, newest first. */
+    public function staffRoles(): \Illuminate\Support\Collection
+    {
+        $today = now()->toDateString();
+
+        return StaffRate::whereDate('effective_from', '<=', $today)->where(fn ($q) => $q->whereNull('effective_to')->orWhereDate('effective_to', '>=', $today))
+            ->orderByDesc('effective_from')->pluck('role')->unique()->values();
     }
 
     /**

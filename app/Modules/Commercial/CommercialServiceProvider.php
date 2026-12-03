@@ -2,6 +2,7 @@
 
 namespace App\Modules\Commercial;
 
+use App\Models\Auth\OrganizationUserRole;
 use App\Models\Auth\User;
 use App\Models\DemoRequest;
 use App\Modules\Commercial\Console\CommercialStaff;
@@ -14,13 +15,16 @@ use App\Modules\Commercial\Credits\PausedWork;
 use App\Modules\Commercial\Credits\ThresholdAlerts;
 use App\Modules\Commercial\Http\Middleware\EnsureOrganizationMember;
 use App\Modules\Commercial\Http\Middleware\EnsureStaffPermission;
+use App\Modules\Commercial\Intake\RequestAccounts;
 use App\Modules\Commercial\Metering\AiReviewMetering;
 use App\Modules\Commercial\Metering\UsageMeter;
+use App\Modules\Commercial\Models\Approval;
 use App\Modules\Commercial\Money\Fx;
 use App\Modules\Commercial\Notifications\CommercialNotifier;
-use App\Modules\Commercial\Pricing\LeadService;
+use App\Modules\Commercial\Pricing\NextStep;
 use App\Modules\Commercial\Pricing\RateCards;
 use App\Modules\Commercial\Support\Hooks;
+use App\Modules\Commercial\Support\StaffAccess;
 use App\Service\Misc\ErrorLogService;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Routing\Router;
@@ -89,8 +93,13 @@ class CommercialServiceProvider extends ServiceProvider
         $this->app->instance(Hooks::AI_LOG_METER, $safe(fn ($log) => app(AiReviewMetering::class)->aiLog($log)));
         // S5: import AI + Google Form guessing
         $this->app->instance(Hooks::AI_TASK_METER, $safe(fn (array $usage) => app(AiReviewMetering::class)->task($usage)));
-        // S9: pilot / proposal requests from the existing landing form become leads
-        $this->app->instance(Hooks::LEAD_FROM_DEMO, $safe(fn (DemoRequest $r) => app(LeadService::class)->fromDemoRequest($r)));
+        // S9: pilot / proposal requests from the website form become leads with an account of their own
+        $this->app->instance(Hooks::REQUEST_GATE, $safe(fn (array $data, ?string $ip) => app(RequestAccounts::class)->gate($data, $ip)));
+        $this->app->instance(Hooks::LEAD_FROM_DEMO, $safe(fn (DemoRequest $r) => app(RequestAccounts::class)->fromRequest($r)));
+        $this->app->instance(Hooks::REQUEST_STATUS, $safe(fn (array $ids) => NextStep::ofRequests($ids), []));
+        $this->app->instance(Hooks::TODO_COUNT, $safe(fn () => StaffAccess::single() ? NextStep::todoCount() : Approval::whereNull('decision')->count(), 0));
+        $this->app->instance(Hooks::INVITATION_INFO, $safe(fn (OrganizationUserRole $m) => app(RequestAccounts::class)->invitationInfo($m)));
+        $this->app->instance(Hooks::INVITATION_RESEND, $safe(fn (OrganizationUserRole $m) => app(RequestAccounts::class)->resend($m), false));
     }
 
     private function schedule(Schedule $s): void
@@ -111,5 +120,6 @@ class CommercialServiceProvider extends ServiceProvider
         $task('expire-proposals')->dailyAt('00:30');
         $task('fx-refresh')->dailyAt('05:00');
         $task('period-close')->monthlyOn(1, '03:00');
+        $task('clean-unclaimed')->dailyAt('02:00');
     }
 }

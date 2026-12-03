@@ -2,6 +2,8 @@
 
 **All questions answered 2026-11-30: "approve defaults" (recommended default for every item). Answers are recorded in DECISIONS.md.**
 
+Q-STAFF (permissions), Q-ROLES and Q-INTAKE were superseded on 2026-12-03: see D-016 to D-018 in [DECISIONS.md](DECISIONS.md).
+
 ## Blocking structure questions (new, from discovery)
 
 ### Q-CONFLICT — committed merge-conflict markers · answered (default)

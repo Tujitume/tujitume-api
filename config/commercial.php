@@ -16,6 +16,10 @@ return [
     // off | warn | enforce. Per-organization overrides live in commercial_org_flags.enforcement.
     'enforcement' => env('COMMERCIAL_ENFORCEMENT', 'off'),
 
+    // One admin prepares, approves and sends everything: no second approver, and every platform admin has every commercial
+    // permission. Set COMMERCIAL_SINGLE_ADMIN=false to bring back the four-eyes rule and the per-person permissions.
+    'single_admin' => (bool) env('COMMERCIAL_SINGLE_ADMIN', true),
+
     // Q-UNCONTRACTED: organizations without an active contract → allow and meter in shadow.
     'uncontracted' => 'allow_shadow',
 
@@ -32,7 +36,6 @@ return [
     'public_tiers_enabled' => false,
 
     'intake' => [
-        'throttle' => '6,1',
         'captcha' => [
             'provider' => env('COMMERCIAL_CAPTCHA', 'none'), // none | recaptcha | turnstile
             'site_key' => env('COMMERCIAL_CAPTCHA_SITE_KEY'),
@@ -48,6 +51,34 @@ return [
         'auto_reply' => 'Thank you for your interest in Tujitume. We prepare pricing around the actual program you intend to manage so that you pay for the capacity, workflows and support you need. We will first confirm your program scope, expected volume, review process, disbursement and verification requirements, integrations and anticipated AI usage. We will then provide a proposal covering implementation, the recurring subscription, included AI credits and options for additional prepaid credits or controlled pay-as-you-go usage.',
     ],
 
+    // Accounts opened by the basic website form ("Start a Pilot" / "Request a Proposal")
+    'requests' => [
+        'link_days' => 14,       // how long the "set your password" link works
+        'resend_minutes' => 10,  // the same link is not emailed again sooner than this
+        'unclaimed_days' => 60,  // an account nobody ever opened is removed after this, freeing the email address
+    ],
+
+    // Starting estimates behind the auto-filled scope and calculator: hours, credits and dates, never prices (prices come from
+    // the approved policy, staff rates and reference costs). Staff see every assumption and can change every value.
+    'estimates' => [
+        'roles' => ['implementation' => 'implementation', 'support' => 'support'],
+        'implementation_hours' => ['base' => 16, 'per_program' => 4, 'max_programs' => 10, 'per_workflow' => 2, 'per_extra_round' => 2,
+            'training' => 4, 'reporting' => 4, 'field_verification' => 4, 'migration_active' => 12, 'migration_history' => 24, 'varied_workflows_factor' => '1.5'],
+        // 0 = built in: listed as included, never a separate price line
+        'integration_hours' => ['crm' => 24, 'accounting' => 24, 'payments' => 16, 'identity' => 0, 'sso' => 24, 'bi' => 0, 'api' => 16, 'branding' => 0, 'mpesa' => 0, 'other' => 16],
+        'support_hours' => ['base' => 2, 'account_manager' => 4, 'launch' => 2, 'extended' => 2, 'weekend' => 4],
+        'scenario_factors' => ['high' => '1.5', 'exceptional' => '2'],
+        'pilot_months' => 3,
+        'contract_months' => 12,
+        'start_in_days' => 14,
+        'included_credits_step' => 10,
+        'bundle_credits_step' => 50,
+        'cap_step_minor' => 1000,
+        'credit_validity_days' => 30,
+        'documents_per_application' => 3,
+        'concession_months' => 6,
+    ],
+
     'proposals' => [
         'valid_days' => 30,
         'number_prefix' => 'PRP',
@@ -59,6 +90,7 @@ return [
     ],
 
     'contracts' => [
+        'auto_create' => true, // the contract is prepared by itself when the customer accepts; staff only launch it
         'review_after_days' => ['min' => 60, 'max' => 90, 'default' => 60],
         'discount_reminder_days' => [30, 14, 7],
     ],

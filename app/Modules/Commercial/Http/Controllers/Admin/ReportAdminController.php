@@ -81,7 +81,7 @@ class ReportAdminController extends Controller
         $admin = $request->user('admin');
 
         return $this->ok('Staff.', ['id' => $admin->id, 'name' => $admin->name, 'email' => $admin->email, 'permissions' => StaffAccess::of((int) $admin->id),
-            'flags' => ['metering' => (bool) config('commercial.metering'), 'enforcement' => config('commercial.enforcement'), 'public_tiers_enabled' => false]]);
+            'flags' => ['metering' => (bool) config('commercial.metering'), 'enforcement' => config('commercial.enforcement'), 'public_tiers_enabled' => false, 'single_admin' => StaffAccess::single()]]);
     }
 
     private function csv(array $rows, string $name)

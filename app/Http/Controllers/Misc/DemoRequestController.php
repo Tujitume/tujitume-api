@@ -35,11 +35,24 @@ class DemoRequestController extends Controller
             'program_industry_id' => ['nullable', 'integer', 'exists:program_industries,id'],
             'notes' => ['nullable', 'string', 'max:5000'],
             'timezone' => ['nullable', 'string', 'max:64', Rule::in(timezone_identifiers_list())],
+            // Spam controls: a field people never see, and the captcha when one is configured
+            'website' => ['nullable', 'string', 'max:200'],
+            'captcha_token' => ['nullable', 'string', 'max:4000'],
         ]);
         $data['request_type'] = DemoRequest::normalizeRequestType($data['request_type']);
         $data['email'] = strtolower(trim($data['email']));
 
-        if ($duplicate = $this->requests->openDuplicate($data['email'], $data['request_type'])) {
+        if (trim((string) ($data['website'] ?? '')) !== '') {
+            // Filled in by a bot: answered like a success, nothing is stored
+            return response()->json(['message' => 'Thank you. Your request was sent. We have emailed you a confirmation and will reply soon.'], 201);
+        }
+
+        // Commercial module seam: pilot and proposal requests (their accounts, one open request each)
+        $gate = app()->bound('commercial.request_gate') ? app('commercial.request_gate')($data, $request->ip()) : null;
+        if (isset($gate['body'])) return response()->json($gate['body'], $gate['status']);
+        unset($data['website'], $data['captcha_token']);
+
+        if (! $gate && ($duplicate = $this->requests->openDuplicate($data['email'], $data['request_type']))) {
             return response()->json([
                 'message' => $this->requests->duplicateMessage($duplicate),
                 'code' => 'request_already_open',
@@ -51,9 +64,11 @@ class DemoRequestController extends Controller
             $this->requests->submit($data);
 
             return response()->json([
-                'message' => $data['request_type'] === DemoRequest::TYPE_DEMO
+                'message' => $this->requests->submittedMessage ?? ($data['request_type'] === DemoRequest::TYPE_DEMO
                     ? 'Thank you. Your demo request was sent. We have emailed you a confirmation and will email you again once it is reviewed.'
-                    : 'Thank you. Your request was sent. We have emailed you a confirmation and will reply soon.',
+                    : 'Thank you. Your request was sent. We have emailed you a confirmation and will reply soon.'),
+                // true: the email holds the link to the customer's account and the full form
+                'link_sent' => $this->requests->submittedMessage !== null,
             ], 201);
         } catch (\Throwable $e) {
             ErrorLogService::report($e, ['input' => $request->except(['password', 'token'])]);

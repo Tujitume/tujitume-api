@@ -9,14 +9,23 @@ use App\Modules\Commercial\Models\StaffPermission;
  *   manage  leads, scoping, calculator, proposals (prepare), contracts, time entries, reports
  *   approve approve/reject proposals, concessions, policies, rate cards, cost rates, allotments (four-eyes: never your own)
  *   finance cost catalog, staff rates, invoices, payments, FX
+ * One-admin mode (config commercial.single_admin, the default): every platform admin has every permission and approves
+ * their own work, so nothing waits for a second person.
  */
 class StaffAccess
 {
     public const PERMISSIONS = ['manage', 'approve', 'finance'];
 
+    /** One admin prepares, approves and sends everything. */
+    public static function single(): bool
+    {
+        return (bool) config('commercial.single_admin');
+    }
+
     public static function has(?int $adminId, string $permission): bool
     {
         if (! $adminId) return false;
+        if (self::single()) return in_array($permission, self::PERMISSIONS, true);
 
         return StaffPermission::where('admin_id', $adminId)->where('permission', $permission)->exists();
     }
@@ -24,6 +33,7 @@ class StaffAccess
     public static function of(?int $adminId): array
     {
         if (! $adminId) return [];
+        if (self::single()) return self::PERMISSIONS;
 
         return StaffPermission::where('admin_id', $adminId)->pluck('permission')->all();
     }

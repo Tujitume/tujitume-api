@@ -7,6 +7,13 @@
         <div class="content container-fluid">
             @include('admin.demo_requests._tabs', ['pageTitle' => 'Request #'.$r->id])
 
+            @if($handled)
+                <div class="alert alert-info d-flex justify-content-between align-items-center flex-wrap" style="gap:.5rem">
+                    <span><strong>This request is handled in Commercial ({{ $handled['reference'] }}).</strong> {{ $handled['step'] }}. The customer has their own account and form; pricing, proposal and contract are there.</span>
+                    <a class="btn btn-sm btn-primary" href="{{ $handled['url'] }}">Open in Commercial</a>
+                </div>
+            @endif
+
             <div class="row">
                 <div class="col-lg-7">
                     <div class="card">
@@ -79,7 +86,7 @@
 
                     @php($pc = config('proposals'))
                     @php($money = fn ($v) => $pc['currency'].' '.number_format((float) $v, 2))
-                    @if($r->request_type !== 'demo')
+                    @if($r->request_type !== 'demo' && ! $handled)
                     <div class="card" id="proposal-terms">
                         <div class="card-header"><h5 class="card-title mb-0">Proposal terms (internal calculator)</h5></div>
                         <div class="card-body">
@@ -183,7 +190,7 @@
                     </div>
                     @endif
 
-                    @if(!in_array($r->status, ['rejected', 'expired', 'closed', 'converted'], true))
+                    @if(! $handled && !in_array($r->status, ['rejected', 'expired', 'closed', 'converted'], true))
                         <div class="card">
                             <div class="card-header"><h5 class="card-title mb-0">{{ $r->request_type === 'demo' ? 'Email the requester' : 'Proposal / reply' }}</h5></div>
                             <div class="card-body">
@@ -209,7 +216,9 @@
                 </div>
 
                 <div class="col-lg-5">
-                    @if($r->status === 'pending')
+                    @if($handled)
+                        {{-- closed, priced and answered in Commercial --}}
+                    @elseif($r->status === 'pending')
                         <div class="card">
                             <div class="card-header"><h5 class="card-title mb-0">Review</h5></div>
                             <div class="card-body">

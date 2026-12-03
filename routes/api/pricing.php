@@ -8,8 +8,8 @@
 | answers 404 while config('commercial.enabled') is false; removing the module removes them all.
 |
 |   /api/lipr-callback/commercial            signed LIPR result callback (M-Pesa STK for invoices)
-|   /api/v1/public/commercial/...            public intake + proposal web view (no auth, rate limited, never a price list)
-|   /api/v1/commercial/org/...               organization "Billing & AI usage" (Sanctum; tenant-scoped; writes: account admin)
+|   /api/v1/public/commercial/...            request-form settings + proposal web view (no auth, rate limited, never a price list)
+|   /api/v1/commercial/org/...               organization requests and "Billing & AI usage" (Sanctum; tenant-scoped; writes: account admin)
 |   /api/v1/commercial/admin/...             staff console API (admin session guard + commercial permissions)
 */
 
@@ -24,6 +24,7 @@ use App\Modules\Commercial\Http\Controllers\Org\BillingController;
 use App\Modules\Commercial\Http\Controllers\Org\BundleController;
 use App\Modules\Commercial\Http\Controllers\Org\CommercialMpesaController;
 use App\Modules\Commercial\Http\Controllers\Org\InvoiceController;
+use App\Modules\Commercial\Http\Controllers\Org\RequestController;
 use App\Modules\Commercial\Http\Controllers\Public\IntakeController;
 use App\Modules\Commercial\Http\Controllers\Public\PublicProposalController;
 use Illuminate\Support\Facades\Route;
@@ -35,10 +36,9 @@ Route::middleware(['api', 'commercial.enabled', 'lipr.callback'])->prefix('api')
 
 // ── Public ───────────────────────────────────────────────────────────────────────────────────────
 Route::middleware(['api', 'commercial.enabled'])->prefix('api/v1/public/commercial')->group(function () {
-    Route::get('intake-config', [IntakeController::class, 'config'])->middleware('throttle:60,1');
-    Route::post('leads', [IntakeController::class, 'store'])->middleware('throttle:'.config('commercial.intake.throttle', '6,1'))->name('commercial.leads.store');
-    Route::get('proposals/{token}', [PublicProposalController::class, 'show'])->middleware('throttle:60,1');
-    Route::post('proposals/{token}/accept', [PublicProposalController::class, 'accept'])->middleware('throttle:10,1');
+    Route::get('intake-config', [IntakeController::class, 'config'])->middleware('throttle:60,1,commercial-intake');
+    Route::get('proposals/{token}', [PublicProposalController::class, 'show'])->middleware('throttle:60,1,commercial-proposal');
+    Route::post('proposals/{token}/accept', [PublicProposalController::class, 'accept'])->middleware('throttle:10,1,commercial-accept');
     Route::get('files/{type}/{id}', [PublicProposalController::class, 'download'])->whereIn('type', ['proposal', 'invoice'])->whereNumber('id')
         ->middleware('throttle:60,1')->name('commercial.files.download');
 });
@@ -56,14 +56,20 @@ Route::middleware(['api', 'commercial.enabled', 'auth:sanctum', 'throttle:api', 
     Route::get('invoices/{invoice}/pdf', [InvoiceController::class, 'pdf'])->whereNumber('invoice');
     Route::get('payments', [InvoiceController::class, 'payments']);
     Route::get('payments/{payment}/status', [CommercialMpesaController::class, 'status'])->whereNumber('payment');
+    // The private "Start a Pilot" / "Request a Proposal" form
+    Route::get('requests', [RequestController::class, 'index']);
+    Route::get('requests/{type}', [RequestController::class, 'show'])->whereIn('type', ['pilot', 'proposal']);
 
     // Account administrator only (organization owner or super_admin)
     Route::middleware('commercial.org:admin')->group(function () {
+        Route::put('requests/{type}/draft', [RequestController::class, 'saveDraft'])->whereIn('type', ['pilot', 'proposal']);
+        Route::delete('requests/{type}/draft', [RequestController::class, 'clearDraft'])->whereIn('type', ['pilot', 'proposal']);
+        Route::post('requests/{type}', [RequestController::class, 'submit'])->whereIn('type', ['pilot', 'proposal'])->middleware('throttle:10,1,commercial-request');
         Route::patch('controls', [BillingController::class, 'controls']);
         Route::post('bundle-options/{bundleOption}/purchase', [BundleController::class, 'purchase'])->whereNumber('bundleOption');
         Route::post('continuation-requests/{continuationRequest}/approve', [BundleController::class, 'approve'])->whereNumber('continuationRequest');
         Route::post('continuation-requests/{continuationRequest}/decline', [BundleController::class, 'decline'])->whereNumber('continuationRequest');
-        Route::post('payments/mpesa/initiate', [CommercialMpesaController::class, 'initiate_payment'])->middleware('throttle:6,1');
+        Route::post('payments/mpesa/initiate', [CommercialMpesaController::class, 'initiate_payment'])->middleware('throttle:6,1,commercial-mpesa');
     });
 });
 
@@ -76,7 +82,8 @@ Route::middleware(['web', 'commercial.enabled'])->prefix('api/v1/commercial/admi
         Route::get('leads/{lead}', [LeadAdminController::class, 'show'])->whereNumber('lead');
         Route::patch('leads/{lead}', [LeadAdminController::class, 'update'])->whereNumber('lead');
         Route::post('leads/{lead}/scopes', [LeadAdminController::class, 'storeScope'])->whereNumber('lead');
-        Route::post('leads/{lead}/invite', [LeadAdminController::class, 'invite'])->whereNumber('lead')->middleware('throttle:10,1');
+        Route::post('leads/{lead}/invite', [LeadAdminController::class, 'invite'])->whereNumber('lead')->middleware('throttle:10,1,commercial-invite');
+        Route::get('leads/{lead}/calculator-defaults', [LeadAdminController::class, 'calculatorDefaults'])->whereNumber('lead');
         Route::get('organizations', [LeadAdminController::class, 'organizations']);
         Route::get('time-entries', [LeadAdminController::class, 'timeEntries']);
         Route::post('time-entries', [LeadAdminController::class, 'storeTimeEntry']);
@@ -120,6 +127,7 @@ Route::middleware(['web', 'commercial.enabled'])->prefix('api/v1/commercial/admi
     });
 
     Route::middleware('commercial.staff:approve')->group(function () {
+        Route::post('proposals/{proposal}/approve-and-send', [ProposalAdminController::class, 'approveAndSend'])->whereNumber('proposal');
         Route::post('proposals/{proposal}/approve', [ProposalAdminController::class, 'approve'])->whereNumber('proposal');
         Route::post('proposals/{proposal}/reject', [ProposalAdminController::class, 'reject'])->whereNumber('proposal');
         Route::post('proposals/{proposal}/request-changes', [ProposalAdminController::class, 'requestChanges'])->whereNumber('proposal');
@@ -128,6 +136,7 @@ Route::middleware(['web', 'commercial.enabled'])->prefix('api/v1/commercial/admi
 
     Route::middleware('commercial.staff:manage|finance')->group(function () {
         Route::get('costing/{kind}', [CostingAdminController::class, 'index'])->whereIn('kind', ['cost-items', 'staff-rates', 'ai-cost-rates', 'allocation-rules', 'action-types']);
+        Route::get('pricing-settings', [PolicyAdminController::class, 'settings']);
         Route::get('policies', [PolicyAdminController::class, 'policies']);
         Route::get('rate-cards', [PolicyAdminController::class, 'rateCards']);
         Route::get('invoices', [BillingAdminController::class, 'invoices']);
@@ -142,6 +151,7 @@ Route::middleware(['web', 'commercial.enabled'])->prefix('api/v1/commercial/admi
         Route::post('costing/{kind}', [CostingAdminController::class, 'store'])->whereIn('kind', $kinds);
         Route::patch('costing/{kind}/{id}', [CostingAdminController::class, 'update'])->whereIn('kind', $kinds)->whereNumber('id');
         Route::post('costing/{kind}/{id}/request-approval', [CostingAdminController::class, 'requestApproval'])->whereIn('kind', ['ai-cost-rates', 'allocation-rules'])->whereNumber('id');
+        Route::put('pricing-settings', [PolicyAdminController::class, 'saveSettings']);
         Route::post('policies', [PolicyAdminController::class, 'storePolicy']);
         Route::patch('policies/{policy}', [PolicyAdminController::class, 'updatePolicy'])->whereNumber('policy');
         Route::post('policies/{policy}/request-approval', [PolicyAdminController::class, 'requestPolicyApproval'])->whereNumber('policy');

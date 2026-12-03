@@ -6,8 +6,10 @@ use App\Modules\Commercial\Documents\Pdf;
 use App\Modules\Commercial\Documents\ProposalPdf;
 use App\Modules\Commercial\Http\Controllers\Concerns\Responds;
 use App\Modules\Commercial\Http\Controllers\Public\PublicProposalController;
+use App\Modules\Commercial\Intake\CalculatorDefaults;
 use App\Modules\Commercial\Models\Approval;
 use App\Modules\Commercial\Models\Concession;
+use App\Modules\Commercial\Models\Contract;
 use App\Modules\Commercial\Models\Lead;
 use App\Modules\Commercial\Models\Proposal;
 use App\Modules\Commercial\Policy\RecordApprovals;
@@ -18,15 +20,21 @@ use App\Modules\Commercial\Support\MoneyView;
 use App\Modules\Commercial\Support\StaffAccess;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Validation\Rule;
 
 /** Calculator, proposals (CRUD, approval workflow, send, PDF, manual acceptance, versions), approvals queue, concessions register. */
 class ProposalAdminController extends Controller
 {
     use Responds;
 
-    public function calculate(Request $request, PricingCalculator $calculator)
+    /** With "auto": the values that still follow the recommendations are worked out again and sent back in "input". */
+    public function calculate(Request $request, PricingCalculator $calculator, CalculatorDefaults $defaults)
     {
-        return $this->ok('Calculated (nothing saved).', $calculator->run($this->input($request)));
+        $input = $this->input($request);
+        if (! array_key_exists('auto', $input)) return $this->ok('Calculated (nothing saved).', $calculator->run($input));
+        [$input, $out] = $defaults->recalculate($input, (array) $input['auto']);
+
+        return $this->ok('Calculated (nothing saved).', $out + ['input' => $input]);
     }
 
     public function index(Request $request)
@@ -46,6 +54,8 @@ class ProposalAdminController extends Controller
                 'bundle_options' => $p->bundleOptions, 'concessions' => $p->concessions, 'approvals' => $p->approvals],
             'lines' => $p->lines, 'content' => $p->content, 'credit_terms' => $p->credit_terms,
             'customer_preview' => app(ProposalBuilder::class)->sections($p),
+            'contact' => ['name' => $p->lead?->contact_name, 'role' => $p->lead?->contact_role, 'email' => $p->lead?->contact_email],
+            'contract' => Contract::where('proposal_id', $p->id)->latest('id')->first()?->only(['id', 'status']),
             'share_url' => $p->share_token ? ProposalService::shareUrl($p) : null,
             'versions' => Proposal::where('number', $p->number)->orderBy('version')->get(['id', 'version', 'status', 'created_at']),
         ]);
@@ -78,6 +88,15 @@ class ProposalAdminController extends Controller
     public function approve(Request $request, int $proposal, ProposalService $proposals)
     {
         return $this->act(fn () => $proposals->approve(Proposal::findOrFail($proposal), (int) $request->user('admin')->id, $request->input('comment')), 'Proposal approved.');
+    }
+
+    /** One-admin mode: check, approve and email in one step (an invalid draft stays a draft and says what to fix). */
+    public function approveAndSend(Request $request, int $proposal, ProposalService $proposals)
+    {
+        $request->validate(['email' => 'nullable|email']);
+
+        return $this->act(fn () => $proposals->approveAndSend(Proposal::findOrFail($proposal), (int) $request->user('admin')->id, $request->input('email')), 'Proposal sent to the customer.',
+            fn ($p) => ['share_url' => ProposalService::shareUrl($p)]);
     }
 
     public function reject(Request $request, int $proposal, ProposalService $proposals)
@@ -171,11 +190,12 @@ class ProposalAdminController extends Controller
             'bundles' => 'nullable|array', 'bundles.*.credits' => ['required', 'regex:/^\d{1,12}(\.\d{1,4})?$/'], 'bundles.*.factor' => ['nullable', 'regex:/^\d(\.\d{1,4})?$/'],
             'prepaid_factor' => ['nullable', 'regex:/^\d(\.\d{1,4})?$/'], 'payg_factor' => ['nullable', 'regex:/^\d(\.\d{1,4})?$/'],
             'control_mode' => 'nullable|in:hard_stop,admin_approval,capped_payg,auto_recharge', 'monthly_cap_minor' => 'nullable|integer|min:1',
-            'custom_development' => 'nullable|array', 'integrations' => 'nullable|array', 'concessions' => 'nullable|array',
+            'custom_development' => 'nullable|array', 'integrations' => 'nullable|array', 'support_addons' => 'nullable|array', 'concessions' => 'nullable|array',
             'concessions.*.expires_at' => 'nullable|date', 'cost_components' => 'nullable|array', 'credit_terms' => 'nullable|array',
             'credit_terms.validity_days' => 'nullable|integer|min:1|max:3650', 'credit_terms.rollover' => 'nullable|boolean', 'credit_terms.usage_period' => 'nullable|in:monthly,quarterly,annual',
             'pilot_start' => 'nullable|date', 'pilot_end' => ['nullable', 'date', ...($request->filled('pilot_start') ? ['after:pilot_start'] : [])], 'valid_until' => 'nullable|date', 'review_after_days' => 'nullable|integer|min:60|max:90',
-            'content' => 'nullable|array', 'commitment' => 'nullable|array', 'ai' => 'nullable|array',
+            'content' => 'nullable|array', 'commitment' => 'nullable|array', 'ai' => 'nullable|array', 'concession_reason' => 'nullable|string|max:1000',
+            'auto' => 'nullable|array', 'auto.*' => Rule::in(CalculatorDefaults::AUTO),
             'subscription.support_hours_per_month' => 'nullable|array', 'subscription.support_hours_per_month.*.role' => 'required|string',
             'subscription.support_hours_per_month.*.hours' => ['required', 'regex:/^\d{1,6}(\.\d{1,2})?$/'],
             'subscription.drivers' => 'nullable|array', 'subscription.drivers.*' => ['nullable', 'regex:/^\d{1,12}(\.\d{1,4})?$/'],

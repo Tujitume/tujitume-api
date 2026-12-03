@@ -19,7 +19,7 @@ use App\Service\Notification\NotificationService;
 class CommercialNotifier
 {
     public const CUSTOMER_EVENTS = [
-        'commercial.lead_received', 'commercial.credit_alert', 'commercial.credits_exhausted', 'commercial.continuation_requested', 'commercial.continuation_decided',
+        'commercial.request_link', 'commercial.account_ready', 'commercial.lead_received', 'commercial.credit_alert', 'commercial.credits_exhausted', 'commercial.continuation_requested', 'commercial.continuation_decided',
         'commercial.bundle_purchased', 'commercial.invoice_issued', 'commercial.payment_received', 'commercial.pilot_discount_expiring',
         'commercial.proposal_ready', 'commercial.ai_paused_deadline',
     ];
@@ -61,8 +61,11 @@ class CommercialNotifier
     {
         $config = $this->config($event, $data);
         $emails = collect(config('commercial.intake.staff_notify_emails', []));
-        $managers = StaffPermission::whereIn('permission', $config['permissions'] ?? ['manage'])->pluck('admin_id');
+        // One-admin mode: everyone who works in the console hears about everything, else the team's own address
+        $single = (bool) config('commercial.single_admin');
+        $managers = StaffPermission::when(! $single, fn ($q) => $q->whereIn('permission', $config['permissions'] ?? ['manage']))->pluck('admin_id');
         $emails = $emails->merge(Admin::whereIn('id', $managers)->pluck('email'))->filter()->unique();
+        if ($single && $emails->isEmpty()) $emails = collect([(string) config('mail.tujitume.contact_email', 'info@tujitume.com')]);
         $n = 0;
         foreach ($emails as $email) {
             if (! $this->deliverable(null, $email)) continue;
@@ -106,8 +109,24 @@ class CommercialNotifier
         $billing = $front.'/dashboard/billing';
         $admin = rtrim((string) config('app.url'), '/').'/admin/commercial';
         $v = fn ($k, $default = '') => e((string) ($d[$k] ?? $default));
+        $form = ($d['source'] ?? '') === 'start_pilot' ? 'pilot request' : 'proposal request';
+        $new = ! empty($d['new_account']);
 
         return match ($event) {
+            'commercial.request_link' => [
+                'subject' => $new ? 'Set your password to continue your '.$form : 'Continue your '.$form, 'title' => $new ? 'Your account is ready' : 'Continue your '.$form,
+                'lines' => $new ? [
+                    'Thank you for your interest in Tujitume. We opened an account for '.$v('org_name').' with your email address.',
+                    'Choose a password and your '.$form.' opens. What you already told us is filled in, and you can save it and come back at any time.',
+                    'This link is personal and works until '.$v('valid_until').'.',
+                ] : ['Thank you for your interest in Tujitume. Sign in with '.$v('email').' and your '.$form.' opens. What we already know about your organization is filled in, and you can save it and come back at any time.'],
+                'action_label' => $new ? 'Choose a password and continue' : 'Sign in and continue', 'action_url' => $d['url'] ?? $front],
+            'commercial.account_ready' => [
+                'subject' => 'Open your Tujitume account', 'title' => 'Your account is ready',
+                'lines' => array_merge(['Thank you for accepting our proposal. '.$v('org_name').' has its own Tujitume account and workspace.'], $new
+                    ? ['Choose a password to open it. Your plan is the one in the proposal you accepted, so there is no subscription to choose.', 'This link is personal and works until '.$v('valid_until').'.']
+                    : ['Sign in with '.$v('email').' to open it. Your plan is the one in the proposal you accepted, so there is no subscription to choose.']),
+                'action_label' => $new ? 'Choose a password' : 'Sign in', 'action_url' => $d['url'] ?? $front],
             'commercial.lead_received' => [
                 'subject' => 'Thank you for your interest in Tujitume', 'title' => ($d['source'] ?? '') === 'start_pilot' ? 'Your pilot request' : 'Your proposal request',
                 'lines' => [e((string) config('commercial.intake.auto_reply'))]],
@@ -152,9 +171,10 @@ class CommercialNotifier
                 'lines' => ['AI review in '.$v('round_name').' is paused because AI credits are used up. The review period ends on '.$v('review_end').'.', 'Applications are waiting, not failed: they continue automatically when credits are added.'],
                 'action_label' => 'Add credits', 'action_url' => $billing],
             'commercial.new_lead' => ['permissions' => ['manage'],
-                'subject' => 'New lead: '.$v('org_name').' ('.$v('source').')', 'title' => 'New commercial lead',
-                'lines' => [$v('org_name').' — '.$v('contact_name').' ('.$v('contact_email').')','Reference '.$v('reference').'. No price has been quoted.'],
-                'action_label' => 'Open lead', 'action_url' => $admin.'#/leads/'.$v('id')],
+                'subject' => (! empty($d['updated']) ? 'Request changed: ' : 'New request to price: ').$v('org_name').' ('.$v('source').')',
+                'title' => ! empty($d['updated']) ? 'The customer changed their request' : 'New request to price',
+                'lines' => [$v('org_name').' — '.$v('contact_name').' ('.$v('contact_email').')', 'Reference '.$v('reference').'. The scope and the prices are already filled in: check them and send the proposal.'],
+                'action_label' => 'Open request', 'action_url' => $admin.'#/leads/'.$v('id')],
             'commercial.proposal_pending_approval' => ['permissions' => ['approve'],
                 'subject' => 'Proposal awaiting approval: '.$v('number'), 'title' => 'Proposal awaiting approval',
                 'lines' => ['Proposal '.$v('number').' v'.$v('version').' for '.$v('org_name').' needs a decision.', $v('violations', '0').' guardrail item(s) need review.'],
@@ -164,8 +184,9 @@ class CommercialNotifier
                 'lines' => [$v('comment', '—')], 'action_label' => 'Open proposal', 'action_url' => $admin.'#/proposals/'.$v('id')],
             'commercial.proposal_accepted' => [
                 'subject' => 'Proposal accepted: '.$v('number'), 'title' => 'Proposal accepted',
-                'lines' => [$v('name').' accepted proposal '.$v('number').' for '.$v('org_name').'. Create the contract and complete the launch checklist. '.$v('sign_up')],
-                'action_label' => 'Open proposal', 'action_url' => $admin.'#/proposals/'.$v('id')],
+                'lines' => [$v('name').' accepted proposal '.$v('number').' for '.$v('org_name').'. '.(! empty($d['contract_id'])
+                    ? 'The contract is prepared: check it and press Launch.' : 'Create the contract and complete the launch checklist.').' '.$v('sign_up')],
+                'action_label' => ! empty($d['contract_id']) ? 'Open contract' : 'Open proposal', 'action_url' => $admin.(! empty($d['contract_id']) ? '#/contracts/'.$v('contract_id') : '#/proposals/'.$v('id'))],
             'commercial.pilot_review_due' => [
                 'subject' => 'Pilot review due: '.$v('org_name'), 'title' => 'Pilot review due',
                 'lines' => ['The pilot review for '.$v('org_name').' is due on '.$v('due_at').'. The review report is ready in the console.'],

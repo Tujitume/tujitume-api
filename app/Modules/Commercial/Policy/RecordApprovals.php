@@ -11,6 +11,7 @@ use App\Modules\Commercial\Models\Policy;
 use App\Modules\Commercial\Models\RateCard;
 use App\Modules\Commercial\Money\Credits;
 use App\Modules\Commercial\Support\Audit;
+use App\Modules\Commercial\Support\StaffAccess;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
@@ -18,6 +19,7 @@ use Illuminate\Support\Facades\DB;
  * Policy, rate-card, cost-rate and allocation-rule changes go through approvals too (Section 4), with four-eyes:
  * draft → pending_approval → active (the previous active version is retired) | rejected (back to draft).
  * Manual credit adjustments (goodwill / adjustment) are approval requests executed on approval.
+ * In one-admin mode a request is decided at once by the same person (still recorded and audited).
  */
 class RecordApprovals
 {
@@ -32,15 +34,16 @@ class RecordApprovals
         return DB::transaction(function () use ($type, $record, $adminId) {
             $record->update(['status' => 'pending_approval']);
             Audit::record($type.'.approval_requested', $record, ['status' => 'draft'], ['status' => 'pending_approval']);
+            $approval = Approval::create(['subject_type' => $type, 'subject_id' => $record->id, 'requested_by' => $adminId]);
 
-            return Approval::create(['subject_type' => $type, 'subject_id' => $record->id, 'requested_by' => $adminId]);
+            return StaffAccess::single() ? $this->decide($approval, $adminId, true) : $approval;
         });
     }
 
     public function decide(Approval $approval, int $adminId, bool $approve, ?string $comment = null): Approval
     {
         if ($approval->decision !== null) throw new \DomainException('record_not_pending');
-        if ((int) $approval->requested_by === $adminId) throw new \DomainException('four_eyes');
+        if (! StaffAccess::single() && (int) $approval->requested_by === $adminId) throw new \DomainException('four_eyes');
 
         return DB::transaction(function () use ($approval, $adminId, $approve, $comment) {
             if ($approval->subject_type === 'credit_adjustment') {
@@ -65,14 +68,16 @@ class RecordApprovals
         });
     }
 
-    /** Manual allot / adjustment request (executed when another approver approves). */
+    /** Manual allot / adjustment request (executed when another approver approves; at once in one-admin mode). */
     public function requestAdjustment(Contract $contract, string $source, string $credits, string $reason, ?string $expiresAt, int $adminId): Approval
     {
-        $approval = Approval::create(['subject_type' => 'credit_adjustment', 'subject_id' => $contract->id, 'requested_by' => $adminId,
-            'violations' => ['source' => $source, 'credits' => Credits::of($credits)->value, 'reason' => $reason, 'expires_at' => $expiresAt]]);
-        Audit::record('credits.adjustment_requested', $contract, null, $approval->violations);
+        return DB::transaction(function () use ($contract, $source, $credits, $reason, $expiresAt, $adminId) {
+            $approval = Approval::create(['subject_type' => 'credit_adjustment', 'subject_id' => $contract->id, 'requested_by' => $adminId,
+                'violations' => ['source' => $source, 'credits' => Credits::of($credits)->value, 'reason' => $reason, 'expires_at' => $expiresAt]]);
+            Audit::record('credits.adjustment_requested', $contract, null, $approval->violations);
 
-        return $approval;
+            return StaffAccess::single() ? $this->decide($approval, $adminId, true) : $approval;
+        });
     }
 
     private function executeAdjustment(Approval $approval, int $adminId): void

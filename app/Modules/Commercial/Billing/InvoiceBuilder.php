@@ -21,8 +21,9 @@ use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Invoices: first (implementation + first subscription period + separately priced one-time lines), period
- * (subscription at the date-effective price + PAYG usage since the last invoice), bundle, manual.
+ * Invoices: first (implementation + separately priced one-time lines + first period), period (subscription at the
+ * date-effective price + monthly add-ons + PAYG usage since the last invoice), usage (the PAYG left when a contract is
+ * over), bundle, manual.
  * Half-up rounding happens only here, once per invoice line. Tax lines are policy-driven (Q-TAX): none until finance
  * sets a rule — never hard-coded. Every issued invoice stores its FX snapshot.
  */
@@ -37,30 +38,43 @@ class InvoiceBuilder
     public function first(Contract $contract): Invoice
     {
         return $this->idempotent("first:c{$contract->id}", function () use ($contract) {
-            $start = Carbon::parse($contract->start_date);
-            [$end, $sub] = $this->subscriptionFor($contract, $start);
-            $lines = [];
-            if ($contract->implementation_fee_minor > 0) {
-                $lines[] = ['kind' => 'implementation_fee', 'description' => 'Implementation fee (one time)', 'quantity' => '1', 'unit_price_minor' => (int) $contract->implementation_fee_minor];
-            }
-            foreach ($this->oneTimeProposalLines($contract) as $l) $lines[] = $l;
-            $lines[] = $sub;
+            [$lines, $start, $end] = $this->firstLines($contract);
 
             return $this->create($contract, 'first', $lines, $start, $end, "first:c{$contract->id}");
         });
     }
 
-    /** Subscription for the period starting at $start, plus PAYG credits used and not yet invoiced. */
+    /** What the first invoice will come to (staff see it before they launch). */
+    public function firstTotalMinor(Contract $contract): int
+    {
+        return (int) array_sum(array_map(fn ($l) => Dec::toInt(Dec::mul((int) $l['unit_price_minor'], Dec::input($l['quantity'] ?? '1'))), $this->firstLines($contract)[0]));
+    }
+
+    /** Subscription and monthly add-ons for the period starting at $start, plus PAYG credits used and not yet invoiced. */
     public function period(Contract $contract, Carbon $start): Invoice
     {
         return $this->idempotent("period:c{$contract->id}:{$start->toDateString()}", function () use ($contract, $start) {
-            [$end, $sub] = $this->subscriptionFor($contract, $start);
-            $lines = [$sub];
+            [$end, $lines] = $this->periodLines($contract, $start);
             $payg = $this->takePayg($contract);
             if ($payg) $lines[] = $payg;
 
             return $this->create($contract, 'period', $lines, $start, $end, "period:c{$contract->id}:{$start->toDateString()}");
         });
+    }
+
+    /** The PAYG credits used since the last invoice, when no period invoice will follow (null: none left). */
+    public function usage(Contract $contract, ?string $key = null): ?Invoice
+    {
+        if ($key !== null && Invoice::where('idempotency_key', $key)->exists()) return null;
+        if (! Balance::where('contract_id', $contract->id)->where('payg_uninvoiced_credits', '>', 0)->exists()) return null;
+        // In one step: credits taken off the balance are always on an invoice
+        $invoice = DB::transaction(function () use ($contract, $key) {
+            $line = $this->takePayg($contract);
+
+            return $line && $line['amount_minor'] > 0 ? $this->create($contract, 'usage', [$line], null, null, $key, [], false) : null;
+        });
+
+        return $invoice ? $this->issue($invoice) : null;
     }
 
     public function bundle(Contract $contract, BundleOption $option, string $key, ?int $continuationId = null): Invoice
@@ -123,7 +137,10 @@ class InvoiceBuilder
         return Invoice::where('status', 'issued')->whereDate('due_date', '<', now()->toDateString())->update(['status' => 'overdue', 'updated_at' => now()]);
     }
 
-    /** Contracts whose next period starts today or earlier get their period invoice; next_invoice_date advances. */
+    /**
+     * Contracts whose next period starts today or earlier get their period invoice; next_invoice_date advances. Contracts
+     * that are over (ended, or past their end date) get the PAYG that is left, at most once a month.
+     */
     public function runDue(): int
     {
         $n = 0;
@@ -136,11 +153,37 @@ class InvoiceBuilder
                 $n++;
             }
         });
+        Contract::whereIn('id', Balance::where('payg_uninvoiced_credits', '>', 0)->select('contract_id'))
+            ->where(fn ($q) => $q->where('status', 'ended')->orWhere(fn ($q) => $q->where('status', 'active')->whereDate('end_date', '<', now()->toDateString())))
+            ->get()->each(function (Contract $c) use (&$n) {
+                if ($this->usage($c, "usage:c{$c->id}:".now()->format('Y-m'))) $n++;
+            });
 
         return $n;
     }
 
     // ── internals ─────────────────────────────────────────────────────────────────
+
+    /** @return array{0:array,1:Carbon,2:Carbon} lines, period start and end */
+    private function firstLines(Contract $contract): array
+    {
+        $start = Carbon::parse($contract->start_date);
+        [$end, $recurring] = $this->periodLines($contract, $start);
+        $lines = [];
+        if ($contract->implementation_fee_minor > 0) {
+            $lines[] = ['kind' => 'implementation_fee', 'description' => 'Implementation fee (one time)', 'quantity' => '1', 'unit_price_minor' => (int) $contract->implementation_fee_minor];
+        }
+
+        return [array_merge($lines, $this->oneTimeProposalLines($contract), $recurring), $start, $end];
+    }
+
+    /** @return array{0:Carbon,1:array} period end, and what every period is billed: the subscription and the monthly add-ons */
+    private function periodLines(Contract $contract, Carbon $start): array
+    {
+        [$end, $sub] = $this->subscriptionFor($contract, $start);
+
+        return [$end, array_merge([$sub], $this->addonLines($contract, $start, $end))];
+    }
 
     /** @return array{0:Carbon,1:array} period end and the subscription line (monthly price summed month by month) */
     private function subscriptionFor(Contract $contract, Carbon $start): array
@@ -160,11 +203,22 @@ class InvoiceBuilder
         return [$end, ['kind' => 'subscription', 'description' => $label, 'quantity' => '1', 'unit_price_minor' => $total]];
     }
 
+    /** The proposal's monthly add-ons: the price per month, once for each month of the period. */
+    private function addonLines(Contract $contract, Carbon $start, Carbon $end): array
+    {
+        if (! $contract->proposal_id) return [];
+        $months = (string) (self::PERIOD_MONTHS[$contract->billing_period] ?? 1);
+
+        return ProposalLine::where('proposal_id', $contract->proposal_id)->where('kind', 'support_addon')->where('is_recurring', true)->where('normal_price_minor', '>', 0)->orderBy('position')->get()
+            ->map(fn ($l) => ['kind' => $l->kind, 'description' => $l->description.' '.$start->format('j M Y').' – '.$end->format('j M Y'), 'quantity' => $months, 'unit_price_minor' => (int) $l->normal_price_minor])
+            ->all();
+    }
+
     private function oneTimeProposalLines(Contract $contract): array
     {
         if (! $contract->proposal_id) return [];
 
-        return ProposalLine::where('proposal_id', $contract->proposal_id)->whereIn('kind', ['custom_development', 'integration'])->where('is_recurring', false)->get()
+        return ProposalLine::where('proposal_id', $contract->proposal_id)->whereIn('kind', ['custom_development', 'integration', 'support_addon'])->where('is_recurring', false)->orderBy('position')->get()
             ->map(fn ($l) => ['kind' => $l->kind, 'description' => $l->description, 'quantity' => (string) $l->quantity, 'unit_price_minor' => (int) ($l->pilot_price_minor ?? $l->normal_price_minor)])
             ->all();
     }

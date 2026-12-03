@@ -5,14 +5,22 @@ namespace App\Modules\Commercial\Http\Controllers\Admin;
 use App\Models\Auth\User;
 use App\Models\Organizations\Organization;
 use App\Modules\Commercial\Http\Controllers\Concerns\Responds;
+use App\Modules\Commercial\Intake\AutoScope;
+use App\Modules\Commercial\Intake\CalculatorDefaults;
+use App\Modules\Commercial\Intake\RequestBrief;
 use App\Modules\Commercial\Models\Lead;
+use App\Modules\Commercial\Models\Proposal;
 use App\Modules\Commercial\Models\TimeEntry;
+use App\Modules\Commercial\Policy\PricingPolicy;
 use App\Modules\Commercial\Pricing\CustomerAccount;
 use App\Modules\Commercial\Pricing\LeadService;
+use App\Modules\Commercial\Pricing\NextStep;
+use App\Modules\Commercial\Pricing\PricingCalculator;
 use App\Modules\Commercial\Pricing\Reporting;
 use App\Modules\Commercial\Support\Audit;
 use App\Modules\Commercial\Support\MoneyView;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\Rule;
 
@@ -21,6 +29,7 @@ class LeadAdminController extends Controller
 {
     use Responds;
 
+    /** ?view=todo|waiting|running|closed: requests by who has to act next (with the number in each list). */
     public function index(Request $request)
     {
         $q = Lead::query()->withCount('proposals')
@@ -33,16 +42,56 @@ class LeadAdminController extends Controller
                 200, ['Content-Type' => 'text/csv', 'Content-Disposition' => 'attachment; filename="leads.csv"']);
         }
 
-        return $this->ok('Leads.', $this->paginated($q->paginate($this->perPage()), fn ($l) => $this->row($l)));
+        $view = (string) $request->query('view');
+        if (! isset(NextStep::VIEWS[$view])) {
+            $page = $q->paginate($this->perPage());
+            $steps = NextStep::ofMany(collect($page->items()));
+
+            return $this->ok('Leads.', $this->paginated($page, fn ($l) => $this->row($l, $steps[$l->id])));
+        }
+        $all = $q->limit(NextStep::RECENT)->get();
+        $steps = NextStep::ofMany($all);
+        $lists = array_map(fn (array $keys) => $all->filter(fn ($l) => in_array($steps[$l->id]['key'], $keys, true))->values(), NextStep::VIEWS);
+        $number = LengthAwarePaginator::resolveCurrentPage();
+        $page = new LengthAwarePaginator($lists[$view]->forPage($number, $this->perPage())->values(), $lists[$view]->count(), $this->perPage(), $number);
+
+        return $this->ok('Leads.', $this->paginated($page, fn ($l) => $this->row($l, $steps[$l->id])) + ['counts' => array_map(fn ($l) => $l->count(), $lists)]);
     }
 
     public function show(int $lead)
     {
         $l = Lead::with(['scopes', 'proposals:id,lead_id,number,version,status,created_at', 'timeEntries'])->findOrFail($lead);
 
-        return $this->ok('Lead.', $this->row($l) + ['qualification' => $l->qualification, 'notes' => $l->notes, 'staff_notes' => $l->staff_notes,
-            'integration_tags' => $l->integration_tags, 'utm' => $l->utm, 'organization_id' => $l->organization_id, 'demo_request_id' => $l->demo_request_id,
-            'customer' => app(CustomerAccount::class)->summary($l), 'lost_reason' => $l->lost_reason, 'scopes' => $l->scopes, 'proposals' => $l->proposals, 'time_entries' => $l->timeEntries]);
+        $brief = RequestBrief::of($l);
+
+        return $this->ok('Lead.', $this->row($l) + ['notes' => $l->notes, 'staff_notes' => $l->staff_notes, 'integration_tags' => $l->integration_tags, 'utm' => $l->utm,
+            'organization_id' => $l->organization_id, 'demo_request_id' => $l->demo_request_id, 'customer' => app(CustomerAccount::class)->summary($l), 'lost_reason' => $l->lost_reason,
+            'brief' => ['type' => $brief->type, 'sections' => $brief->display(), 'warnings' => $brief->warnings()],
+            'scope' => $l->scopes->first() ?? (app(AutoScope::class)->build($l) + ['version' => null]), 'scopes' => $l->scopes, 'proposals' => $l->proposals, 'time_entries' => $l->timeEntries,
+            'contract' => NextStep::contract($l)?->only(['id', 'status', 'organization_id'])]);
+    }
+
+    /**
+     * The calculator filled in for this request: ?proposal= that proposal, else its newest one (a sent or expired one is
+     * saved as a new version), else everything worked out from the answers (?fresh=1: worked out again; saving still
+     * updates that proposal).
+     */
+    public function calculatorDefaults(Request $request, int $lead, CalculatorDefaults $defaults, PricingCalculator $calculator)
+    {
+        $l = Lead::findOrFail($lead);
+        $proposal = $request->integer('proposal') ? $l->proposals()->findOrFail($request->integer('proposal')) : $l->proposals()->where('status', '!=', 'superseded')->first();
+        if ($proposal && in_array($proposal->status, ['accepted', 'declined', 'superseded'], true)) $proposal = null; // the next one is a new proposal
+        $d = $defaults->for($l);
+        if ($proposal && ! $request->boolean('fresh')) {
+            $d['input'] = $defaults->reopen($d['input'], $proposal->calculator_snapshot['input'] ?? []);
+            $d['output'] = $calculator->run($d['input']);
+            $d['assumptions'] = [];
+        }
+
+        return $this->ok('Calculator.', $d + ['lead' => $this->row($l), 'limits' => ['max_pilot_discount_months' => PricingPolicy::forCalculator()->maxPilotDiscountMonths()],
+            'proposal' => $proposal ? $proposal->only(['id', 'number', 'version', 'status']) + ['new_version' => ! $proposal->isEditable() && $proposal->status !== 'pending_approval'] : null,
+            // What the last period showed (renewals)
+            'suggestions' => array_column($proposal->content['renewal_suggestions'] ?? [], 'message')]);
     }
 
     public function update(Request $request, int $lead, LeadService $leads)
@@ -52,13 +101,16 @@ class LeadAdminController extends Controller
             'status' => ['nullable', Rule::in(Lead::STATUSES)], 'lost_reason' => 'nullable|string|max:500', 'owner_admin_id' => 'nullable|integer|exists:admins,id',
             'staff_notes' => 'nullable|string|max:10000', 'integration_tags' => 'nullable|array', 'integration_tags.*' => 'string|max:60',
             'organization_id' => 'nullable|integer|exists:organizations,id',
+            'org_name' => 'sometimes|required|string|max:190', 'contact_name' => 'sometimes|required|string|max:120', 'contact_email' => 'sometimes|required|email|max:190',
+            'contact_phone' => 'nullable|string|max:40', 'contact_role' => 'nullable|string|max:120', 'country' => 'nullable|string|max:80', 'sector' => 'nullable|string|max:120',
         ]);
         try {
             if (isset($data['status']) && $data['status'] !== $l->status) $leads->transition($l, $data['status'], $data['lost_reason'] ?? null);
         } catch (\DomainException $e) {
             return $this->domain($e, 422);
         }
-        $fields = array_intersect_key($data, array_flip(['owner_admin_id', 'staff_notes', 'integration_tags', 'organization_id']));
+        $fields = array_intersect_key($data, array_flip(['owner_admin_id', 'staff_notes', 'integration_tags', 'organization_id', 'org_name', 'contact_name', 'contact_email', 'contact_phone', 'contact_role', 'country', 'sector']));
+        if (isset($fields['contact_email'])) $fields['contact_email'] = strtolower($fields['contact_email']);
         if ($fields) {
             $before = $l->only(array_keys($fields));
             $l->update($fields);
@@ -68,7 +120,7 @@ class LeadAdminController extends Controller
         return $this->ok('Lead updated.', $this->row($l->fresh()));
     }
 
-    /** Emails the customer the one-time link to register their organization. */
+    /** Emails the customer the link to their account (opened now when they have none). */
     public function invite(Request $request, int $lead, CustomerAccount $customers)
     {
         $l = Lead::findOrFail($lead);
@@ -78,7 +130,7 @@ class LeadAdminController extends Controller
             return $this->domain($e);
         }
 
-        return $this->ok('Sign-up link emailed to '.$l->contact_email.'. Link the organization once they have registered.', $customers->summary($l));
+        return $this->ok('The link was emailed to '.$l->contact_email.'.', $customers->summary($l->fresh()));
     }
 
     /** Organization picker: name, owner email or id (trial organizations are left out). */
@@ -100,6 +152,7 @@ class LeadAdminController extends Controller
             'summary' => 'nullable|string|max:5000', 'minimum_outcome' => 'nullable|string|max:2000', 'inclusions' => 'nullable|array', 'exclusions' => 'nullable|array',
             'third_party_dependencies' => 'nullable|array', 'volumes' => 'nullable|array', 'volumes.*' => 'array',
             'custom_development_items' => 'nullable|array', 'custom_development_items.*.description' => 'required_with:custom_development_items|string|max:500',
+            'custom_development_items.*.hours' => ['nullable', 'regex:/^\d{1,5}(\.\d{1,2})?$/'],
             'integrations' => 'nullable|array', 'ai_control_preference' => 'nullable|in:hard_stop,admin_approval,capped_payg,auto_recharge',
         ]);
         foreach ($data['custom_development_items'] ?? [] as $i => $item) $data['custom_development_items'][$i]['separately_priced'] = true;
@@ -155,11 +208,12 @@ class LeadAdminController extends Controller
         ]);
     }
 
-    private function row(Lead $l): array
+    private function row(Lead $l, ?array $step = null): array
     {
         return ['id' => $l->id, 'reference' => $l->reference, 'source' => MoneyView::option($l->source, LeadService::SOURCES),
             'status' => MoneyView::status('lead', $l->status), 'org_name' => $l->org_name, 'country' => $l->country, 'sector' => $l->sector,
             'contact_name' => $l->contact_name, 'contact_email' => $l->contact_email, 'contact_phone' => $l->contact_phone, 'contact_role' => $l->contact_role,
-            'owner_admin_id' => $l->owner_admin_id, 'proposals_count' => $l->proposals_count ?? null, 'created_at' => $l->created_at?->toIso8601String()];
+            'owner_admin_id' => $l->owner_admin_id, 'proposals_count' => (int) ($l->proposals_count ?? $l->proposals()->count()), 'created_at' => $l->created_at?->toIso8601String(),
+            'form_submitted_at' => $l->form_submitted_at?->toIso8601String(), 'draft_saved_at' => $l->draft_saved_at?->toIso8601String(), 'next_step' => $step ?? NextStep::of($l)];
     }
 }

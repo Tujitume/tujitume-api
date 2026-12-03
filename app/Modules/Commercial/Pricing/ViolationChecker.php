@@ -3,6 +3,7 @@
 namespace App\Modules\Commercial\Pricing;
 
 use App\Modules\Commercial\Money\Dec;
+use App\Modules\Commercial\Money\Money;
 use App\Modules\Commercial\Policy\PricingPolicy;
 use Carbon\Carbon;
 
@@ -37,16 +38,16 @@ class ViolationChecker
         $currency = $out['currency'];
 
         // Policy
-        if ($missing = $policy->missing($currency)) {
-            $add('policy_values_missing', 'block', 'Approved policy values are missing: '.implode(', ', $missing).'. Set them in the pricing policy and get it approved.', 'policy');
+        if ($policy->missing($currency)) {
+            $add('policy_values_missing', 'block', 'Fill in Pricing settings first: '.$policy->missingText($currency).'.', 'policy');
         } elseif (! $policy->isActive()) {
-            $add('policy_values_missing', 'block', 'The pricing policy used is not approved and active.', 'policy');
+            $add('policy_values_missing', 'block', 'The pricing settings are not in use yet: save them in Pricing settings.', 'policy');
         }
 
         // Controls (never unlimited by default)
         $mode = $in['control_mode'] ?? null;
         if (! $mode) $add('control_not_selected', 'block', 'Choose what happens when AI credits run out before this can be sent.', 'control_mode');
-        if ($mode === 'capped_payg' && empty($in['monthly_cap_minor'])) $add('unlimited_payg', 'block', 'Capped pay-as-you-go needs a monthly spending cap.', 'monthly_cap_minor');
+        if ($mode === 'capped_payg' && empty($in['monthly_cap_minor'])) $add('unlimited_payg', 'block', 'Enter the monthly cap for extra AI use (pay as you go always needs one).', 'monthly_cap_minor');
         if ($mode === 'auto_recharge') $add('auto_recharge_unavailable', 'block', 'Auto-recharge needs a stored payment method, which is not available yet.', 'control_mode');
 
         // Factors
@@ -76,24 +77,24 @@ class ViolationChecker
         $minSub = $sub['min_subscription_minor'];
         foreach (array_filter(['proposed_minor' => $sub['proposed_minor'], 'pilot_minor' => $sub['pilot_minor']], fn ($x) => $x !== null) as $field => $amount) {
             if ($minSub !== null && $amount < $minSub) {
-                $add('subscription_below_minimum', 'needs_approval', 'Subscription is below the minimum subscription; a strategic reason is required.', "subscription.{$field}");
+                $add('subscription_below_minimum', 'needs_approval', 'The subscription ('.Money::minor($amount)->format().') is below the lowest price of '.Money::minor($minSub)->format().' per month.', "subscription.{$field}");
                 break;
             }
         }
         if ($sub['proposed_minor'] !== null && $sub['min_gross_margin_pct'] !== null && $sub['proposed_margin_pct'] !== null
             && Dec::cmp($sub['proposed_margin_pct'], $sub['min_gross_margin_pct']) < 0) {
-            $add('margin_below_floor', 'needs_approval', 'Subscription gross margin '.$sub['proposed_margin_pct'].'% is below the floor '.$sub['min_gross_margin_pct'].'%.', 'subscription.proposed_minor');
+            $add('margin_below_floor', 'needs_approval', 'The subscription keeps a margin of '.Dec::trim($sub['proposed_margin_pct']).'%; the lowest is '.Dec::trim($sub['min_gross_margin_pct']).'%.', 'subscription.proposed_minor');
         }
-        if ($sub['proposed_minor'] === null) $add('subscription_missing', 'block', 'Enter the proposed subscription price.', 'subscription.proposed_minor');
+        if ($sub['proposed_minor'] === null) $add('subscription_missing', 'block', 'Enter the subscription price.', 'subscription.proposed_minor');
 
         $impl = $out['implementation'];
         if ($impl['proposed_minor'] === null) {
-            $add('implementation_fee_missing', 'block', 'Enter the implementation fee (0 is allowed with a waived-fee concession).', 'implementation_fee_minor');
+            $add('implementation_fee_missing', 'block', 'Enter the setup fee (0 when there is none).', 'implementation_fee_minor');
         } elseif ($impl['recommended_minor'] !== null && $impl['proposed_minor'] < $impl['recommended_minor']) {
-            $add('implementation_below_recommendation', 'needs_approval', 'Implementation fee is below the recommended fee.', 'implementation_fee_minor');
+            $add('implementation_below_recommendation', 'needs_approval', 'The setup fee ('.Money::minor($impl['proposed_minor'])->format().') is below the recommended '.Money::minor($impl['recommended_minor'])->format().'.', 'implementation_fee_minor');
         }
         if ($impl['unknown_roles'] || $sub['support_unknown_roles']) {
-            $add('staff_rate_missing', 'warn', 'No staff rate for: '.implode(', ', array_unique(array_merge($impl['unknown_roles'], $sub['support_unknown_roles']))).'.', 'implementation');
+            $add('staff_rate_missing', 'warn', 'The hourly cost is not set for: '.implode(', ', array_unique(array_merge($impl['unknown_roles'], $sub['support_unknown_roles']))).'.', 'implementation');
         }
 
         // Pilot discount
@@ -103,24 +104,30 @@ class ViolationChecker
             $expiry = $in['subscription']['discount_expiry_date'] ?? null;
             $start = $in['subscription']['pilot_start'] ?? $in['pilot_start'] ?? null;
             if (! $expiry) {
-                $add('pilot_discount_without_expiry', 'block', 'A pilot discount needs an exact expiry date.', 'subscription.discount_expiry_date');
+                $add('pilot_discount_without_expiry', 'block', 'Enter the date the pilot price ends.', 'subscription.discount_expiry_date');
             } else {
                 $months = $start ? Carbon::parse($start)->diffInMonths(Carbon::parse($expiry)->addDay()) : null;
                 $contractEnd = $in['contract_end'] ?? null;
                 $lifetime = ($months !== null && $months >= 12) || ($contractEnd && Carbon::parse($expiry)->gte(Carbon::parse($contractEnd)));
                 if ($lifetime) {
-                    $add('lifetime_discount', 'block', 'The discount lasts as long as the contract: lifetime discounts are not allowed.', 'subscription.discount_expiry_date');
+                    $add('lifetime_discount', 'block', 'The pilot price lasts as long as the contract. End it earlier, or make it the normal price.', 'subscription.discount_expiry_date');
                 } elseif ($months !== null && $months > $policy->maxPilotDiscountMonths()) {
-                    $add('pilot_discount_over_max_months', 'needs_approval', "The pilot discount lasts {$months} months; the maximum is {$policy->maxPilotDiscountMonths()}.", 'subscription.discount_expiry_date');
+                    $add('pilot_discount_over_max_months', 'needs_approval', "The pilot price lasts {$months} months; the longest is {$policy->maxPilotDiscountMonths()}.", 'subscription.discount_expiry_date');
                 }
             }
-            $add('pilot_discount', 'needs_approval', 'A pilot discount is a concession: record the reason.', 'subscription.pilot_minor');
+            $add('pilot_discount', 'needs_approval', 'The pilot price is a discount on the normal price, until '.($expiry ? Carbon::parse($expiry)->format('j M Y') : 'its end date').'.', 'subscription.pilot_minor');
         }
 
         // Custom development must never be buried in the subscription
         $flagged = array_filter($in['scope_custom_items'] ?? [], fn ($i) => ($i['separately_priced'] ?? true));
         if ($flagged && empty($in['custom_development'])) {
             $add('custom_dev_bundled_in_subscription', 'block', count($flagged).' scoped custom development item(s) have no separate priced line.', 'custom_development');
+        }
+
+        foreach (['custom_development', 'integrations', 'support_addons'] as $field) {
+            foreach ($in[$field] ?? [] as $l) {
+                if ((int) ($l['price_minor'] ?? 0) <= 0) $add('line_without_price', 'warn', 'No price for "'.($l['description'] ?? '').'": the customer would see 0.00.', $field);
+            }
         }
 
         // Concessions themselves

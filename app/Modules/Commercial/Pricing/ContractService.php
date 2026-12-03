@@ -10,11 +10,13 @@ use App\Modules\Commercial\Models\Allotment;
 use App\Modules\Commercial\Models\Balance;
 use App\Modules\Commercial\Models\BundleOption;
 use App\Modules\Commercial\Models\Contract;
+use App\Modules\Commercial\Models\Lead;
 use App\Modules\Commercial\Models\PilotReview;
 use App\Modules\Commercial\Models\Proposal;
 use App\Modules\Commercial\Models\RateCard;
 use App\Modules\Commercial\Policy\PricingPolicy;
 use App\Modules\Commercial\Support\Audit;
+use App\Service\Misc\ErrorLogService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -78,31 +80,73 @@ class ContractService
         });
     }
 
+    /**
+     * The contract of an accepted proposal, prepared by itself with the accepted terms (staff only launch it). It starts on
+     * the proposal's start date, or on the day of acceptance when that is later. Never breaks the acceptance.
+     */
+    public function prepare(Proposal $proposal, ?int $adminId = null): ?Contract
+    {
+        try {
+            $start = Carbon::today();
+            if ($proposal->pilot_start && $proposal->pilot_start->gt($start)) $start = $proposal->pilot_start->copy();
+
+            return $this->createFromProposal($proposal, ['start_date' => $start->toDateString()], (int) $adminId);
+        } catch (\DomainException $e) {
+            return Contract::where('proposal_id', $proposal->id)->first();
+        } catch (\Throwable $e) {
+            ErrorLogService::report($e, ['area' => 'commercial.contract_prepare', 'proposal_id' => $proposal->id]);
+
+            return null;
+        }
+    }
+
+    /** Links the customer's organization once they have one. */
+    public function autoLink(Contract $contract): Contract
+    {
+        if ($contract->organization_id || $contract->status !== 'pending') return $contract;
+        $org = app(CustomerAccount::class)->organizationFor($contract->lead_id ? Lead::find($contract->lead_id) : null);
+
+        return $org ? $this->update($contract, ['organization_id' => $org->id]) : $contract;
+    }
+
     /** @return array<int,array{key:string,label:string,ok:bool}> */
     public function checklist(Contract $contract): array
     {
         $terms = $contract->credit_terms ?? [];
+        // Launching links the customer's organization by itself
+        $organizationId = $contract->organization_id ?: ($contract->status === 'pending' && $contract->lead_id ? app(CustomerAccount::class)->organizationFor(Lead::find($contract->lead_id))?->id : null);
+
+        $running = $this->others($contract, $organizationId)->first(fn (Contract $c) => ! $c->end_date || $c->end_date->gte(Carbon::today()));
 
         return [
-            ['key' => 'control_selected', 'label' => 'Usage control selected (never unlimited)', 'ok' => in_array($contract->control_mode, self::AVAILABLE_CONTROLS, true)
+            ['key' => 'control_selected', 'label' => 'Choose what happens when AI credits run out (pay as you go needs a monthly cap)', 'ok' => in_array($contract->control_mode, self::AVAILABLE_CONTROLS, true)
                 && ($contract->control_mode !== 'capped_payg' || (int) $contract->monthly_cap_minor > 0)],
-            ['key' => 'billing_contact', 'label' => 'Billing contact set', 'ok' => (bool) ($contract->billing_contact_user_id || $contract->billing_email)],
-            ['key' => 'organization_linked', 'label' => 'Organization linked', 'ok' => (bool) ($contract->organization_id && Organization::whereKey($contract->organization_id)->exists())],
-            ['key' => 'rate_card_pinned', 'label' => 'Credit rate card version pinned', 'ok' => $contract->rate_card_id || RateCard::where('status', 'active')->exists()],
-            ['key' => 'credit_terms', 'label' => 'Credit validity and rollover set', 'ok' => ! empty($terms['validity_days']) && array_key_exists('rollover', $terms)],
-            ['key' => 'dates_valid', 'label' => 'End date is after the start date', 'ok' => ! $contract->end_date || $contract->end_date->gt($contract->start_date)],
-            ['key' => 'no_other_active_contract', 'label' => 'No other active contract for this organization', 'ok' => ! Contract::where('organization_id', $contract->organization_id)
-                ->where('status', 'active')->where('id', '!=', $contract->id)->exists()],
+            ['key' => 'billing_contact', 'label' => 'Add the email invoices go to', 'ok' => (bool) ($contract->billing_contact_user_id || $contract->billing_email)],
+            ['key' => 'organization_linked', 'label' => 'The customer needs an account (linked by itself once they have one)', 'ok' => (bool) ($organizationId && Organization::whereKey($organizationId)->exists())],
+            ['key' => 'rate_card_pinned', 'label' => 'Fill in and save Pricing settings (what AI credits cost)', 'ok' => $contract->rate_card_id || RateCard::where('status', 'active')->exists()],
+            ['key' => 'credit_terms', 'label' => 'Set how long included credits stay valid', 'ok' => ! empty($terms['validity_days']) && array_key_exists('rollover', $terms)],
+            ['key' => 'dates_valid', 'label' => 'The end date has to be after the start date', 'ok' => ! $contract->end_date || $contract->end_date->gt($contract->start_date)],
+            ['key' => 'no_other_active_contract', 'label' => ! $running ? 'No other contract is running' : 'Their current contract runs '.($running->end_date ? 'until '.$running->end_date->format('j M Y').': launch after that day, or end it first' : 'without an end date: end it first'),
+                'ok' => ! $running, 'contract_id' => $running?->id],
         ];
     }
 
-    public function launch(Contract $contract, int $adminId): Contract
+    /** Other active contracts: a running one blocks the launch, one whose end date has passed is ended by it. */
+    private function others(Contract $contract, ?int $organizationId): \Illuminate\Support\Collection
+    {
+        return $organizationId ? Contract::where('organization_id', $organizationId)->where('status', 'active')->where('id', '!=', $contract->id)->orderByDesc('id')->get() : collect();
+    }
+
+    /** @param bool $endCurrent ends the contract the customer has now, instead of waiting for its end date */
+    public function launch(Contract $contract, int $adminId, bool $endCurrent = false): Contract
     {
         if ($contract->status !== 'pending') throw new \DomainException('contract_not_pending');
-        $missing = array_values(array_filter($this->checklist($contract), fn ($i) => ! $i['ok']));
+        $contract = $this->autoLink($contract);
+        $missing = array_values(array_filter($this->checklist($contract), fn ($i) => ! $i['ok'] && ! ($endCurrent && $i['key'] === 'no_other_active_contract')));
         if ($missing) throw new ProposalBlocked('launch_checklist_incomplete', array_map(fn ($i) => ['code' => $i['key'], 'severity' => 'block', 'message' => $i['label']], $missing));
 
         DB::transaction(function () use ($contract, $adminId) {
+            foreach ($this->others($contract, (int) $contract->organization_id) as $over) $this->setStatus($over, 'end');
             // A contract created before any rate card was active is pinned to the active one now
             if (! $contract->rate_card_id) {
                 $card = RateCard::where('status', 'active')->orderByDesc('version')->firstOrFail();
@@ -117,16 +161,21 @@ class ContractService
         $contract->refresh();
         $this->allotments->allotIncluded($contract, Carbon::parse($contract->start_date)->max(now()));
         $this->invoices->first($contract);
-        if ($contract->lead_id && ($lead = \App\Modules\Commercial\Models\Lead::find($contract->lead_id))) $this->leads->advance($lead, 'launched');
+        if ($contract->lead_id && ($lead = Lead::find($contract->lead_id))) $this->leads->advance($lead, 'launched');
 
         return $contract->fresh();
     }
 
-    public function updateControls(Contract $contract, string $mode, ?int $capMinor, ?array $actor = null): Contract
+    private function checkControls(string $mode, ?int $capMinor): void
     {
         if ($mode === 'auto_recharge') throw new \DomainException('auto_recharge_unavailable');
         if (! in_array($mode, self::AVAILABLE_CONTROLS, true)) throw new \DomainException('invalid_control');
         if ($mode === 'capped_payg' && (! $capMinor || $capMinor <= 0)) throw new \DomainException('cap_required');
+    }
+
+    public function updateControls(Contract $contract, string $mode, ?int $capMinor, ?array $actor = null): Contract
+    {
+        $this->checkControls($mode, $capMinor);
         $before = $contract->only(['control_mode', 'monthly_cap_minor']);
         $contract->update(['control_mode' => $mode, 'monthly_cap_minor' => $mode === 'capped_payg' ? $capMinor : null]);
         Audit::record('contract.controls_changed', $contract, $before, $contract->only(['control_mode', 'monthly_cap_minor']), $actor);
@@ -137,7 +186,17 @@ class ContractService
 
     public function update(Contract $contract, array $data): Contract
     {
+        // Everything is checked before anything is saved
+        if (isset($data['control_mode'])) $this->checkControls($data['control_mode'], $data['monthly_cap_minor'] ?? null);
         $allowed = array_intersect_key($data, array_flip(['billing_contact_user_id', 'billing_email', 'end_date', 'review_due_at', 'organization_id', 'credit_terms']));
+        // The start can still move before the launch; the end (what the customer accepted) does not move with it
+        if (! empty($data['start_date']) && $contract->status === 'pending') {
+            $start = Carbon::parse($data['start_date']);
+            $end = ! empty($allowed['end_date']) ? Carbon::parse($allowed['end_date']) : $contract->end_date;
+            if ($end && $end->lte($start)) throw new \DomainException('end_before_start');
+            $allowed['start_date'] = $start->toDateString();
+            if (empty($allowed['review_due_at']) && $contract->review_due_at) $allowed['review_due_at'] = $start->copy()->addDays($contract->start_date->diffInDays($contract->review_due_at))->toDateString();
+        }
         if (isset($allowed['credit_terms'])) $allowed['credit_terms'] = array_merge($contract->credit_terms ?? [], $allowed['credit_terms']);
         // Credits, invoices and usage belong to the organization from launch (or the first credits) on
         if (array_key_exists('organization_id', $allowed) && (int) $allowed['organization_id'] !== (int) $contract->organization_id
@@ -146,7 +205,7 @@ class ContractService
         }
         if (! empty($allowed['end_date'])) {
             $end = Carbon::parse($allowed['end_date']);
-            if ($end->lte($contract->start_date)) throw new \DomainException('end_before_start');
+            if ($end->lte($allowed['start_date'] ?? $contract->start_date)) throw new \DomainException('end_before_start');
             // The pilot end follows the contract end while both are the same date
             if ($contract->pilot_end_date && $contract->end_date && $contract->pilot_end_date->isSameDay($contract->end_date)) $allowed['pilot_end_date'] = $end->toDateString();
         }
@@ -171,6 +230,14 @@ class ContractService
         $contract->update(['status' => $to]);
         Audit::record('contract.'.$status, $contract, ['status' => $before], ['status' => $to]);
         if ($to === 'active' && $contract->organization_id) app(PausedWork::class)->resume((int) $contract->organization_id);
+        // No period invoice follows: the pay-as-you-go that is left is invoiced now (else by the next invoices task)
+        if ($to === 'ended') DB::afterCommit(function () use ($contract) {
+            try {
+                $this->invoices->usage($contract);
+            } catch (\Throwable $e) {
+                ErrorLogService::report($e, ['area' => 'commercial.final_invoice', 'contract_id' => $contract->id]);
+            }
+        });
 
         return $contract->fresh();
     }

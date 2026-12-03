@@ -17,5 +17,6 @@ abstract class CommercialTestCase extends ProgramTestCase
         parent::setUp();
         $this->travelTo(\Carbon\Carbon::parse('2026-12-01 09:00:00'));
         $this->enableCommercial();
+        $this->seed(\Database\Seeders\RoleSeeder::class);
     }
 }

@@ -11,60 +11,26 @@ use App\Modules\Commercial\Support\Audit;
 use Illuminate\Support\Facades\Http;
 
 /**
- * Website intake ("Start a Pilot" / "Request a Proposal") and the staff pipeline. Intake never calculates or returns
- * a price (Principle 2). Spam controls: honeypot, captcha (configurable), disposable-email check, rate limit (route),
- * duplicate detection (same email + organization while a lead is open).
+ * Leads: opened by the basic website form ("Start a Pilot" / "Request a Proposal") or by the private form, and the staff
+ * pipeline. Nothing here calculates or returns a price (Principle 2). Spam controls of the website form: honeypot, captcha
+ * (configurable), disposable-email check, rate limit (route), one open request per customer and kind (RequestAccounts::gate).
  */
 class LeadService
 {
     public const SOURCES = ['start_pilot' => 'Start a Pilot', 'request_proposal' => 'Request a Proposal'];
 
-    public const QUALIFICATION_AREAS = ['organization', 'program', 'volume', 'workflow', 'technology', 'ai', 'support'];
-
-    /** @return array{lead:?Lead, duplicate:bool, spam:bool} */
-    public function intake(array $data, ?string $ip): array
-    {
-        if (trim((string) ($data['website'] ?? '')) !== '') return ['lead' => null, 'duplicate' => false, 'spam' => true];
-
-        $org = $data['organization'];
-        $email = strtolower(trim($org['contact_email']));
-        $existing = Lead::whereRaw('LOWER(contact_email) = ?', [$email])->whereRaw('LOWER(org_name) = ?', [mb_strtolower(trim($org['name']))])
-            ->whereIn('status', Lead::OPEN_STATUSES)->latest('id')->first();
-        if ($existing) return ['lead' => $existing, 'duplicate' => true, 'spam' => false];
-
-        $qualification = [];
-        foreach (self::QUALIFICATION_AREAS as $area) {
-            $qualification[$area] = array_map(fn ($v) => is_string($v) ? strip_tags(trim($v)) : $v, (array) ($data[$area] ?? []));
-        }
-        $lead = Lead::create([
-            'reference' => InvoiceNumbering::next('LEAD'), 'source' => $data['source'], 'org_name' => strip_tags(trim($org['name'])),
-            'country' => strip_tags((string) ($org['country'] ?? '')) ?: null, 'sector' => strip_tags((string) ($org['sector'] ?? '')) ?: null,
-            'contact_name' => strip_tags(trim($org['contact_name'])), 'contact_email' => $email,
-            'contact_phone' => strip_tags((string) ($org['contact_phone'] ?? '')) ?: null, 'contact_role' => strip_tags((string) ($org['contact_role'] ?? '')) ?: null,
-            'qualification' => $qualification, 'notes' => isset($data['notes']) ? strip_tags((string) $data['notes']) : null,
-            'status' => 'new', 'consent_at' => now(), 'ip' => $ip, 'utm' => array_intersect_key((array) ($data['utm'] ?? []), array_flip(['source', 'medium', 'campaign', 'term', 'content'])) ?: null,
-        ]);
-        Audit::record('lead.created', $lead, null, ['source' => $lead->source], ['system', null]);
-
-        app(CommercialNotifier::class)->customer('commercial.lead_received', [$email], ['source' => $lead->source, 'name' => $lead->contact_name]);
-        $this->notifyStaff($lead);
-
-        return ['lead' => $lead, 'duplicate' => false, 'spam' => false];
-    }
-
-    /** Seam S9: pilot / proposal requests from the existing landing form also become leads (no second auto-reply). */
+    /** Seam S9: pilot / proposal requests from the website form become leads (the demo-request email tells the team). */
     public function fromDemoRequest(DemoRequest $r): ?Lead
     {
         $source = match ($r->request_type) { DemoRequest::TYPE_PILOT => 'start_pilot', DemoRequest::TYPE_PROPOSAL => 'request_proposal', default => null };
         if (! $source) return null;
         if ($existing = Lead::where('demo_request_id', $r->id)->first()) return $existing;
         $lead = Lead::create([
-            'reference' => InvoiceNumbering::next('LEAD'), 'source' => $source, 'org_name' => (string) ($r->org ?: $r->name), 'contact_name' => (string) $r->name,
+            'reference' => InvoiceNumbering::next('LEAD'), 'source' => $source, 'org_name' => mb_substr((string) ($r->org ?: $r->name), 0, 190), 'contact_name' => mb_substr((string) $r->name, 0, 120),
             'contact_email' => strtolower((string) $r->email), 'qualification' => ['program' => ['type' => $r->type ?? null]], 'notes' => $r->notes ?? null,
             'status' => 'new', 'demo_request_id' => $r->id, 'consent_at' => now(),
         ]);
         Audit::record('lead.created_from_demo_request', $lead, null, ['demo_request_id' => $r->id], ['system', null]);
-        $this->notifyStaff($lead);
 
         return $lead;
     }
@@ -76,6 +42,7 @@ class LeadService
         $before = $lead->only(['status', 'lost_reason']);
         $lead->update(['status' => $status, 'lost_reason' => $status === 'lost' ? $reason : $lead->lost_reason]);
         Audit::record('lead.status_changed', $lead, $before, $lead->only(['status', 'lost_reason']));
+        $this->syncDemoRequest($lead);
 
         return $lead;
     }
@@ -120,9 +87,22 @@ class LeadService
         return $domain !== '' && in_array($domain, config('commercial.intake.disposable_domains', []), true);
     }
 
-    private function notifyStaff(Lead $lead): void
+    /** The customer sent (or changed) the private form: thank them once, tell staff each time. */
+    public function notifySubmitted(Lead $lead, bool $updated): void
     {
-        app(CommercialNotifier::class)->internal('commercial.new_lead', ['org_name' => $lead->org_name, 'source' => self::SOURCES[$lead->source] ?? $lead->source,
+        if (! $updated) app(CommercialNotifier::class)->customer('commercial.lead_received', [$lead->contact_email], ['source' => $lead->source, 'name' => $lead->contact_name]);
+        app(CommercialNotifier::class)->internal('commercial.new_lead', ['org_name' => $lead->org_name, 'source' => self::SOURCES[$lead->source] ?? $lead->source, 'updated' => $updated,
             'contact_name' => $lead->contact_name, 'contact_email' => $lead->contact_email, 'reference' => $lead->reference, 'id' => $lead->id]);
+    }
+
+    /** The website request behind a lead follows it, so Demo Requests shows where it stands. */
+    private function syncDemoRequest(Lead $lead): void
+    {
+        $r = $lead->demo_request_id ? DemoRequest::find($lead->demo_request_id) : null;
+        if (! $r || $r->hasTrial() || in_array($r->status, [DemoRequest::STATUS_REJECTED, DemoRequest::STATUS_CONVERTED], true)) return;
+        if ($lead->status === 'proposal_sent') $r->update(['status' => DemoRequest::STATUS_PROPOSAL_SENT, 'proposal_sent_at' => $r->proposal_sent_at ?? now()]);
+        elseif ($lead->status === 'launched') $r->update(['status' => DemoRequest::STATUS_CONVERTED, 'converted_at' => $r->converted_at ?? now()]);
+        elseif ($lead->status === 'lost') $r->update(['status' => DemoRequest::STATUS_CLOSED]);
+        elseif ($r->status === DemoRequest::STATUS_CLOSED) $r->update(['status' => DemoRequest::STATUS_PENDING]); // reopened
     }
 }

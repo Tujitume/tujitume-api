@@ -21,7 +21,8 @@ trait CommercialFixtures
 {
     protected function enableCommercial(string $enforcement = 'off'): void
     {
-        config(['commercial.enabled' => true, 'commercial.metering' => true, 'commercial.enforcement' => $enforcement]);
+        // Four-eyes rules unless a test turns one-admin mode on (the default in production)
+        config(['commercial.enabled' => true, 'commercial.metering' => true, 'commercial.enforcement' => $enforcement, 'commercial.single_admin' => false]);
         CommercialNotifier::$sent = [];
         if (! \App\Modules\Commercial\Models\FxRate::exists()) app(Fx::class)->store('129', 'test');
     }

@@ -53,10 +53,16 @@
                                         <td>{{ $r->requestTypeLabel() }}</td>
                                         <td>{{ $r->programIndustry?->name ?? '—' }}</td>
                                         <td>{{ $r->created_at?->utc()->format('Y-m-d H:i') }}</td>
-                                        <td>@include('admin.demo_requests._status', ['r' => $r])</td>
+                                        <td>
+                                            @include('admin.demo_requests._status', ['r' => $r])
+                                            @isset($handled[$r->id])<div class="text-muted small mt-1">{{ $handled[$r->id]['step'] }}</div>@endisset
+                                        </td>
                                         <td>{{ $r->hasTrial() ? $r->trial_expires_at?->utc()->format('Y-m-d H:i') : '—' }}</td>
                                         <td class="text-right">
-                                            <a class="btn btn-sm btn-outline-primary" href="{{ route('admin.demo_requests.show', $r) }}">Open</a>
+                                            @isset($handled[$r->id])
+                                                <a class="btn btn-sm btn-primary" href="{{ $handled[$r->id]['url'] }}">Open in Commercial</a>
+                                            @endisset
+                                            <a class="btn btn-sm btn-outline-primary" href="{{ route('admin.demo_requests.show', $r) }}">{{ isset($handled[$r->id]) ? 'Details' : 'Open' }}</a>
                                         </td>
                                     </tr>
                                 @empty

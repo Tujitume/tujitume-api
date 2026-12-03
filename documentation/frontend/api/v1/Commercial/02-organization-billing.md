@@ -2,7 +2,9 @@
 
 Base path `/api/v1/commercial/org`. Sanctum auth. The caller must be an organization user (`user_type_id` 4) with an active membership. **Read** endpoints: any member. **Write** endpoints (controls, purchases, continuation decisions, payments): the account administrator only — the organization owner or an active `super_admin` (role 10001). Others get `403` with `errors.code = not_account_admin`.
 
-Every response is the common envelope `{success, message, data}`; errors are `{success:false, message, errors:{code, fields?}}`.
+Every response is the common envelope `{success, message, data}`; errors are `{success:false, message, errors:{code}}`. Field validation is Laravel's `{message, errors:{field:[…]}}` (422).
+
+The pilot and proposal request forms of the same base path (`/requests…`) are in [05-organization-requests.md](05-organization-requests.md).
 
 ## Money shape
 
@@ -35,7 +37,8 @@ Credits are decimal strings with 4 places (`"200.0000"`); show them without trai
 | GET | `/payments` | member | Paginated payments. |
 | POST | `/payments/mpesa/initiate` | admin | STK push (M-Pesa) for an invoice. |
 | GET | `/payments/{id}/status` | member | Poll after the STK push. |
-| GET | `/ai-status` | member | Lightweight: is AI paused for credits, and the current alert. For the workspace banner. |
+| GET | `/ai-status` | member | Lightweight: is AI paused, the current alert, and the open pilot or proposal request. For the workspace banner. |
+| — | `/requests…` | — | The private pilot and proposal request forms: [05-organization-requests.md](05-organization-requests.md). |
 
 ---
 
@@ -163,7 +166,7 @@ Errors: `409 request_not_open`.
 
 ```json
 {
-  "id": 31, "number": "INV-2026-000031", "status": {"value": "issued", "label": "Issued", "color": "info"},
+  "id": 31, "number": "INV-2026-000031", "status": {"value": "issued", "label": "Issued", "color": "info"}, "kind": "first",
   "issue_date": "2026-12-01", "due_date": "2026-12-15", "period_start": "2026-12-01", "period_end": "2026-12-31",
   "currency": "USD",
   "subtotal": {"amount_minor": 400000, "currency": "USD", "display": "USD 4,000.00", "kes_minor": 51600000, "kes_display": "KES 516,000.00"},
@@ -173,10 +176,22 @@ Errors: `409 request_not_open`.
     {"kind": "implementation_fee", "description": "Implementation fee (one time)", "quantity": "1", "unit_price": {"…": "…"}, "amount": {"amount_minor": 250000, "…": "…"}},
     {"kind": "subscription", "description": "Subscription Dec 2026", "quantity": "1", "unit_price": {"…": "…"}, "amount": {"amount_minor": 150000, "…": "…"}}
   ],
-  "fx": {"rate": "129.0000", "as_of": "2026-12-01"},
-  "can_pay": true
+  "fx": {"base": "USD", "quote": "KES", "rate": "129.0000", "as_of": "2026-12-01"},
+  "can_pay": true, "paid_at": null
 }
 ```
+
+`kind`: `first` (setup, one-time lines and the first period), `period`, `usage` (the pay-as-you-go left when a contract is over), `bundle` or `manual`. `lines` is left out in lists. `period_start` and `period_end` are `null` for `usage`, `bundle` and `manual`.
+
+Line `kind`: `implementation_fee`, `custom_development`, `integration`, `support_addon`, `subscription`, `payg_usage`, `prepaid_bundle`, or another text on a manual invoice. A monthly `support_addon` has the months of the billing period as `quantity`.
+
+## Payment shape
+
+```json
+{"id": 55, "invoice_id": 31, "invoice_number": "INV-2026-000031", "status": {"value": "succeeded", "label": "Succeeded", "color": "success"}, "method": {"value": "mpesa", "label": "M-Pesa"}, "amount": {"amount_minor": 400000, "…": "…"}, "amount_kes": "516000", "reference": "STK-…", "received_at": "2026-12-03T10:15:00+00:00", "failure_reason": null, "created_at": "2026-12-03T10:14:00+00:00"}
+```
+
+`method`: `mpesa`, `bank`, `manual`. `amount_kes` is set for M-Pesa only; `failure_reason` only for a failed payment.
 
 ## POST /payments/mpesa/initiate
 
@@ -202,10 +217,25 @@ Poll every 5 s for up to 2 min. `data.status.value`: `pending` → `succeeded` |
 ## GET /ai-status
 
 ```json
-{"success": true, "message": "AI status.", "data": {"paused": true, "reason": "credits_exhausted", "message": "AI actions are paused because your AI credits are used up. An administrator can approve more credits in Billing & AI usage.", "alert": {"threshold": 100, "percent_used": "100.0"}, "open_continuation_request_id": 9, "can_manage": true}}
+{"success": true, "message": "AI status.", "data": {"paused": true, "reason": "pending_approval", "message": "AI actions are paused because your AI credits are used up. An administrator can approve more credits in Billing & AI usage.", "alert": {"threshold": 100, "percent_used": "100.0"}, "open_continuation_request_id": 9, "can_manage": true, "request": null}}
 ```
 
-`reason`: `credits_exhausted` | `monthly_cap_reached` | `contract_suspended` | `pending_approval` | `null`.
+| `reason` | Meaning |
+|---|---|
+| `credits_exhausted` | Credits are used up (hard stop). |
+| `pending_approval` | Credits are used up; an administrator can approve more. |
+| `monthly_cap_reached` | The pay-as-you-go cap of this month is reached. |
+| `contract_suspended` | The contract is suspended. |
+| `invoice_overdue` | An invoice is overdue. |
+| `null` | Not paused. |
+
+`request` is the one pilot or proposal request the dashboard should point to, or `null`. It is a row of [`GET /requests`](05-organization-requests.md#get-requests):
+
+```json
+{"type": "pilot", "state": "draft", "reference": "LEAD-2026-000001", "can_edit": true, "can_start_new": false, "submitted_at": null, "draft_saved_at": "2026-12-03T11:20:00+00:00", "proposal": null}
+```
+
+Only open requests are returned, and an accepted one until its contract is launched. With two requests the first in this order wins: `proposal_sent`, `draft`, `new`, `submitted`, `in_review`, `accepted`. Suggested banner: continue the form (`new`, `draft`), read the proposal (`proposal_sent`, `proposal.url`), "We are setting up your plan" without "Choose a plan" (`accepted`).
 
 On application pages, an AI review in this state has `status = "paused_credits"` (see the AI review API). Show it as "AI paused: credits exhausted" with a link to Billing & AI usage — it is not a failure and resumes on its own when credits arrive.
 

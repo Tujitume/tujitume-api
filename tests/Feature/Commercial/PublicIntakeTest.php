@@ -1,75 +1,254 @@
 <?php
 
+use App\Models\Auth\OrganizationUserRole;
+use App\Models\Auth\User;
 use App\Models\DemoRequest;
+use App\Models\Organizations\Organization;
+use App\Models\Organizations\Workspace;
+use App\Modules\Commercial\Intake\RequestAccounts;
+use App\Modules\Commercial\Models\AuditLog;
 use App\Modules\Commercial\Models\Lead;
 use App\Modules\Commercial\Notifications\CommercialNotifier;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Tests\Feature\Commercial\CommercialTestCase;
 
 uses(CommercialTestCase::class);
 
-function cmLeadPayload(array $o = []): array
+/*
+ * The basic form on the home page: a pilot or proposal request opens an account (user + organization + workspace) and
+ * emails one link; choosing a password on it opens the private form. Other request types stay as they were.
+ */
+
+beforeEach(function () {
+    RateLimiter::clear('commercial');
+    config(['app.app_url' => 'https://tujitume.test', 'app.workspace_url_pattern' => 'https://{slug}.tujitume.test']);
+    $this->seed(\Database\Seeders\ProgramIndustrySeeder::class);
+    $this->industry = (int) \App\Models\ProgramIndustry::where('url', 'accelerator-incubator-programs')->value('id');
+});
+
+function cmWebsite(array $o = [])
 {
-    return array_replace_recursive([
-        'source' => 'start_pilot',
-        'organization' => ['name' => 'Green Fund', 'country' => 'Kenya', 'sector' => 'Agriculture', 'contact_name' => 'Amina', 'contact_email' => 'amina@greenfund.org', 'contact_role' => 'Director'],
-        'program' => ['type' => 'accelerator', 'objectives' => 'Scale 50 agri SMEs', 'expected_start_date' => '2027-01-15', 'duration_months' => 6, 'active_programs' => 1],
-        'volume' => ['applications' => 800, 'reviewers' => 6, 'users' => 10, 'documents' => 2400, 'milestones' => 150],
-        'workflow' => ['eligibility_screening' => true, 'scoring' => true, 'review_rounds' => 2, 'disbursement' => true],
-        'technology' => ['integrations' => 'M-Pesa', 'sso' => false], 'ai' => ['ai_reviews' => true, 'ocr' => true, 'expected_volume' => 'about 800 applications'],
-        'support' => ['training' => true, 'response_expectation' => 'next business day'], 'consent' => true,
-    ], $o);
+    return test()->postJson('/api/v1/contact/request-demo', $o + ['name' => 'Amina Otieno', 'org' => 'Green Fund', 'email' => 'Amina@GreenFund.org', 'request_type' => 'proposal',
+        'program_industry_id' => test()->industry, 'notes' => 'Reduce screening time', 'timezone' => 'Africa/Nairobi', 'website' => '']);
 }
 
-beforeEach(fn () => RateLimiter::clear('commercial'));
+/** The html of the last email to this address. */
+function cmMail(string $email): string
+{
+    $mail = collect(app('mailer')->getSymfonyTransport()->messages()->all())->map(fn ($s) => $s->getOriginalMessage())
+        ->filter(fn ($m) => collect($m->getTo())->contains(fn ($a) => strcasecmp($a->getAddress(), $email) === 0))->last();
+
+    return html_entity_decode((string) $mail?->getHtmlBody());
+}
+
+function cmLinkToken(string $email): string
+{
+    expect(preg_match('/organization-invitations\/accept\?token=([A-Za-z0-9]{64})&next=%2Frequest%2F(pilot|proposal)/', cmMail($email), $m))->toBe(1);
+
+    return $m[1];
+}
 
 it('exposes the website message and sources without any price', function () {
     $res = $this->getJson('/api/v1/public/commercial/intake-config')->assertOk();
     expect($res->json('data.website_message'))->toStartWith('Request a tailored proposal.')
         ->and(json_encode($res->json()))->not->toMatch('/USD|KES|\$\d/');
+    $this->postJson('/api/v1/public/commercial/leads', [])->assertNotFound(); // the public 7-step form is gone
 });
 
-it('creates a lead with the seven qualification areas, sends the auto-reply and notifies staff, never returning a price', function () {
-    $this->staff(['manage'], 'sales@tujitume.test');
-    $res = $this->postJson('/api/v1/public/commercial/leads', cmLeadPayload())->assertCreated();
+it('opens an account with its organization and workspace from the basic form and emails one link to the full form', function () {
+    $res = cmWebsite()->assertCreated()->assertJsonPath('link_sent', true);
+    expect($res->json('message'))->toContain('amina@greenfund.org')->and(json_encode($res->json()))->not->toMatch('/(USD|KES)\s?\d|\$\s?\d/');
 
-    $lead = Lead::first();
-    expect($res->json('data.reference'))->toBe($lead->reference)->and($res->json('data.auto_reply'))->toStartWith('Thank you for your interest in Tujitume.')
-        ->and(array_keys($lead->qualification))->toBe(['organization', 'program', 'volume', 'workflow', 'technology', 'ai', 'support'])
-        ->and($lead->consent_at)->not->toBeNull()
-        ->and(json_encode($res->json()))->not->toMatch('/(USD|KES)\s?\d|\$\s?\d|amount_minor|price_minor/i');
-    $events = collect(CommercialNotifier::$sent)->pluck('event');
-    expect($events)->toContain('commercial.lead_received')->and($events)->toContain('commercial.new_lead');
+    $lead = Lead::sole();
+    $user = User::where('email', 'amina@greenfund.org')->sole();
+    $org = Organization::findOrFail($user->organization_id);
+    expect($lead->only(['source', 'status', 'org_name', 'contact_email', 'account_user_id', 'organization_id']))->toBe(['source' => 'request_proposal', 'status' => 'new', 'org_name' => 'Green Fund',
+        'contact_email' => 'amina@greenfund.org', 'account_user_id' => $user->id, 'organization_id' => $org->id])
+        ->and($lead->demo_request_id)->toBe(DemoRequest::sole()->id)
+        ->and([$user->first_name, $user->last_name, (int) $user->user_type_id, $user->getAttributes()['password']])->toBe(['Amina', 'Otieno', 4, null])
+        ->and([$org->name, (int) $org->owner_user_id, (bool) $org->is_trial, (int) $org->program_industry_id])->toBe(['Green Fund', $user->id, false, $this->industry])
+        ->and(Workspace::where('organization_id', $org->id)->sole()->slug)->toBe('green-fund')
+        ->and(OrganizationUserRole::where('user_id', $user->id)->sole()->status)->toBe('pending');
+
+    // one email to the customer (the link, not a second plain confirmation) and one to the team
+    $mails = collect(app('mailer')->getSymfonyTransport()->messages()->all())->map(fn ($s) => $s->getOriginalMessage()->getTo()[0]->getAddress());
+    expect($mails->filter(fn ($m) => strtolower($m) === 'amina@greenfund.org')->count())->toBe(1)->and($mails->count())->toBe(2);
+    expect(cmMail('info@tujitume.com') ?: cmMail((string) config('mail.tujitume.contact_email')))->toContain('/admin/commercial#/leads/'.$lead->id);
 });
 
-it('detects duplicates (same email + organization while open)', function () {
-    $this->postJson('/api/v1/public/commercial/leads', cmLeadPayload())->assertCreated();
-    $this->postJson('/api/v1/public/commercial/leads', cmLeadPayload())->assertOk()->assertJsonPath('data.duplicate', true);
+it('lets the customer choose a password with the link, verifies the address and sends them on to their form', function () {
+    cmWebsite(['request_type' => 'pilot'])->assertCreated();
+    $token = cmLinkToken('amina@greenfund.org');
+    $this->getJson("/api/v1/organization-invitations/{$token}")->assertOk()->assertExactJson(['data' => ['email' => 'amina@greenfund.org', 'first_name' => 'Amina', 'organization_name' => 'Green Fund',
+        'expired' => false, 'password_only' => true, 'can_resend' => true, 'next' => '/request/pilot']]);
+    $this->postJson('/api/v1/organization-invitations/accept', ['token' => $token, 'password' => 'short', 'password_confirmation' => 'short'])->assertStatus(422);
+    $this->postJson('/api/v1/organization-invitations/accept', ['token' => $token, 'password' => 'Secret123', 'password_confirmation' => 'Secret123'])->assertOk();
+
+    $user = User::where('email', 'amina@greenfund.org')->sole();
+    expect(Hash::check('Secret123', $user->getAttributes()['password']))->toBeTrue()->and($user->email_verified_at)->not->toBeNull()
+        ->and($user->display_name)->toBe('Green Fund')->and(OrganizationUserRole::where('user_id', $user->id)->sole()->status)->toBe('active');
+    // the link works once
+    $this->getJson("/api/v1/organization-invitations/{$token}")->assertNotFound()->assertJsonPath('code', 'invitation_invalid');
+
+    $this->actingAs($user, 'sanctum')->getJson('/api/v1/commercial/org/requests/pilot')->assertOk()->assertJsonPath('data.state', 'new')->assertJsonPath('data.can_manage', true)
+        ->assertJsonPath('data.answers.org', 'Green Fund')->assertJsonPath('data.answers.contact', 'Amina Otieno')->assertJsonPath('data.answers.email', 'amina@greenfund.org')
+        ->assertJsonPath('data.answers.programType', 'accelerator')->assertJsonPath('data.answers.objectives', 'Reduce screening time')
+        ->assertJsonPath('data.answers.country', 'Kenya'); // nothing else says it: the time zone their browser sent
+    // the other form starts from the same website request
+    $this->getJson('/api/v1/commercial/org/requests/proposal')->assertOk()->assertJsonPath('data.answers.country', 'Kenya')
+        ->assertJsonPath('data.answers.problem', 'Reduce screening time')->assertJsonPath('data.answers.programTypes', ['accelerator']);
+});
+
+it('sends an existing organization its sign-in link instead of opening a second account', function () {
+    $this->orgUser->update(['email' => 'owner@acme.org']);
+    cmWebsite(['email' => 'owner@acme.org'])->assertCreated()->assertJsonPath('link_sent', true);
+
+    expect(User::where('email', 'owner@acme.org')->count())->toBe(1)->and(Organization::where('name', 'Green Fund')->exists())->toBeFalse()
+        ->and(Lead::sole()->organization_id)->toBe($this->organization->id)->and(Lead::sole()->account_user_id)->toBe($this->orgUser->id);
+    expect(cmMail('owner@acme.org'))->toContain('/request/proposal')->not->toContain('organization-invitations/accept');
+});
+
+it('refuses an address that cannot open the form: another account type, a team member, a disposable address', function () {
+    cmWebsite(['email' => $this->applicantUser->email])->assertStatus(409)->assertJsonPath('code', 'email_in_use');
+
+    $member = User::factory()->create(['user_type_id' => 4, 'organization_id' => $this->organization->id]);
+    OrganizationUserRole::create(['organization_id' => $this->organization->id, 'user_id' => $member->id, 'role_id' => 10002, 'status' => 'active']);
+    cmWebsite(['email' => $member->email])->assertStatus(409)->assertJsonPath('code', 'not_account_admin');
+
+    cmWebsite(['email' => 'x@mailinator.com'])->assertStatus(422)->assertJsonPath('code', 'disposable_email');
+    expect(Lead::count())->toBe(0)->and(DemoRequest::count())->toBe(0);
+});
+
+it('keeps one open request per kind: a repeat resends the link, at most every few minutes, and the other kind is allowed', function () {
+    cmWebsite()->assertCreated();
+    $first = cmLinkToken('amina@greenfund.org');
+    cmWebsite(['org' => 'Other name'])->assertStatus(409)->assertJsonPath('code', 'request_already_open');
+    expect(Lead::count())->toBe(1)->and(cmLinkToken('amina@greenfund.org'))->toBe($first); // just sent: not sent again
+
+    $this->travel(11)->minutes();
+    cmWebsite()->assertStatus(409);
+    $second = cmLinkToken('amina@greenfund.org');
+    expect($second)->not->toBe($first);
+    $this->getJson("/api/v1/organization-invitations/{$first}")->assertNotFound(); // replaced by the newer link
+    $this->getJson("/api/v1/organization-invitations/{$second}")->assertOk();
+
+    cmWebsite(['request_type' => 'pilot'])->assertCreated(); // same account, second request
+    expect(Lead::count())->toBe(2)->and(User::where('email', 'amina@greenfund.org')->count())->toBe(1)->and(Lead::pluck('account_user_id')->unique()->count())->toBe(1);
+
+    Lead::where('source', 'request_proposal')->update(['status' => 'lost']);
+    cmWebsite()->assertCreated(); // closed: a new one may be sent
+});
+
+it('renews an expired link from the page, to the account\'s own address', function () {
+    cmWebsite()->assertCreated();
+    $token = cmLinkToken('amina@greenfund.org');
+    $this->travel(15)->days();
+    $this->getJson("/api/v1/organization-invitations/{$token}")->assertOk()->assertJsonPath('data.expired', true);
+    $this->postJson('/api/v1/organization-invitations/accept', ['token' => $token, 'password' => 'Secret123', 'password_confirmation' => 'Secret123'])->assertStatus(422);
+    for ($i = 0; $i < 6; $i++) $this->getJson("/api/v1/organization-invitations/{$token}")->assertOk(); // opening the page does not use up the button
+    $this->postJson('/api/v1/organization-invitations/resend', ['token' => $token])->assertOk();
+    $new = cmLinkToken('amina@greenfund.org');
+    expect($new)->not->toBe($token);
+    $this->postJson('/api/v1/organization-invitations/accept', ['token' => $new, 'password' => 'Secret123', 'password_confirmation' => 'Secret123'])->assertOk();
+
+    // unknown token, or a normal team invitation
+    $this->postJson('/api/v1/organization-invitations/resend', ['token' => str_repeat('z', 64)])->assertStatus(422)->assertJsonPath('code', 'invitation_not_renewable');
+});
+
+it('keeps asking invited team members for their name and phone', function () {
+    $member = User::factory()->create(['user_type_id' => 4, 'organization_id' => $this->organization->id, 'password' => null]);
+    $token = str_repeat('m', 64);
+    OrganizationUserRole::create(['organization_id' => $this->organization->id, 'user_id' => $member->id, 'role_id' => 10002, 'status' => 'pending', 'invitation_token_hash' => hash('sha256', $token), 'invitation_expires_at' => now()->addDay()]);
+    $this->getJson("/api/v1/organization-invitations/{$token}")->assertOk()->assertJsonPath('data.password_only', false)->assertJsonPath('data.can_resend', false)->assertJsonPath('data.next', null);
+    $this->postJson('/api/v1/organization-invitations/accept', ['token' => $token, 'password' => 'Secret123', 'password_confirmation' => 'Secret123'])->assertStatus(422)->assertJsonValidationErrors(['display_name', 'phone']);
+});
+
+it('drops bots silently and checks the captcha when one is configured', function () {
+    cmWebsite(['website' => 'http://spam'])->assertCreated();
+    expect(Lead::count())->toBe(0)->and(DemoRequest::count())->toBe(0)->and(User::where('email', 'amina@greenfund.org')->exists())->toBeFalse();
+
+    config(['commercial.intake.captcha.provider' => 'turnstile', 'commercial.intake.captcha.secret' => 'x']);
+    Http::fake(['*' => Http::sequence()->push(['success' => false])->push(['success' => true])]);
+    cmWebsite(['captcha_token' => 'bad'])->assertStatus(422)->assertJsonPath('code', 'captcha_failed');
+    cmWebsite(['captcha_token' => 'good'])->assertCreated();
     expect(Lead::count())->toBe(1);
 });
 
-it('validates, requires consent, rejects disposable email and silently drops honeypot submissions', function () {
-    $this->postJson('/api/v1/public/commercial/leads', ['source' => 'start_pilot'])->assertStatus(422)->assertJsonPath('errors.code', 'validation_failed');
-    $this->postJson('/api/v1/public/commercial/leads', cmLeadPayload(['consent' => false]))->assertStatus(422)->assertJsonPath('errors.code', 'consent_required');
-    $this->postJson('/api/v1/public/commercial/leads', cmLeadPayload(['organization' => ['contact_email' => 'x@mailinator.com']]))->assertStatus(422)->assertJsonPath('errors.code', 'disposable_email');
-    $this->postJson('/api/v1/public/commercial/leads', cmLeadPayload(['website' => 'http://spam']))->assertCreated();
-    expect(Lead::count())->toBe(0);
+it('leaves demo and other requests, and everything when the module is off, as they were', function () {
+    cmWebsite(['request_type' => 'demo'])->assertCreated()->assertJsonPath('link_sent', false);
+    cmWebsite(['request_type' => 'info', 'email' => 'info@greenfund.org'])->assertCreated();
+    expect(Lead::count())->toBe(0)->and(User::where('email', 'amina@greenfund.org')->exists())->toBeFalse();
+
+    config(['commercial.enabled' => false]);
+    cmWebsite(['request_type' => 'pilot', 'email' => 'off@greenfund.org'])->assertCreated()->assertJsonPath('link_sent', false);
+    expect(Lead::count())->toBe(0)->and(DemoRequest::where('request_type', 'pilot')->count())->toBe(1);
 });
 
-it('requires a captcha token when a captcha provider is configured', function () {
-    config(['commercial.intake.captcha.provider' => 'turnstile', 'commercial.intake.captcha.secret' => 'x']);
-    \Illuminate\Support\Facades\Http::fake(['*' => \Illuminate\Support\Facades\Http::response(['success' => false])]);
-    $this->postJson('/api/v1/public/commercial/leads', cmLeadPayload())->assertStatus(422)->assertJsonPath('errors.code', 'captcha_failed');
+it('never loses a request when the account cannot be opened: the team is told and can send the link again', function () {
+    \App\Models\Auth\Role::where('name', 'super_admin')->delete();
+    cmWebsite()->assertCreated()->assertJsonPath('link_sent', false);
+    $lead = Lead::sole();
+    expect($lead->account_user_id)->toBeNull()->and(User::where('email', 'amina@greenfund.org')->exists())->toBeFalse()->and(cmMail('amina@greenfund.org'))->not->toBe('');
+
+    $this->seed(\Database\Seeders\RoleSeeder::class);
+    $this->actingAsStaff($this->staff(['manage']))->postJson("/api/v1/commercial/admin/leads/{$lead->id}/invite")->assertOk()->assertJsonPath('data.account.claimed', false);
+    expect(cmLinkToken('amina@greenfund.org'))->toHaveLength(64);
 });
 
-it('rate limits the public endpoint', function () {
-    for ($i = 0; $i < 6; $i++) $this->postJson('/api/v1/public/commercial/leads', cmLeadPayload(['organization' => ['contact_email' => "a{$i}@greenfund.org"]]));
-    $this->postJson('/api/v1/public/commercial/leads', cmLeadPayload(['organization' => ['contact_email' => 'z@greenfund.org']]))->assertStatus(429);
+it('follows the website request: proposal sent, launched, closed and reopened', function () {
+    cmWebsite()->assertCreated();
+    $r = DemoRequest::sole();
+    $leads = app(\App\Modules\Commercial\Pricing\LeadService::class);
+    foreach (['proposal_sent' => 'proposal_sent', 'launched' => 'converted'] as $status => $expected) {
+        $leads->transition(Lead::sole(), $status);
+        expect($r->fresh()->status)->toBe($expected);
+    }
+    cmWebsite(['request_type' => 'pilot'])->assertCreated();
+    $pilot = Lead::where('source', 'start_pilot')->sole();
+    $leads->transition($pilot, 'lost', 'No budget');
+    expect($pilot->demo_request_id)->not->toBeNull()->and(DemoRequest::find($pilot->demo_request_id)->status)->toBe('closed');
+    $leads->transition($pilot->fresh(), 'new');
+    expect(DemoRequest::find($pilot->demo_request_id)->status)->toBe('pending');
 });
 
-it('turns pilot and proposal requests from the existing landing form into leads (seam), not demos', function () {
-    app(\App\Service\DemoRequests\DemoRequestService::class)->submit(['name' => 'Ben', 'org' => 'Ben Org', 'email' => 'ben@ben.org', 'request_type' => DemoRequest::TYPE_PILOT, 'type' => 'impact']);
-    app(\App\Service\DemoRequests\DemoRequestService::class)->submit(['name' => 'Cy', 'org' => 'Cy Org', 'email' => 'cy@cy.org', 'request_type' => DemoRequest::TYPE_DEMO, 'type' => 'impact']);
+it('points the Demo Requests pages to Commercial, with one place to work on a request', function () {
+    cmWebsite()->assertCreated();
+    cmWebsite(['request_type' => 'info', 'email' => 'info@greenfund.org'])->assertCreated();
+    [$proposal, $info] = [DemoRequest::where('request_type', 'proposal')->sole(), DemoRequest::where('request_type', 'info')->sole()];
+    $this->actingAsStaff($this->staff(['manage']));
+    $this->get('/admin/demo-requests?status=all')->assertOk()->assertSee('Open in Commercial')->assertSee('Waiting for the customer to fill in the form')->assertSee('/admin/commercial#/leads/'.Lead::sole()->id, false);
+    $this->get("/admin/demo-requests/{$proposal->id}")->assertOk()->assertSee('This request is handled in Commercial')->assertDontSee('Proposal terms (internal calculator)')->assertDontSee('Reject with a reason');
+    $this->get("/admin/demo-requests/{$info->id}")->assertOk()->assertDontSee('This request is handled in Commercial')->assertSee('Reject with a reason');
 
-    expect(Lead::count())->toBe(1)->and(Lead::first()->source)->toBe('start_pilot')->and(Lead::first()->demo_request_id)->not->toBeNull();
+    config(['commercial.enabled' => false]);
+    $this->get("/admin/demo-requests/{$proposal->id}")->assertOk()->assertDontSee('This request is handled in Commercial')->assertSee('Proposal terms (internal calculator)');
+});
+
+it('removes accounts nobody opened after a while and frees their address, never one in use', function () {
+    cmWebsite()->assertCreated();
+    cmWebsite(['email' => 'used@other.org', 'org' => 'Used'])->assertCreated();
+    User::where('email', 'used@other.org')->update(['password' => Hash::make('x')]);
+    $this->artisan('commercial:task clean-unclaimed')->assertSuccessful();
+    expect(User::where('email', 'amina@greenfund.org')->exists())->toBeTrue(); // too early
+
+    $this->travel(61)->days();
+    $this->artisan('commercial:task clean-unclaimed')->assertSuccessful();
+    expect(User::where('email', 'amina@greenfund.org')->exists())->toBeFalse()->and(Organization::where('name', 'Green Fund')->exists())->toBeFalse()
+        ->and(Workspace::where('slug', 'green-fund')->exists())->toBeFalse()->and(User::where('email', 'used@other.org')->exists())->toBeTrue()
+        ->and(AuditLog::where('action', 'lead.unclaimed_account_removed')->count())->toBe(1);
+
+    $lead = Lead::where('contact_email', 'amina@greenfund.org')->sole();
+    expect($lead->account_user_id)->toBeNull()->and($lead->organization_id)->toBeNull();
+    app(RequestAccounts::class)->open($lead); // the request stays and can open an account again
+    expect(Workspace::where('slug', 'green-fund')->exists())->toBeTrue();
+});
+
+it('shows staff the account of a request and never sends customers internal words', function () {
+    cmWebsite()->assertCreated();
+    $this->actingAsStaff($this->staff(['manage']))->getJson('/api/v1/commercial/admin/leads/'.Lead::sole()->id)->assertOk()
+        ->assertJsonPath('data.customer.account.claimed', false)->assertJsonPath('data.next_step.key', 'wait_form')->assertJsonPath('data.brief.type', 'proposal');
+    expect(collect(CommercialNotifier::$sent)->pluck('event')->all())->toBe(['commercial.request_link']);
+    $this->assertNoInternalData(strip_tags(cmMail('amina@greenfund.org')));
 });

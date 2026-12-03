@@ -20,7 +20,7 @@ class AiCostRates
 
         return AiCostRate::whereIn('status', ['active', 'retired'])->where('provider', $provider)->where('unit', $unit)
             ->whereIn('model', array_filter([$model, '*']))
-            ->where('effective_from', '<=', $date)
+            ->whereDate('effective_from', '<=', $date)
             ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $date))
             ->orderByRaw("CASE WHEN model = '*' THEN 1 ELSE 0 END")->orderByDesc('version')->first();
     }

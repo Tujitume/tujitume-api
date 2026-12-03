@@ -2,18 +2,18 @@
 
 ## Turning it on (Gate 4 — each step is a human decision)
 
-1. **Deploy, module off.** Run `php artisan migrate`. This creates the tables and reference data: action types, a draft policy with no numbers, inactive tier templates, free-tier cost rates, and `manage` for every existing admin. Nothing user-visible changes.
-2. **Assign roles.**
+1. **Deploy, module off.** Run `php artisan migrate`. This creates the tables and reference data: action types, a draft policy with no numbers, inactive tier templates, free-tier cost rates, and `manage` for every existing admin. `2026_12_03_000001` adds the account and form columns to `commercial_leads`; requests sent through the old public form count as submitted. Nothing user-visible changes.
+2. **Choose who approves.** By default (`COMMERCIAL_SINGLE_ADMIN=true`) every platform admin can do everything and there is nothing to set up. For a second approver set `COMMERCIAL_SINGLE_ADMIN=false` and give permissions:
    ```
    php artisan commercial:staff <email> approve
    php artisan commercial:staff <email> finance
    ```
-   You need at least two approvers.
-3. **Enable the console.** Set `COMMERCIAL_ENABLED=true`, leaving metering off. Staff enter the policy values, reference costs, staff rates and cost items, then approve the policy and the rate card ([ADMIN_PRICING_SOP.md](ADMIN_PRICING_SOP.md) §1).
+   You then need at least two approvers.
+3. **Enable the console.** Set `COMMERCIAL_ENABLED=true`, leaving metering off. This also turns on the accounts behind the website form. An admin fills in **Pricing settings** and presses *Save and use* ([ADMIN_PRICING_SOP.md](ADMIN_PRICING_SOP.md) step 1).
 4. **Enable metering (shadow).** Set `COMMERCIAL_METERING=true` with `COMMERCIAL_ENFORCEMENT=off`.
    - Every AI review, OCR/extraction, import AI, Google Form guess and provider probe writes a usage event.
    - Nothing is blocked.
-   - Watch **Health & audit** for metering failures and ledger drift for a week.
+   - Watch **Health** for uncounted AI actions and credit balances for a week.
 5. **Enforce per organization.**
    - Leave the global setting at `off`.
    - For a pilot organization, insert `commercial_org_flags (organization_id, enforcement='warn')` first, then switch it to `enforce` once the customer has agreed controls.
@@ -21,7 +21,8 @@
 
 Other environment settings:
 - **Captcha:** `COMMERCIAL_CAPTCHA=turnstile|recaptcha`, `COMMERCIAL_CAPTCHA_SITE_KEY`, `COMMERCIAL_CAPTCHA_SECRET`.
-- **New-lead alerts:** `COMMERCIAL_STAFF_EMAILS=a@x,b@y` (in addition to staff with `manage`).
+- **Staff notices:** go to the admins who have a commercial permission (with a second approver: the permission the notice is for) and to `COMMERCIAL_STAFF_EMAILS=a@x,b@y`. With one admin and nobody to tell, they go to the team contact address. An admin added later gets them after `php artisan commercial:staff <email> manage`.
+- **Account links:** open on the customer's workspace address (`WORKSPACE_URL_PATTERN`, for the statuses in `WORKSPACE_LINK_STATUSES`), otherwise on the main site. How long they work is in `config/commercial.php` (`requests`).
 - **PDF storage:** `COMMERCIAL_DISK` (default `s3`). Files are private and links are signed for 10 minutes.
 
 ## Scheduler
@@ -35,10 +36,11 @@ The provider registers the schedule; nothing goes in `Kernel.php`. Every task is
 | `resume-paused` | every 10 min | Re-queues `paused_credits` reviews where the gate now allows (rate-governed dispatch). |
 | `expire-allotments` | hourly | Expires credits (`expire` ledger entries); applies rollover once when the contract allows it. |
 | `included-credits` | hourly | Allots each usage period's included credits (once per period). |
-| `invoices` | hourly | Issues period invoices due (subscription at the date-effective price, plus PAYG since the last invoice). |
+| `invoices` | hourly | Issues period invoices due (subscription at the date-effective price, monthly add-ons, and PAYG since the last invoice). Contracts that are over get the PAYG that is left, at most once a month. |
 | `expire-continuations` | hourly | Expires unanswered continuation requests. |
 | `overdue` | daily 01:00 | Marks unpaid invoices past due as `overdue`. |
 | `reconcile` | daily 02:30 | Compares balance rows with ledger sums and open reservations; emails finance on drift. |
+| `clean-unclaimed` | daily 02:00 | Removes accounts opened by a website request that nobody opened for 60 days and that hold nothing. The request stays. |
 | `fx-refresh` | daily 05:00 | Stores a fresh USD→KES rate. If the source fails, the last rate keeps being used. |
 | `thresholds` | daily 06:00 | Daily 70/85/100% check (also event-driven after each charge). |
 | `discount-reminders` | daily 07:00 | 30 / 14 / 7 days before a pilot price ends (never extends it). |
@@ -61,8 +63,11 @@ The provider registers the schedule; nothing goes in `Kernel.php`. Every task is
 
 | Symptom | Check |
 |---|---|
-| "AI paused: credits exhausted" for a customer | **Contracts → contract**: balance, allotments, ledger, and any open continuation request. Add goodwill credits (needs a second approver) or ask the customer's administrator to approve. |
+| A customer did not get their link, or it expired | Open the request → **Send the link again** (it replaces the earlier link). On an expired link the customer can also ask for a new one themselves. |
+| "already has another kind of Tujitume account" (`email_in_use`) | The address belongs to an entrepreneur, investor or other account. Change the contact email on the request, save, send the link again. |
+| "Fill in Pricing settings first" or empty prices | **Pricing settings**: fill in what is listed and press *Save and use*. |
+| A contract cannot be launched | The contract page lists what is missing. Usually the customer has no account yet, or an earlier contract is still running. |
+| "AI paused: credits exhausted" for a customer | **Contracts → contract**: credits left, history, and any open continuation request. Add goodwill credits (with a second approver they wait for approval) or ask the customer's administrator to approve. |
 | Reviews stuck in `paused_credits` | `php artisan commercial:task resume-paused`. If the gate still says paused, credits really are missing. |
-| Ledger drift | **Health & audit → Reconcile**. Drift means a balance row was edited outside the ledger. Never edit `commercial_credit_ledger`. Correct with an approved adjustment instead. |
-| Metering failures | **Health & audit** lists the error. Failures are retried automatically (5 attempts); the customer's AI work is never affected. |
-| Proposal cannot be approved: `policy_values_missing` | The active policy is missing a number. Finance creates a new policy version and it gets approved. |
+| Ledger drift | **Health → Credit balances**. Drift means a balance row was edited outside the ledger. Never edit `commercial_credit_ledger`. Correct it on the contract (**Credits: give, correct, history**) instead. |
+| Metering failures | **Health** lists the error. Failures are retried automatically (5 attempts); the customer's AI work is never affected. |

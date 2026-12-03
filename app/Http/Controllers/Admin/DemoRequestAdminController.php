@@ -61,7 +61,9 @@ class DemoRequestAdminController extends Controller
             ? DemoRequest::count()
             : DemoRequest::whereIn('status', $statuses)->count());
 
-        return view('admin.demo_requests.index', compact('demoRequests', 'status', 'counts', 'type', 'search'));
+        $handled = $this->handledInCommercial($demoRequests->pluck('id')->all());
+
+        return view('admin.demo_requests.index', compact('demoRequests', 'status', 'counts', 'type', 'search', 'handled'));
     }
 
     public function show(DemoRequest $demoRequest)
@@ -93,8 +95,16 @@ class DemoRequestAdminController extends Controller
         $quoteDates = $quote ? ProposalQuote::milestones($demoRequest, $quote) : null;
         $quoteSummary = $quote ? ProposalQuote::summary($quote) : null;
 
+        $handled = $this->handledInCommercial([$demoRequest->id])[$demoRequest->id] ?? null;
+
         return view('admin.demo_requests.show', compact('demoRequest', 'trial', 'invites', 'convertedUser', 'template',
-            'quotes', 'quote', 'quoteTotals', 'quoteDates', 'quoteSummary'));
+            'quotes', 'quote', 'quoteTotals', 'quoteDates', 'quoteSummary', 'handled'));
+    }
+
+    /** Commercial module seam: pilot and proposal requests it handles, by request id (['url', 'reference', 'step']). */
+    private function handledInCommercial(array $ids): array
+    {
+        return app()->bound('commercial.request_status') ? app('commercial.request_status')($ids) : [];
     }
 
     public function approve(DemoRequest $demoRequest)

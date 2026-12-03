@@ -3,23 +3,23 @@
 namespace App\Modules\Commercial\Pricing;
 
 use App\Models\Auth\User;
-use App\Models\DemoRequest;
 use App\Models\Organizations\Organization;
 use App\Models\ProgramRegistrationInvite;
+use App\Modules\Commercial\Intake\RequestAccounts;
 use App\Modules\Commercial\Models\Lead;
 use App\Modules\Commercial\Support\Audit;
 use App\Service\DemoRequests\DemoRequestService;
 
 /**
- * The Tujitume organization behind a lead. Accepting a proposal creates no account: the customer registers the
- * organization through the existing one-time sign-up link, and the contract is then linked to it.
- * Trial organizations are never linked (they are deleted when the trial ends).
+ * The Tujitume organization behind a lead: the account opened by the website request (RequestAccounts), or one the customer
+ * registered. Contracts are linked to it. Trial organizations are never linked (they are deleted when the trial ends): a
+ * demo customer who accepts a proposal gets the one-time link to register their real organization.
  */
 class CustomerAccount
 {
-    public function __construct(private DemoRequestService $requests) {}
+    public function __construct(private DemoRequestService $requests, private RequestAccounts $accounts) {}
 
-    /** Linked by staff, else registered through a sign-up link sent to the lead's contact, else that contact's own organization. */
+    /** Linked to the lead, else registered through a sign-up link sent to its contact, else that contact's own organization. */
     public function organizationFor(?Lead $lead): ?Organization
     {
         if (! $lead) return null;
@@ -45,48 +45,50 @@ class CustomerAccount
         $invite = $lead ? ProgramRegistrationInvite::whereRaw('LOWER(email) = ?', [strtolower((string) $lead->contact_email)])->latest('id')->first() : null;
 
         return ['organization' => $org ? $org->only(['id', 'name']) : null, 'contact_email' => $lead?->contact_email, 'lead_id' => $lead?->id,
+            'account' => $lead ? $this->accounts->summary($lead) : null,
             'invite' => $invite ? ['state' => $invite->state(), 'sent_at' => $invite->created_at?->toIso8601String(), 'expires_at' => $invite->expires_at?->toIso8601String()] : null];
     }
 
-    /** Emails the one-time organization sign-up link to the lead's contact (a new one replaces the earlier link). */
+    /**
+     * Emails the customer the link to their account (opened now when they have none): to fill in their request, or, once a
+     * proposal is accepted, to open their workspace. Sending again replaces an unused earlier link.
+     */
     public function invite(Lead $lead, ?int $adminId = null): void
     {
-        if ($org = $this->organizationFor($lead)) throw new \DomainException('customer_registered:This customer already has the organization "'.$org->name.'" (id '.$org->id.').');
-
-        $email = strtolower(trim((string) $lead->contact_email));
         $accepted = $lead->proposals()->where('status', 'accepted')->exists();
-        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
-        $request = $user ? $this->requests->forTrialUser($user) : ($lead->demo_request_id ? DemoRequest::find($lead->demo_request_id) : null);
-        if ($user && ! $request) {
-            throw new \DomainException('email_in_use:An account with '.$email.' already exists, so it cannot register a new organization. Link an existing organization, or send a sign-up link to another address from Demo Requests > Sign-up links.');
-        }
-
+        $email = strtolower(trim((string) $lead->contact_email));
+        $user = ($lead->account_user_id ? User::find($lead->account_user_id) : null) ?? User::whereRaw('LOWER(email) = ?', [$email])->first();
+        $trial = $accepted && $user ? $this->requests->forTrialUser($user) : null;
         try {
-            $request && ! in_array($request->status, [DemoRequest::STATUS_REJECTED, DemoRequest::STATUS_EXPIRED, DemoRequest::STATUS_CLOSED, DemoRequest::STATUS_CONVERTED, DemoRequest::STATUS_REGISTERED], true)
-                ? $this->requests->grantFullAccess($request, $adminId, $accepted)
-                : $this->requests->inviteEmail($email, $lead->contact_name, $adminId, $accepted);
+            if ($trial) {
+                $this->requests->grantFullAccess($trial, $adminId, true);
+            } elseif (! $this->accounts->open($lead, $accepted ? 'commercial.account_ready' : 'commercial.request_link')['emailed']) {
+                throw new \DomainException('invite_failed:The email could not be sent. Please try again.');
+            }
         } catch (\RuntimeException $e) {
             throw new \DomainException('invite_failed:'.$e->getMessage());
         }
-        Audit::record('lead.customer_invited', $lead, null, ['email' => $email], $adminId ? ['admin', $adminId] : ['system', null]);
+        Audit::record('lead.customer_invited', $lead, null, ['email' => $user?->email ?? $email], $adminId ? ['admin', $adminId] : ['system', null]);
     }
 
     /**
-     * Sent by itself when a proposal is accepted. Never breaks the acceptance.
+     * When a proposal is accepted: a customer whose account was never opened (or who has none) is emailed the link to it.
+     * Never breaks the acceptance.
      * @return string what happened, for the staff notice
      */
     public function inviteOnAcceptance(Lead $lead): string
     {
         try {
+            if ($this->organizationFor($lead) && ! $this->accounts->unclaimed($lead)) return 'They already use their Tujitume account.';
             $this->invite($lead);
 
-            return 'The sign-up link was emailed to '.$lead->contact_email.'.';
+            return 'The link to their account was emailed to '.$lead->contact_email.'.';
         } catch (\DomainException $e) {
-            return 'No sign-up link was sent. '.(explode(':', $e->getMessage(), 2)[1] ?? '');
+            return 'No account link was sent. '.(explode(':', $e->getMessage(), 2)[1] ?? '');
         } catch (\Throwable $e) {
             \App\Service\Misc\ErrorLogService::report($e, ['area' => 'commercial.invite', 'lead_id' => $lead->id]);
 
-            return 'The sign-up link could not be sent; send it from the lead or contract page.';
+            return 'The account link could not be sent; send it from the request or contract page.';
         }
     }
 }

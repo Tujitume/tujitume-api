@@ -11,7 +11,10 @@ use App\Modules\Commercial\Models\StaffRate;
 use App\Modules\Commercial\Money\Dec;
 use App\Modules\Commercial\Money\Micros;
 use App\Modules\Commercial\Policy\RecordApprovals;
+use App\Modules\Commercial\Pricing\RateCards;
 use App\Modules\Commercial\Support\Audit;
+use App\Modules\Commercial\Support\StaffAccess;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 
@@ -47,8 +50,9 @@ class CostingAdminController extends Controller
         if ($kind !== 'action-types') $data['created_by'] = $adminId;
         $m = $class::create($data);
         Audit::record(str_replace('-', '_', $kind).'.created', $m, null, $m->toArray());
+        $this->useNow($kind, $m, $adminId);
 
-        return $this->ok('Saved.', $this->present($kind, $m), 201);
+        return $this->ok('Saved.', $this->present($kind, $m->fresh()), 201);
     }
 
     public function update(Request $request, string $kind, int $id)
@@ -61,6 +65,7 @@ class CostingAdminController extends Controller
         $before = $m->toArray();
         $m->update($this->validated($request, $kind, true));
         Audit::record(str_replace('-', '_', $kind).'.updated', $m, $before, $m->toArray());
+        $this->useNow($kind, $m, (int) $request->user('admin')->id);
 
         return $this->ok('Saved.', $this->present($kind, $m->fresh()));
     }
@@ -74,7 +79,16 @@ class CostingAdminController extends Controller
             return $this->domain($e);
         }
 
-        return $this->ok('Approval requested.', $approval, 201);
+        return $this->ok(StaffAccess::single() ? 'In use from its effective date.' : 'Approval requested.', $approval, 201);
+    }
+
+    /** One-admin mode: a saved rate is in use at once, and a changed reference cost gives a new credit rate card. */
+    private function useNow(string $kind, Model $m, int $adminId): void
+    {
+        if (! StaffAccess::single()) return;
+        $type = ['ai-cost-rates' => 'ai_cost_rate', 'allocation-rules' => 'allocation_rule'][$kind] ?? null;
+        if ($type && $m->status === 'draft') app(RecordApprovals::class)->request($type, $m, $adminId);
+        if ($kind === 'action-types') app(RateCards::class)->refreshActive($adminId);
     }
 
     private function validated(Request $request, string $kind, bool $partial = false): array

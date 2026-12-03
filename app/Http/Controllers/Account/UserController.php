@@ -579,13 +579,65 @@ class UserController extends Controller
         }
     }
 
+    /** GET organization-invitations/{token} (public): who the link is for, so the page can greet them and ask only what is missing */
+    public function organizationInvitation(string $token)
+    {
+        $membership = $this->invitedMembership($token);
+        $reviewer = $membership ? null : User::where('invitation_token_hash', hash('sha256', $token))->first();
+        if (! $reviewer && $membership?->status !== 'pending') {
+            return response()->json(['message' => 'This link is not valid or was already used.', 'code' => 'invitation_invalid'], 404);
+        }
+
+        $user = $membership?->user ?? $reviewer;
+        $expires = $membership ? $membership->invitation_expires_at : ($reviewer->invitation_expires_at ? \Illuminate\Support\Carbon::parse($reviewer->invitation_expires_at) : null);
+        // Commercial module seam: an account opened by a website request only needs a password, then goes on to its form
+        $extra = $membership && app()->bound('commercial.invitation_info') ? app('commercial.invitation_info')($membership) : null;
+
+        return response()->json(['data' => [
+            'email' => $user?->email,
+            'first_name' => $user?->first_name,
+            'organization_name' => $membership?->organization?->display_name ?: $membership?->organization?->name,
+            'expired' => (bool) $expires?->isPast(),
+            'password_only' => $this->invitedOwner($membership) && (bool) ($extra['password_only'] ?? false),
+            'can_resend' => (bool) ($extra['can_resend'] ?? false),
+            'next' => $extra['next'] ?? null,
+        ]]);
+    }
+
+    /** POST organization-invitations/resend (public, throttled): a new link for an expired one, to the account's own address */
+    public function resendOrganizationInvitation(Request $request)
+    {
+        $data = $request->validate(['token' => ['required', 'string', 'size:64']]);
+        $membership = $this->invitedMembership($data['token']);
+        $sent = $membership?->status === 'pending' && app()->bound('commercial.invitation_resend') && app('commercial.invitation_resend')($membership);
+
+        return $sent
+            ? response()->json(['message' => 'We emailed you a new link. It can take a few minutes to arrive.'])
+            : response()->json(['message' => 'This link cannot be renewed. Please ask the person who invited you for a new one.', 'code' => 'invitation_not_renewable'], 422);
+    }
+
+    private function invitedMembership(?string $token): ?OrganizationUserRole
+    {
+        return is_string($token) && strlen($token) === 64
+            ? OrganizationUserRole::with(['user', 'organization:id,name,display_name,owner_user_id'])->where('invitation_token_hash', hash('sha256', $token))->first()
+            : null;
+    }
+
+    /** The owner of the organization itself (an account opened for them), not a person they invited */
+    private function invitedOwner(?OrganizationUserRole $membership): bool
+    {
+        return $membership !== null && (int) $membership->organization?->owner_user_id === (int) $membership->user_id;
+    }
+
     public function acceptOrgTeamInvitation(Request $request)
     {
+        // An owner already gave their name with the request that opened the account: only the password is needed
+        $owner = $this->invitedOwner($this->invitedMembership($request->input('token')));
         $data = $request->validate([
             'token' => ['required', 'string', 'size:64'],
-            'display_name' => ['required', 'string', 'max:255'],
+            'display_name' => [$owner ? 'nullable' : 'required', 'string', 'max:255'],
             'image' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
-            'phone' => ['required', 'string', 'max:20'],
+            'phone' => [$owner ? 'nullable' : 'required', 'string', 'max:20'],
             'password' => ['required', 'confirmed', Password::min(8)->mixedCase()->numbers()],
         ]);
 
@@ -593,7 +645,7 @@ class UserController extends Controller
 
             $user = null;
 
-            $membership = DB::transaction(function () use ($data, &$user) {
+            $membership = DB::transaction(function () use ($data, &$user, $owner) {
                 $membership = OrganizationUserRole::query()
                     ->with('user')
                     ->where('invitation_token_hash', hash('sha256', $data['token']))
@@ -640,11 +692,11 @@ class UserController extends Controller
                     abort(422, 'This invitation is invalid or has expired.');
                 }
 
-                $membership->user->update([
-                    'display_name' => $data['display_name'],
-                    'phone' => $data['phone'],
-                    'image' => $uploadedImage,
+                $profile = ['display_name' => $data['display_name'] ?? null, 'phone' => $data['phone'] ?? null, 'image' => $uploadedImage];
+                $membership->user->update(($owner ? array_filter($profile) : $profile) + [
                     'password' => Hash::make($data['password']),
+                    // The link was opened from their own inbox
+                    'email_verified_at' => $membership->user->email_verified_at ?? now(),
                 ]);
 
                 $membership->update([
@@ -659,7 +711,7 @@ class UserController extends Controller
             });
 
             return response()->json([
-                'message' => 'Organization invitation accepted successfully.',
+                'message' => $owner ? 'Your account is ready.' : 'Organization invitation accepted successfully.',
                 'user' => new UserResource($membership->user ?? $user),
             ]);
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {

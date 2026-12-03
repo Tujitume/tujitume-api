@@ -13,6 +13,9 @@ final class PricingPolicy
 {
     public const REQUIRED = ['min_gross_margin_pct', 'impl_target_margin_pct', 'contingency_pct', 'min_subscription_minor'];
 
+    /** The same values as staff know them (Pricing settings) */
+    public const LABELS = ['min_gross_margin_pct' => 'lowest margin on a subscription', 'impl_target_margin_pct' => 'margin on setup', 'contingency_pct' => 'safety margin on costs', 'min_subscription_minor' => 'lowest subscription per month'];
+
     public function __construct(public readonly Policy $model)
     {
     }
@@ -91,6 +94,12 @@ final class PricingPolicy
         }
 
         return $missing;
+    }
+
+    /** missing() in words. */
+    public function missingText(string $currency = 'USD'): string
+    {
+        return implode(', ', array_map(fn ($f) => self::LABELS[explode('.', $f)[0]] ?? $f, $this->missing($currency)));
     }
 
     public function snapshot(): array

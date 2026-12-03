@@ -2,6 +2,7 @@
 
 namespace App\Modules\Commercial\Pricing;
 
+use App\Modules\Commercial\Intake\RequestBrief;
 use App\Modules\Commercial\Models\ActionType;
 use App\Modules\Commercial\Models\Proposal;
 use App\Modules\Commercial\Money\Credits;
@@ -32,8 +33,12 @@ class ProposalBuilder
         $period = $in['billing_period'] ?? 'monthly';
         $lines = [];
         $pos = 0;
-        $lines[] = ['kind' => 'implementation_fee', 'description' => $in['implementation']['description'] ?? 'Implementation: onboarding, program configuration, workflow setup, training and data preparation (one time)',
-            'quantity' => '1', 'normal_price_minor' => (int) ($out['implementation']['proposed_minor'] ?? 0), 'is_recurring' => false, 'position' => $pos++];
+        $fee = (int) ($out['implementation']['proposed_minor'] ?? 0);
+        // A renewal without new setup work does not show a setup line
+        if ($fee > 0 || empty($in['content']['renewal_of_contract'])) {
+            $lines[] = ['kind' => 'implementation_fee', 'description' => $in['implementation']['description'] ?? 'Implementation: onboarding, program configuration, workflow setup, training and data preparation (one time)',
+                'quantity' => '1', 'normal_price_minor' => $fee, 'is_recurring' => false, 'position' => $pos++];
+        }
         $sub = $out['subscription'];
         $lines[] = ['kind' => 'subscription', 'description' => $in['subscription']['description'] ?? 'Custom subscription: platform access, hosting, maintenance, standard support and the contracted scope (per month)',
             'quantity' => '1', 'normal_price_minor' => (int) ($sub['proposed_minor'] ?? 0), 'pilot_price_minor' => $sub['pilot_minor'],
@@ -57,8 +62,9 @@ class ProposalBuilder
             $lines[] = ['kind' => 'integration', 'description' => 'Integration: '.($l['description'] ?? ''), 'quantity' => '1', 'normal_price_minor' => (int) ($l['price_minor'] ?? 0), 'is_recurring' => false, 'position' => $pos++];
         }
         foreach ($in['support_addons'] ?? [] as $l) {
-            $lines[] = ['kind' => 'support_addon', 'description' => $l['description'] ?? 'Support add-on', 'quantity' => '1', 'normal_price_minor' => (int) ($l['price_minor'] ?? 0),
-                'is_recurring' => (bool) ($l['is_recurring'] ?? true), 'billing_period' => $period, 'position' => $pos++];
+            $monthly = (bool) ($l['is_recurring'] ?? true);
+            $lines[] = ['kind' => 'support_addon', 'description' => (trim((string) ($l['description'] ?? '')) ?: 'Support add-on').($monthly ? ' (per month)' : ' (one time)'), 'quantity' => '1',
+                'normal_price_minor' => (int) ($l['price_minor'] ?? 0), 'is_recurring' => $monthly, 'billing_period' => $period, 'position' => $pos++];
         }
 
         return $lines;
@@ -84,16 +90,20 @@ class ProposalBuilder
         $payg = $by('payg_rate')->first();
         $actionLabels = ActionType::pluck('label', 'key');
         $item = fn (string $label, $value) => ['label' => $label, 'value' => $value];
+        $day = fn ($d) => $d?->format('j M Y');
+        // Only a customer who asked for a pilot reads about a pilot
+        $pilot = self::isPilot($p);
 
-        return [
-            ['key' => 'pilot_scope', 'title' => self::SECTIONS['pilot_scope'], 'body' => $content['pilot_scope'] ?? null, 'items' => array_values(array_filter([
+        return array_values(array_filter([
+            ['key' => 'pilot_scope', 'title' => $pilot ? self::SECTIONS['pilot_scope'] : 'Scope', 'body' => $content['pilot_scope'] ?? null, 'items' => array_values(array_filter([
                 isset($content['inclusions']) ? $item('Included', $content['inclusions']) : null,
                 isset($content['exclusions']) ? $item('Not included', $content['exclusions']) : null,
                 isset($content['third_party_dependencies']) ? $item('Third-party dependencies', $content['third_party_dependencies']) : null,
-                isset($content['minimum_outcome']) ? $item('Minimum pilot outcome', $content['minimum_outcome']) : null,
+                isset($content['minimum_outcome']) ? $item($pilot ? 'Minimum pilot outcome' : 'What makes it a success', $content['minimum_outcome']) : null,
             ]))],
-            ['key' => 'implementation', 'title' => self::SECTIONS['implementation'], 'body' => $content['implementation'] ?? null,
-                'lines' => $by('implementation_fee', 'custom_development', 'integration')->map($line)->all()],
+            $by('implementation_fee', 'custom_development', 'integration')->isEmpty() && empty($content['implementation']) ? null
+                : ['key' => 'implementation', 'title' => self::SECTIONS['implementation'], 'body' => $content['implementation'] ?? null,
+                    'lines' => $by('implementation_fee', 'custom_development', 'integration')->map($line)->all()],
             ['key' => 'subscription', 'title' => self::SECTIONS['subscription'], 'body' => $content['subscription'] ?? null,
                 'lines' => $by('subscription', 'support_addon')->map($line)->all(),
                 'items' => [$item('Billing period', ucfirst($p->billing_period)), $item('Support level', $content['support_level'] ?? 'Standard support'), $item('Capacity', $content['capacity'] ?? 'As scoped above')]],
@@ -114,19 +124,27 @@ class ProposalBuilder
                 $item('Control when credits run out', self::CONTROL_LABELS[$p->control_mode] ?? 'Not selected'),
                 $item('Alerts', 'At 70%, 85% and 100% of the period\'s credits'),
                 $item('Administrator approvals', $p->control_mode === 'admin_approval' ? 'Your account administrator approves any additional usage' : 'Available on request'),
-                $item('Auto-recharge', 'Not offered for this pilot'),
+                $item('Auto-recharge', $pilot ? 'Not offered for this pilot' : 'Not offered'),
                 $item('Monthly spending cap', $p->monthly_cap_minor ? MoneyView::of((int) $p->monthly_cap_minor, $rate)['display'] : ($p->control_mode === 'capped_payg' ? 'Required' : 'Not applicable')),
                 $item('Usage reporting', 'Credits by program and AI action in Billing & AI usage'),
             ]],
-            ['key' => 'pilot_terms', 'title' => self::SECTIONS['pilot_terms'], 'items' => array_values(array_filter([
-                $item('Pilot period', ($p->pilot_start?->toDateString() ?? 'On launch').' – '.($p->pilot_end?->toDateString() ?? 'as agreed')),
-                $p->discount_expiry_date ? $item('Pilot price ends', $p->discount_expiry_date->toDateString().' (then the normal price applies; never extended automatically)') : null,
+            ['key' => 'pilot_terms', 'title' => $pilot ? self::SECTIONS['pilot_terms'] : 'Terms', 'items' => array_values(array_filter([
+                $item($pilot ? 'Pilot period' : 'Period', ($day($p->pilot_start) ?? 'On launch').' – '.($day($p->pilot_end) ?? 'as agreed')),
+                $p->discount_expiry_date ? $item($pilot ? 'Pilot price ends' : 'Introductory price ends', $day($p->discount_expiry_date).' (then the normal price applies; never extended automatically)') : null,
                 $item('Review date', $p->review_after_days.' days after launch'),
-                $item('Renewal method', $content['renewal_method'] ?? 'A renewal proposal based on actual usage, prepared before the pilot ends'),
+                $item('Renewal method', $content['renewal_method'] ?? 'A renewal proposal based on actual usage, prepared before '.($pilot ? 'the pilot' : 'this period').' ends'),
                 $item('Scope changes', $content['scope_change_process'] ?? 'Changes to scope are quoted separately and agreed in writing'),
-                $item('Valid until', $p->valid_until?->toDateString()),
+                $item('Valid until', $day($p->valid_until)),
             ]))],
-        ];
+        ]));
+    }
+
+    /** A pilot (asked for as one, or as a focused first phase), and not the renewal of a contract. */
+    public static function isPilot(Proposal $p): bool
+    {
+        if (! empty($p->calculator_snapshot['input']['content']['renewal_of_contract'] ?? null)) return false;
+
+        return ! $p->lead || $p->lead->source !== 'request_proposal' || RequestBrief::of($p->lead)->get('readiness') === 'pilot';
     }
 
     private function exhaustionText(Proposal $p): string

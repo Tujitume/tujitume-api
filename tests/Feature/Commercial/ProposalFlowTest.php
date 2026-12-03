@@ -62,6 +62,12 @@ it('flags violations with the right severity codes', function (array $override, 
     'concession without reason' => [['concessions' => [['violation_code' => 'pilot_discount', 'reason' => '', 'expires_at' => '2027-03-01']]], 'concession_without_reason', 'block'],
 ]);
 
+it('points to the list a line without a price is in', function () {
+    $line = [['description' => 'x', 'price_minor' => 0]];
+    $out = app(PricingCalculator::class)->run(cmProposalInput(['custom_development' => $line, 'integrations' => $line, 'support_addons' => $line]));
+    expect(collect($out['violations'])->where('code', 'line_without_price')->pluck('field')->all())->toBe(['custom_development', 'integrations', 'support_addons']);
+});
+
 it('blocks approval until required policy values exist', function () {
     Policy::query()->update(['status' => 'retired']);
     Policy::create(['version' => 99, 'status' => 'active', 'min_gross_margin_pct' => null, 'alert_thresholds' => [70, 85, 100]]);
@@ -98,8 +104,11 @@ it('runs the full flow: draft → submit → four-eyes approval → send → acc
     $this->postJson("/api/v1/public/commercial/proposals/{$token}/accept", ['name' => 'Jo Doe', 'email' => 'jo@acme.org', 'agree' => true])->assertOk()->assertJsonPath('data.status.value', 'accepted');
     expect(Proposal::find($id)->acceptance_meta['ip'])->not->toBeNull();
 
-    $contractId = $this->actingAsStaff($this->preparer)->postJson('/api/v1/commercial/admin/contracts', ['proposal_id' => $id, 'organization_id' => $this->organization->id, 'start_date' => '2026-12-01'])
-        ->assertCreated()->json('data.id');
+    // the contract is prepared by itself with the accepted terms
+    $contractId = Contract::where('proposal_id', $id)->value('id');
+    expect(Contract::find($contractId)->start_date->toDateString())->toBe('2026-12-01')->and(Lead::find($this->lead->id)->status)->toBe('contracted');
+    $this->actingAsStaff($this->preparer)->postJson('/api/v1/commercial/admin/contracts', ['proposal_id' => $id])->assertStatus(409)->assertJsonPath('errors.code', 'contract_exists');
+    $this->actingAsStaff($this->preparer)->patchJson("/api/v1/commercial/admin/contracts/{$contractId}", ['organization_id' => $this->organization->id])->assertOk();
     $this->actingAsStaff($this->preparer)->postJson("/api/v1/commercial/admin/contracts/{$contractId}/launch")->assertOk()->assertJsonPath('data.status.value', 'active');
 
     $first = Invoice::where('contract_id', $contractId)->where('kind', 'first')->first();

@@ -2,18 +2,22 @@
 
 namespace App\Modules\Commercial\Http\Controllers\Admin;
 
+use App\Modules\Commercial\Billing\InvoiceBuilder;
 use App\Modules\Commercial\Credits\CreditLedger;
 use App\Modules\Commercial\Credits\ThresholdAlerts;
 use App\Modules\Commercial\Http\Controllers\Concerns\Responds;
 use App\Modules\Commercial\Models\Contract;
+use App\Modules\Commercial\Models\Lead;
 use App\Modules\Commercial\Models\LedgerEntry;
 use App\Modules\Commercial\Models\PilotReview;
 use App\Modules\Commercial\Models\Proposal;
 use App\Modules\Commercial\Policy\RecordApprovals;
 use App\Modules\Commercial\Pricing\ContractService;
+use App\Modules\Commercial\Pricing\CustomerAccount;
 use App\Modules\Commercial\Pricing\RenewalAdvisor;
 use App\Modules\Commercial\Support\Audit;
 use App\Modules\Commercial\Support\MoneyView;
+use App\Modules\Commercial\Support\StaffAccess;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 
@@ -24,14 +28,17 @@ class ContractAdminController extends Controller
 
     public function index(Request $request)
     {
-        $q = Contract::with('organization:id,name')->when($request->query('status'), fn ($q, $s) => $q->where('status', $s))->orderByDesc('id');
+        $q = Contract::with('organization:id,name')->when($request->query('status'), fn ($q, $s) => $q->whereIn('status', explode(',', $s)))->orderByDesc('id');
+        $page = $q->paginate($this->perPage());
+        $customers = Lead::whereIn('id', collect($page->items())->pluck('lead_id')->filter())->pluck('org_name', 'id');
 
-        return $this->ok('Contracts.', $this->paginated($q->paginate($this->perPage()), fn ($c) => $this->row($c)));
+        return $this->ok('Contracts.', $this->paginated($page, fn ($c) => $this->row($c) + ['customer_name' => $customers[$c->lead_id] ?? null]));
     }
 
     public function show(int $contract, ContractService $contracts)
     {
         $c = Contract::with('organization:id,name', 'bundleOptions', 'allotments')->findOrFail($contract);
+        $lead = $c->lead_id ? Lead::find($c->lead_id) : null;
         // No credits before an organization is linked (every credit record belongs to one)
         $balance = $c->organization_id ? app(CreditLedger::class)->balance($c)
             : new \App\Modules\Commercial\Models\Balance(['contract_id' => $c->id, 'available' => '0', 'reserved' => '0', 'payg_credits' => '0']);
@@ -40,7 +47,8 @@ class ContractAdminController extends Controller
             'detail' => $c->toArray(), 'checklist' => $contracts->checklist($c), 'balance' => $balance->toArray(),
             'usage' => $c->status === 'active' ? app(ThresholdAlerts::class)->usage($c) : null,
             'pilot_review' => PilotReview::where('contract_id', $c->id)->first(),
-            'customer' => app(\App\Modules\Commercial\Pricing\CustomerAccount::class)->summary(\App\Modules\Commercial\Models\Lead::find($c->lead_id)),
+            'customer' => app(CustomerAccount::class)->summary($lead), 'customer_name' => $lead?->org_name,
+            'first_invoice_minor' => $c->status === 'pending' ? app(InvoiceBuilder::class)->firstTotalMinor($c) : null,
         ]);
     }
 
@@ -59,7 +67,7 @@ class ContractAdminController extends Controller
 
     public function update(Request $request, int $contract, ContractService $contracts)
     {
-        $data = $request->validate(['billing_contact_user_id' => 'nullable|integer|exists:users,id', 'billing_email' => 'nullable|email', 'end_date' => 'nullable|date',
+        $data = $request->validate(['billing_contact_user_id' => 'nullable|integer|exists:users,id', 'billing_email' => 'nullable|email', 'start_date' => 'nullable|date', 'end_date' => 'nullable|date',
             'review_due_at' => 'nullable|date', 'organization_id' => 'nullable|integer|exists:organizations,id', 'control_mode' => 'nullable|in:hard_stop,admin_approval,capped_payg,auto_recharge',
             'monthly_cap_minor' => 'nullable|integer|min:1', 'credit_terms' => 'nullable|array', 'credit_terms.validity_days' => 'nullable|integer|min:1|max:3650',
             'credit_terms.rollover' => 'nullable|boolean', 'credit_terms.usage_period' => 'nullable|in:monthly,quarterly,annual']);
@@ -74,13 +82,14 @@ class ContractAdminController extends Controller
 
     public function launch(Request $request, int $contract, ContractService $contracts)
     {
+        $data = $request->validate(['end_current' => ['sometimes', 'boolean']]);
         try {
-            $c = $contracts->launch(Contract::findOrFail($contract), (int) $request->user('admin')->id);
+            $c = $contracts->launch(Contract::findOrFail($contract), (int) $request->user('admin')->id, (bool) ($data['end_current'] ?? false));
         } catch (\DomainException $e) {
             return $this->domain($e, 422);
         }
 
-        return $this->ok('Contract launched: credits allotted and the first invoice issued.', $this->row($c));
+        return $this->ok('Launched. The customer has their AI credits and the first invoice was sent.', $this->row($c));
     }
 
     public function status(Request $request, int $contract, string $action, ContractService $contracts)
@@ -114,7 +123,7 @@ class ContractAdminController extends Controller
     {
         $result = $advisor->draft(Contract::with('proposal', 'organization')->findOrFail($contract), (int) $request->user('admin')->id);
 
-        return $this->ok('Renewal draft created (suggestions only; edit and submit for approval).', ['proposal_id' => $result['proposal']->id, 'suggestions' => $result['suggestions']], 201);
+        return $this->ok(StaffAccess::single() ? 'The renewal is filled in from how it went. Check the price and send it.' : 'Renewal draft created (suggestions only; edit and submit for approval).', ['proposal_id' => $result['proposal']->id, 'suggestions' => $result['suggestions']], 201);
     }
 
     public function ledger(Request $request, int $contract)
@@ -131,7 +140,7 @@ class ContractAdminController extends Controller
         if ($data['source'] === 'goodwill' && str_starts_with($data['credits'], '-')) return $this->fail('validation_failed', 'Goodwill credits must be positive.', 422);
         if (! Contract::findOrFail($contract)->organization_id) return $this->domain(new \DomainException('organization_not_linked'), 422);
 
-        return $this->ok('Adjustment requested; another approver must approve it.', $approvals->requestAdjustment(Contract::findOrFail($contract), $data['source'], $data['credits'],
+        return $this->ok(StaffAccess::single() ? 'Credits updated.' : 'Adjustment requested; another approver must approve it.', $approvals->requestAdjustment(Contract::findOrFail($contract), $data['source'], $data['credits'],
             $data['reason'], $data['expires_at'] ?? null, (int) $request->user('admin')->id), 201);
     }
 

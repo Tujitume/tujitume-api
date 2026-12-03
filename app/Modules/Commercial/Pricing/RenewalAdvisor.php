@@ -4,6 +4,7 @@ namespace App\Modules\Commercial\Pricing;
 
 use App\Modules\Commercial\Costing\CostCatalog;
 use App\Modules\Commercial\Credits\ThresholdAlerts;
+use App\Modules\Commercial\Intake\CalculatorDefaults;
 use App\Modules\Commercial\Models\ActionType;
 use App\Modules\Commercial\Models\Allotment;
 use App\Modules\Commercial\Models\Contract;
@@ -27,6 +28,8 @@ use Carbon\Carbon;
  */
 class RenewalAdvisor
 {
+    private const RECURRING_WORK = 'Recurring custom work';
+
     public function __construct(private CostCatalog $catalog = new CostCatalog())
     {
     }
@@ -82,7 +85,7 @@ class RenewalAdvisor
         }
         if (Dec::cmp($report['support']['actual_hours_per_month'], $report['support']['assumed_hours_per_month']) > 0) {
             $suggestions[] = ['code' => 'support_underpriced', 'message' => 'Support took '.$report['support']['actual_hours_per_month'].' h/month against '.$report['support']['assumed_hours_per_month'].' assumed: reprice support.'];
-            $input['subscription']['support_hours_per_month'] = [['role' => 'support', 'hours' => $report['support']['actual_hours_per_month']]];
+            $input['subscription']['support_hours_per_month'] = [['role' => CalculatorDefaults::role('support'), 'hours' => $report['support']['actual_hours_per_month']]];
         }
         $usedActions = collect($report['usage']['by_action'])->pluck('action_type');
         foreach ($contract->proposal?->credit_terms['eligible_actions'] ?? [] as $action) {
@@ -95,16 +98,26 @@ class RenewalAdvisor
             $cost = $this->catalog->hoursCost($hours)['total'];
             $margin = $policy->implTargetMarginPct();
             $price = $margin !== null ? Micros::of(Dec::toInt(Guardrails::priceForMargin($cost->value, $margin)))->toMoney()->ceilTo($policy->roundingIncrementMinor())->minor : $cost->toMoney()->minor;
-            $input['support_addons'][] = ['description' => 'Recurring custom work (converted from pilot time entries)', 'price_minor' => $price, 'is_recurring' => true];
+            // Priced again each time, in place of the line of the last renewal
+            $input['support_addons'] = array_values(array_filter($input['support_addons'] ?? [], fn ($l) => ! str_starts_with((string) ($l['description'] ?? ''), self::RECURRING_WORK)));
+            $input['support_addons'][] = ['description' => self::RECURRING_WORK, 'price_minor' => $price, 'is_recurring' => true];
             $suggestions[] = ['code' => 'recurring_custom_work', 'message' => 'Recurring custom work became a priced monthly add-on line.', 'value' => $price];
         }
         // Never carry over a pilot discount
+        if (($input['subscription']['pilot_minor'] ?? null) !== null) $suggestions[] = ['code' => 'pilot_discount_removed', 'message' => 'The pilot discount is not carried into the renewal.'];
         $input['subscription']['pilot_minor'] = null;
         unset($input['subscription']['discount_expiry_date']);
         $input['concessions'] = array_values(array_filter($input['concessions'] ?? [], fn ($c) => ! in_array($c['violation_code'] ?? '', ['pilot_discount', 'pilot_discount_over_max_months'], true)));
-        $suggestions[] = ['code' => 'pilot_discount_removed', 'message' => 'The pilot discount is not carried into the renewal.'];
-        $input['pilot_start'] = $contract->end_date?->copy()->addDay()->toDateString();
-        $input['pilot_end'] = null;
+        // The next period has the same length; setup and one-time lines were paid with this contract
+        $start = $contract->end_date?->copy()->addDay();
+        $months = $contract->end_date ? max(1, $contract->start_date->diffInMonths($start)) : null;
+        $input['pilot_start'] = $input['subscription']['pilot_start'] = $start?->toDateString();
+        $input['pilot_end'] = $start ? $start->copy()->addMonthsNoOverflow($months)->subDay()->toDateString() : null;
+        $input['implementation']['hours'] = array_map(fn ($h) => ['role' => $h['role'] ?? 'implementation', 'hours' => '0'], $input['implementation']['hours'] ?? []);
+        $input['implementation_fee_minor'] = 0;
+        $input['integrations'] = $input['custom_development'] = [];
+        $input['support_addons'] = array_values(array_filter($input['support_addons'] ?? [], fn ($l) => (bool) ($l['is_recurring'] ?? true)));
+        $input['auto'] = array_values(array_diff($input['auto'] ?? [], ['implementation_fee']));
         $input['content']['renewal_of_contract'] = $contract->id;
 
         $lead = Lead::find($contract->lead_id) ?? Lead::create(['reference' => \App\Modules\Commercial\Billing\InvoiceNumbering::next('LEAD'), 'source' => 'request_proposal',

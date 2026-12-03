@@ -26,6 +26,9 @@ class DemoRequestService
 {
     public const REMINDER_HOURS_BEFORE_END = 48;
 
+    /** What to tell the customer after submit() (null: the standard thank-you). */
+    public ?string $submittedMessage = null;
+
     public function __construct(
         private TrialAccountService $trials = new TrialAccountService(),
         private DemoRequestMailer $mailer = new DemoRequestMailer(),
@@ -61,11 +64,13 @@ class DemoRequestService
         $request = DemoRequest::create($data + ['status' => DemoRequest::STATUS_PENDING]);
         $request->load('programIndustry');
 
-        $this->mailer->received($request);
-        $this->mailer->teamNotice($request);
+        // Commercial module seam: a "Start a Pilot" / "Request a Proposal" request opens a lead and an account, and the
+        // customer is emailed one link to the full form (instead of the plain confirmation)
+        $lead = app()->bound('commercial.lead_from_demo') ? app('commercial.lead_from_demo')($request) : null;
+        $this->submittedMessage = $lead['message'] ?? null;
 
-        // Commercial module seam: "Start a Pilot" / "Request a Proposal" requests also open a lead in the pricing pipeline
-        if (app()->bound('commercial.lead_from_demo')) app('commercial.lead_from_demo')($request);
+        if (empty($lead['emailed'])) $this->mailer->received($request);
+        $this->mailer->teamNotice($request, $lead['lead_id'] ?? null, ! empty($lead['emailed']));
 
         return $request;
     }

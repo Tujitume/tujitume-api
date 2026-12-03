@@ -2,6 +2,7 @@
 
 namespace App\Modules\Commercial\Pricing;
 
+use App\Modules\Commercial\Billing\InvoiceBuilder;
 use App\Modules\Commercial\Costing\CostCatalog;
 use App\Modules\Commercial\Costing\LoadedCostCalculator;
 use App\Modules\Commercial\Models\ActionType;
@@ -12,6 +13,7 @@ use App\Modules\Commercial\Money\Micros;
 use App\Modules\Commercial\Money\Money;
 use App\Modules\Commercial\Policy\Guardrails;
 use App\Modules\Commercial\Policy\PricingPolicy;
+use Carbon\Carbon;
 
 /**
  * THE one internal pricing calculator (Principle 1). Deterministic, recommendation-only, stores nothing.
@@ -121,12 +123,9 @@ class PricingCalculator
         }
 
         // ── First invoice and the golden variants ───────────────────────────────────────
-        $firstSub = $subPilot ?? $subProposed;
-        $first = ($implProposed && $firstSub) ? $implProposed->add($firstSub) : null;
+        $first = $implProposed && ($subPilot ?? $subProposed) ? $implProposed->add($this->firstPeriod($in, $subProposed, $subPilot, $currency)) : null;
         $firstPlusBundle = ($first && $bundles) ? $first->add(Money::minor($bundles[0]['price_minor'], $currency)) : null;
         $firstPlusPayg = ($first && $bundles) ? $first->add(Money::ofDecimal(Dec::mul($bundles[0]['credits'], $paygPerCredit), $currency)) : null;
-        foreach ($in['custom_development'] ?? [] as $l) $first = $first?->add(Money::minor((int) ($l['price_minor'] ?? 0), $currency));
-        foreach ($in['integrations'] ?? [] as $l) $first = $first?->add(Money::minor((int) ($l['price_minor'] ?? 0), $currency));
 
         $out = [
             'currency' => $currency,
@@ -170,6 +169,24 @@ class PricingCalculator
         $out['violations'] = $this->checker->check($in, $out, $policy);
 
         return $out;
+    }
+
+    /** The first invoice after the setup fee: one-time lines, and the subscription and monthly add-ons of one billing period (as InvoiceBuilder bills them). */
+    private function firstPeriod(array $in, ?Money $normal, ?Money $pilot, string $currency): Money
+    {
+        $price = fn (array $l) => (int) ($l['price_minor'] ?? 0);
+        $months = InvoiceBuilder::PERIOD_MONTHS[$in['billing_period'] ?? 'monthly'] ?? 1;
+        $start = Carbon::parse($in['pilot_start'] ?? Carbon::today());
+        $until = ! empty($in['subscription']['discount_expiry_date']) ? Carbon::parse($in['subscription']['discount_expiry_date'])->toDateString() : null;
+        $total = 0;
+        for ($i = 0; $i < $months; $i++) {
+            $discounted = $pilot && (! $until || $start->copy()->addMonthsNoOverflow($i)->toDateString() <= $until);
+            $total += ($discounted ? $pilot : ($normal ?? $pilot))->minor;
+        }
+        foreach (array_merge($in['custom_development'] ?? [], $in['integrations'] ?? []) as $l) $total += $price($l);
+        foreach ($in['support_addons'] ?? [] as $l) $total += $price($l) * (($l['is_recurring'] ?? true) ? $months : 1);
+
+        return Money::minor($total, $currency);
     }
 
     /** @return array<string,array> keyed by action_type */

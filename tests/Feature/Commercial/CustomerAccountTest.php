@@ -6,6 +6,7 @@ use App\Models\ProgramRegistrationInvite;
 use App\Modules\Commercial\Models\Contract;
 use App\Modules\Commercial\Models\Lead;
 use App\Modules\Commercial\Models\Proposal;
+use App\Modules\Commercial\Notifications\CommercialNotifier;
 use Illuminate\Support\Facades\Mail;
 use Tests\Feature\Commercial\CommercialTestCase;
 
@@ -32,25 +33,27 @@ function cmRegister(): Organization
     return $org;
 }
 
-it('creates a contract before the customer has an account, then links the organization and launches', function () {
+it('opens the account when staff send the link, links its organization to the contract by itself and launches', function () {
     $id = $this->postJson("{$this->api}/contracts", ['proposal_id' => $this->proposal->id, 'start_date' => '2026-12-01'])->assertCreated()->json('data.id');
     $this->getJson("{$this->api}/contracts/{$id}")->assertOk()->assertJsonPath('data.customer.organization', null);
     $this->postJson("{$this->api}/contracts/{$id}/launch")->assertStatus(422);
     $this->postJson("{$this->api}/contracts/{$id}/credits/adjust", ["source" => "goodwill", "credits" => "5", "reason" => "x"])->assertStatus(422)->assertJsonPath("errors.code", "organization_not_linked");
 
-    $this->postJson("{$this->api}/leads/{$this->lead->id}/invite")->assertOk()->assertJsonPath('data.invite.state', 'open');
-    expect(ProgramRegistrationInvite::where('email', 'jo@neworg.org')->count())->toBe(1);
+    $this->postJson("{$this->api}/leads/{$this->lead->id}/invite")->assertOk()->assertJsonPath('data.account.email', 'jo@neworg.org')->assertJsonPath('data.account.claimed', false);
+    expect(collect(CommercialNotifier::$sent)->pluck('event')->all())->toContain('commercial.account_ready')->and(ProgramRegistrationInvite::count())->toBe(0);
+    $org = Organization::where('email', 'jo@neworg.org')->first();
+    expect($org->name)->toBe('New Org')->and(User::where('email', 'jo@neworg.org')->value('organization_id'))->toBe($org->id);
 
-    $org = cmRegister();
     $this->getJson("{$this->api}/contracts/{$id}")->assertJsonPath('data.customer.organization.id', $org->id);
     $this->getJson("{$this->api}/organizations?q=jo@neworg")->assertOk()->assertJsonPath('data.0.id', $org->id);
-    $this->patchJson("{$this->api}/contracts/{$id}", ['organization_id' => $org->id])->assertOk();
     $this->postJson("{$this->api}/contracts/{$id}/launch")->assertOk()->assertJsonPath('data.status.value', 'active');
     $this->getJson("{$this->api}/contracts/{$id}")->assertOk();
     expect(\App\Modules\Commercial\Models\Balance::where('contract_id', $id)->value('organization_id'))->toBe($org->id);
 
     $this->patchJson("{$this->api}/contracts/{$id}", ['organization_id' => $this->organization->id])->assertStatus(422)->assertJsonPath('errors.code', 'organization_locked');
-    $this->postJson("{$this->api}/leads/{$this->lead->id}/invite")->assertStatus(409)->assertJsonPath('errors.code', 'customer_registered');
+    // sending it again opens no second account
+    $this->postJson("{$this->api}/leads/{$this->lead->id}/invite")->assertOk();
+    expect(User::where('email', 'jo@neworg.org')->count())->toBe(1)->and(Organization::where('email', 'jo@neworg.org')->count())->toBe(1);
 });
 
 it('links the organization by itself when the customer registered first, never a trial one', function () {
@@ -73,14 +76,34 @@ it('emails the sign-up link by itself when the customer accepts, and never break
     $sent = fn (string $n, string $token) => Proposal::create(['lead_id' => $this->lead->id, 'number' => $n, 'version' => 1, 'status' => 'sent', 'currency' => 'USD', 'billing_period' => 'monthly', 'share_token' => $token, 'sent_at' => now()]);
     $accept = fn (string $token) => $this->postJson("/api/v1/public/commercial/proposals/{$token}/accept", ['name' => 'Jo', 'email' => 'jo@neworg.org', 'agree' => true])->assertOk()->assertJsonPath('data.status.value', 'accepted');
 
+    $links = fn () => collect(CommercialNotifier::$sent)->where('event', 'commercial.account_ready')->count();
+
     $sent('PROP-C-2', str_repeat('a', 40));
     $accept(str_repeat('a', 40));
-    expect(ProgramRegistrationInvite::where('email', 'jo@neworg.org')->whereNull('created_by_admin_id')->count())->toBe(1);
+    $org = Organization::where('email', 'jo@neworg.org')->first();
+    expect($links())->toBe(1)->and($org)->not->toBeNull()
+        ->and(Contract::where('organization_id', $org->id)->where('status', 'pending')->count())->toBe(1); // prepared by itself, linked to the account
 
-    cmRegister(); // already registered: accepted, no second link
+    User::where('email', 'jo@neworg.org')->update(['password' => 'x']); // the account is in use: accepted, no second link
     $sent('PROP-C-3', str_repeat('b', 40));
     $accept(str_repeat('b', 40));
-    expect(ProgramRegistrationInvite::count())->toBe(1);
+    expect($links())->toBe(1);
+
+    User::where('email', 'jo@neworg.org')->update(['user_type_id' => 1]); // the link cannot be sent: still accepted
+    $this->lead->update(['account_user_id' => null, 'organization_id' => null]);
+    $sent('PROP-C-4', str_repeat('c', 40));
+    $accept(str_repeat('c', 40));
+    expect($links())->toBe(1);
+});
+
+it('gives a demo customer who accepts the link to their real organization', function () {
+    $user = User::factory()->create(['user_type_id' => 4, 'email' => 'jo@neworg.org']);
+    $demo = Organization::factory()->create(['name' => 'New Org', 'owner_user_id' => $user->id, 'is_trial' => true]);
+    $user->forceFill(['organization_id' => $demo->id])->save();
+    \App\Models\DemoRequest::create(['name' => 'Jo', 'org' => 'New Org', 'email' => 'jo@neworg.org', 'request_type' => 'demo', 'status' => 'trial_active', 'trial_organization_id' => $demo->id, 'trial_user_id' => $user->id, 'trial_expires_at' => now()->addDays(3)]);
+
+    $this->postJson("{$this->api}/leads/{$this->lead->id}/invite")->assertOk();
+    expect(ProgramRegistrationInvite::where('email', 'jo@neworg.org')->count())->toBe(1);
 });
 
 it('pins the active rate card at launch when the contract was created before one was active', function () {

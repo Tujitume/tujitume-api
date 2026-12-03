@@ -16,7 +16,8 @@ class Lead extends Model
 
     protected $guarded = [];
 
-    protected $casts = ['qualification' => 'array', 'utm' => 'array', 'spam_flags' => 'array', 'integration_tags' => 'array', 'consent_at' => 'datetime'];
+    protected $casts = ['qualification' => 'array', 'utm' => 'array', 'spam_flags' => 'array', 'integration_tags' => 'array', 'consent_at' => 'datetime',
+        'draft' => 'array', 'draft_saved_at' => 'datetime', 'form_submitted_at' => 'datetime', 'access_sent_at' => 'datetime'];
 
     public function scopes(): HasMany { return $this->hasMany(Scope::class, 'lead_id')->orderByDesc('version'); }
     public function proposals(): HasMany { return $this->hasMany(Proposal::class, 'lead_id')->orderByDesc('id'); }

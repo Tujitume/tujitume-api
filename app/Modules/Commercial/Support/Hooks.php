@@ -13,7 +13,12 @@ namespace App\Modules\Commercial\Support;
  *   commercial.ai_log_meter      fn(AiUsageLog): void                    AiUsageTrackingService (non-review calls)
  *   commercial.ai_task_meter     fn(array $usage): void                  import AI fixer, Google Form guesser
  *   commercial.ai_review_resume  fn(ApplicationAiReview): bool           AiReviewsSweep (may a paused review resume?)
- *   commercial.lead_from_demo    fn(DemoRequest): void                   DemoRequestService::submit
+ *   commercial.request_gate      fn(array $data, ?string $ip): ?array    DemoRequestController::store (null: not handled; ['proceed' => true]; or ['status', 'body'] to answer)
+ *   commercial.lead_from_demo    fn(DemoRequest): ?array                 DemoRequestService::submit (['lead_id', 'emailed', 'message']: the customer was sent their link)
+ *   commercial.request_status    fn(int[] $demoRequestIds): array        admin Demo Requests pages (by id: ['url', 'reference', 'step'] of requests handled in Commercial)
+ *   commercial.todo_count        fn(): int                               admin menu badge (requests, or approvals with four eyes, waiting for staff)
+ *   commercial.invitation_info   fn(OrganizationUserRole): ?array        UserController invitation page (['password_only', 'next', 'can_resend'])
+ *   commercial.invitation_resend fn(OrganizationUserRole): bool          UserController, a new link for an expired one
  */
 final class Hooks
 {
@@ -23,5 +28,10 @@ final class Hooks
     public const AI_LOG_METER = 'commercial.ai_log_meter';
     public const AI_TASK_METER = 'commercial.ai_task_meter';
     public const AI_REVIEW_RESUME = 'commercial.ai_review_resume';
+    public const REQUEST_GATE = 'commercial.request_gate';
     public const LEAD_FROM_DEMO = 'commercial.lead_from_demo';
+    public const REQUEST_STATUS = 'commercial.request_status';
+    public const TODO_COUNT = 'commercial.todo_count';
+    public const INVITATION_INFO = 'commercial.invitation_info';
+    public const INVITATION_RESEND = 'commercial.invitation_resend';
 }

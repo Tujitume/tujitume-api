@@ -105,7 +105,7 @@ Route::middleware('throttle:public')->group(function () {
 Route::get('JitumeSubscribeEmail/{email}', [SupportController::class, 'newsletterSubscribe']);
 Route::post('submitReport', [SupportController::class, 'reportListing']);
 // Landing-page "Get in touch" form → admin review (Demo Requests in the admin) → 7-day demo account / proposal email
-Route::post('contact/request-demo', [\App\Http\Controllers\Misc\DemoRequestController::class, 'store'])->middleware('throttle:10,1');
+Route::post('contact/request-demo', [\App\Http\Controllers\Misc\DemoRequestController::class, 'store'])->middleware('throttle:10,1,request-demo');
 // The one-time sign-up link to /auth/create/program: who it is for
 Route::get('program-invites/{token}', [\App\Http\Controllers\Misc\DemoRequestController::class, 'invite'])->middleware('throttle:30,1');
 // Admin › Demo Requests › Open demo account: the one-time code from that link becomes a 2-hour sign-in to the demo

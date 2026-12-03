@@ -9,6 +9,7 @@ use App\Modules\Commercial\Credits\ContinuationService;
 use App\Modules\Commercial\Credits\CreditLedger;
 use App\Modules\Commercial\Credits\PausedWork;
 use App\Modules\Commercial\Credits\ThresholdAlerts;
+use App\Modules\Commercial\Intake\RequestAccounts;
 use App\Modules\Commercial\Metering\UsageMeter;
 use App\Modules\Commercial\Models\Contract;
 use App\Modules\Commercial\Models\MeteringFailure;
@@ -24,12 +25,12 @@ use Illuminate\Console\Command;
 /** Scheduled commercial jobs (all idempotent). The provider registers the schedule; run one by name to test. */
 class CommercialTask extends Command
 {
-    protected $signature = 'commercial:task {name : thresholds|expire-allotments|release-reservations|included-credits|discount-reminders|invoices|overdue|period-close|pilot-reviews|reconcile|metering-retry|expire-proposals|expire-continuations|fx-refresh|resume-paused} {--period= : YYYY-MM for period-close (default: previous month)}';
+    protected $signature = 'commercial:task {name : thresholds|expire-allotments|release-reservations|included-credits|discount-reminders|invoices|overdue|period-close|pilot-reviews|reconcile|metering-retry|expire-proposals|expire-continuations|fx-refresh|resume-paused|clean-unclaimed} {--period= : YYYY-MM for period-close (default: previous month)}';
 
     protected $description = 'Run one commercial module scheduled task.';
 
     public const TASKS = ['thresholds', 'expire-allotments', 'release-reservations', 'included-credits', 'discount-reminders', 'invoices', 'overdue', 'period-close',
-        'pilot-reviews', 'reconcile', 'metering-retry', 'expire-proposals', 'expire-continuations', 'fx-refresh', 'resume-paused'];
+        'pilot-reviews', 'reconcile', 'metering-retry', 'expire-proposals', 'expire-continuations', 'fx-refresh', 'resume-paused', 'clean-unclaimed'];
 
     public function handle(): int
     {
@@ -59,6 +60,7 @@ class CommercialTask extends Command
             'expire-proposals' => app(ProposalService::class)->expireOld(),
             'expire-continuations' => app(ContinuationService::class)->expireOld(),
             'fx-refresh' => app(Fx::class)->refresh()?->rate,
+            'clean-unclaimed' => app(RequestAccounts::class)->cleanUnclaimed(),
             'resume-paused' => Contract::where('status', 'active')->whereNotNull('organization_id')->pluck('organization_id')->unique()
                 ->mapWithKeys(fn ($org) => [$org => app(PausedWork::class)->resume((int) $org)])->filter()->all(),
         };

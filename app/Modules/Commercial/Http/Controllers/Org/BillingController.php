@@ -9,6 +9,7 @@ use App\Modules\Commercial\Credits\CreditLedger;
 use App\Modules\Commercial\Credits\ThresholdAlerts;
 use App\Modules\Commercial\Http\Controllers\Concerns\Responds;
 use App\Modules\Commercial\Http\Resources\Customer\BillingResource;
+use App\Modules\Commercial\Intake\CustomerRequests;
 use App\Modules\Commercial\Models\ActionType;
 use App\Modules\Commercial\Models\ContinuationRequest;
 use App\Modules\Commercial\Models\UsageEvent;
@@ -106,6 +107,7 @@ class BillingController extends Controller
             'alert' => $contract ? app(ThresholdAlerts::class)->current($contract) : null,
             'open_continuation_request_id' => $contract ? ContinuationRequest::where('contract_id', $contract->id)->where('status', 'open')->value('id') : null,
             'can_manage' => OrgAccess::isAccountAdmin($request->user()),
+            'request' => app(CustomerRequests::class)->banner($request->user(), $orgId),
         ]);
     }
 

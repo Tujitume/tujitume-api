@@ -33,6 +33,9 @@ Route::post('account/upgrade-to-service-provider', [RegisterController::class, '
     ->middleware('auth:sanctum');
 
 Route::post('organization-invitations/accept', [UserController::class, 'acceptOrgTeamInvitation']);
+// Who the link is for (the page asks only what is missing), and a new link for an expired one
+Route::post('organization-invitations/resend', [UserController::class, 'resendOrganizationInvitation'])->middleware('throttle:5,10,invitation-resend');
+Route::get('organization-invitations/{token}', [UserController::class, 'organizationInvitation'])->where('token', '[A-Za-z0-9]{64}')->middleware('throttle:30,1,invitation-info');
 // Needs the reset_token that verifyEmailOtp hands out once the emailed code is right
 Route::post('resetPassword', [UserController::class, 'resetPassword'])->middleware('throttle:10,1');
 Route::get('logout', [AuthController::class, 'logout']);

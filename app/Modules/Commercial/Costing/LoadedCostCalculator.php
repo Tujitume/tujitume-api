@@ -65,7 +65,7 @@ class LoadedCostCalculator
     {
         $date = ($at ?? now())->toDateString();
 
-        return AllocationRule::whereIn('status', ['active', 'retired'])->where('effective_from', '<=', $date)
+        return AllocationRule::whereIn('status', ['active', 'retired'])->whereDate('effective_from', '<=', $date)
             ->where(fn ($q) => $q->whereNull('effective_to')->orWhere('effective_to', '>=', $date))
             ->orderBy('component')->orderByDesc('version')->get()->unique('component')->values();
     }

@@ -1,136 +1,119 @@
-# How we price a pilot
+# How we handle a request
 
-This SOP is for Tujitume staff using the Commercial console (`/admin/commercial`). The price can vary by customer, but the method does not. Everyone uses the same calculator and the same approval process, and the software only recommends. You decide the prices, and someone else approves them.
+For Tujitume staff using the Commercial console (`/admin/commercial`). One admin can do everything here. Almost everything fills itself in: you check it and press the green button.
 
-## 0. Roles
+| Step | Where | What you do |
+|---|---|---|
+| 1 | **Pricing settings** | Fill in the numbers. Once. |
+| 2 | **Requests → To do** | Open the request. |
+| 3 | **Check the price and send the proposal** | Check, change what you like, send. |
+| 4 | — | Wait. The customer accepts by themselves. |
+| 5 | **Launch the contract** | Press Launch. |
+| 6 | **Invoices & payments** | M-Pesa: nothing. Bank transfer: Record payment. |
+
+## 1. Pricing settings (once)
+
+Open **Pricing settings** and fill in every field:
+
+| Field | What to enter |
+|---|---|
+| One hour of setup work, One hour of support | What an hour costs us, not what we charge. |
+| One application review | What one AI review costs with a paid AI provider, not the free tier. |
+| Safety margin on costs (%) | Added to every cost first. |
+| Margin on setup (%) | What we keep of the setup fee. |
+| Lowest margin on a subscription (%) | What we keep of the monthly price, at least. |
+| Lowest subscription per month (USD) | Below this the console warns you. |
+| Longest pilot price (months) | How long a lower first price may last. |
+| AI credits valid for (days) | |
+| When AI credits run out | The usual choice. *Ask the account administrator* is recommended. |
+| KES for one USD | Refreshed every day by itself. |
+
+Press **Save and use**. The green line "Everything is set" means you are done.
+
+Change a number whenever you like: new prices use it, running contracts keep theirs. Until everything is filled in, prices stay empty and no proposal can be sent. "Advanced: cost tables and versions" is rarely needed.
+
+## 2. Open Requests → To do
+
+The number next to **Commercial** in the menu is the number of requests waiting for you.
+
+| List | What is in it |
+|---|---|
+| To do | The next step is yours. The green button says what it is. |
+| Waiting for the customer | They have to fill in the form, or accept the proposal. |
+| Running | The contract is running. |
+| Closed | Closed requests and ended contracts. |
+
+By then the customer has done their part: they sent the short form on the website ("Start a Pilot" or "Request a Proposal"), got an email with a link, chose a password and sent the full form. Most of that form was filled in for them. You get an email when they send it.
+
+On the request page:
+
+- **What the customer asked for** shows their answers. A yellow note is a number to confirm with them.
+- **Scope** is filled in from the answers. The customer reads these texts in the proposal, so change what you like. Custom development goes under *More*, one line each with its hours.
+- A request under *Waiting for the customer*: they do not open the link? Press **Send the link again**. They prefer to talk? **Price it without the form**.
+
+Then press **Check the price and send the proposal** (or **Save and calculate the price** under the scope).
+
+## 3. Check the price and send
+
+Everything is filled in: setup fee, subscription, AI credits, dates and extra lines.
+
+1. Look at the boxes at the top: first invoice, price every month, margins.
+2. Change any price. Everything is calculated again by itself. **Use it** puts the recommended price back.
+3. Optional: a **pilot price** for the first months, with an end date. It goes back to the normal price by itself.
+4. Integrations, custom work and anything the customer pays *every month* on top (weekend support, for example) are **extra lines** with their own price. They are never hidden in the subscription.
+5. Red, "Fix before sending": must be fixed. Yellow, "Below the standard": allowed. Write a reason if you like; it is kept on record.
+6. Press **Save and send to the customer**. (**Save draft** keeps it for later.)
+
+The customer gets an email with a link to the proposal. To see exactly what they read, open it under **Proposals**.
+
+## 4. The customer accepts
+
+They press *Accept* on the page. You get an email. The contract is prepared by itself with everything that was agreed.
+
+| If… | Do this on the proposal page |
+|---|---|
+| they lost the email | **Send it again**, or **Copy the customer's link** |
+| they want a change | **Change it (new version)**. Their link shows the new version once you send it. |
+| it expired (after 30 days) | **Price it again** |
+| they accepted by email or on paper | **They accepted another way…** → **Record the acceptance** |
+
+## 5. Launch
+
+Open the contract from **To do** and press **Launch**. The customer gets their AI credits and the first invoice (setup fee, extra lines, and the first month, quarter or year). The page shows the amount before you press.
+
+Something is missing? It is listed under "Before you can launch". Most often the customer has not opened their account yet: press **Send the link again** there.
+
+The customer still has another plan (for example the pilot)? Wait until it is over, or press **End it and launch this one now**.
+
+## 6. Payment
+
+- **M-Pesa:** the customer pays in their "Billing & AI usage" page. It is recorded by itself.
+- **Bank transfer:** **Invoices & payments → To be paid → Record payment**. The amount is filled in.
+
+Later invoices go out by themselves. AI credits for each period are added by themselves too. When you end a contract, the pay-as-you-go use that is left is invoiced.
+
+## Good to know
+
+- **Credits.** The customer is warned at 70, 85 and 100%. To add or correct credits, open the contract → **Credits: give, correct, history**. AI work that waits for credits continues by itself; nothing is lost.
+- **Time.** Log the hours you spend under **More** on the request. Mark work that happens every month: it feeds the renewal.
+- **Review and renewal.** You get an email a week before the review date. Open the contract → **Pilot review and renewal** → **Open the review report**, then **Prepare the renewal proposal**. It is filled in from how the period went; check the price and send it as in step 3. The pilot price is never carried over. Launch the new contract after the current one has ended.
+- **Wrong email address**, or "already has another kind of account": **More** → change the contact email → **Save** → **Send the link again**.
+- **Close a request:** **More** → write the reason → **Close this request**. It can be opened again.
+- **Demo Requests** shows pilot and proposal requests with an "Open in Commercial" button. Demo and general requests stay there.
+- **Never possible:** unlimited AI usage, a discount for the whole contract, changing a proposal after it was sent (it becomes a new version).
+
+## With a second approver
+
+`COMMERCIAL_SINGLE_ADMIN=false` brings back the second person. What changes:
 
 | Permission | Who | Can |
 |---|---|---|
-| `manage` | Sales / account managers. All existing admins have it. | Leads, scoping, calculator, proposals (prepare and send), contracts, time entries, reports. |
-| `approve` | Commercial lead (at least two people). | Approve, reject or request changes on proposals and concessions. Approve policies, rate cards, cost rates, allocation rules and credit adjustments. You can never approve your own work. |
-| `finance` | Finance | Cost catalog, staff rates, AI cost rates, allocation rules, policy drafts, rate cards, invoices, payments, FX. |
+| `manage` | Sales, account managers | Requests, prices, proposals, contracts, time, reports. |
+| `approve` | At least two people | Approve or return proposals, pricing settings, cost rates and credit corrections. Never their own work. |
+| `finance` | Finance | Pricing settings, cost tables, invoices, payments. |
 
-Assign permissions from the server:
-
-```
-php artisan commercial:staff someone@tujitume.com approve
-```
-
-## 1. Before the first proposal (one time, finance + approver)
-
-1. **Policy & rate cards → Edit draft.** The seeded draft deliberately has no business numbers. Set:
-   - minimum gross margin %
-   - implementation target margin %
-   - contingency %
-   - minimum subscription (USD / month)
-   - default credit validity (days)
-
-   Then click *Request approval*. Another approver approves it in **Approvals**. Until then the calculator still works, but every proposal shows `policy_values_missing` and cannot be approved.
-2. **Costing → Action types.** Set the reference loaded cost per unit for each billable action (start with `application_review`). Use the paid-provider-equivalent cost, not today's free-tier cost.
-3. **Policy & rate cards → Derive draft rate card**, then request approval. The formula is credits per unit = reference cost × prepaid factor ÷ credit value.
-4. **Costing →** enter:
-   - staff rates (implementation, support, …)
-   - platform cost items, with their allocation driver
-   - allocation rules (retries/storage/monitoring and billing/support, as % of direct cost)
-
-   AI cost rates and allocation rules need approval.
-
-## 2. Lead → scoping
-
-1. Leads arrive from the website "Start a Pilot" and "Request a Proposal" forms, or from pilot/proposal demo requests. The customer already received the standard auto-reply. No price was given.
-2. Open the lead and read the seven qualification areas. Move it through *contacted → discovery*.
-3. After the discovery call, **save a scope version**. Include:
-   - summary
-   - minimum pilot outcome
-   - included / excluded items and third-party dependencies
-   - normal / high / exceptional AI review volumes
-   - every custom development item
-
-   Custom items must get their own priced line. The calculator blocks the proposal (`custom_dev_bundled_in_subscription`) if they don't.
-4. Agree the AI control the customer wants when credits run out. Administrator approval is the recommended default.
-
-## 3. Calculator → proposal
-
-1. Open **Calculator** from the lead.
-2. Enter:
-   - implementation hours by role
-   - your implementation fee
-   - normal monthly subscription
-   - an optional pilot price with an exact expiry date
-   - included credits per period, and support hours per month
-   - bundle(s): factor 2.00 is standard. 1.75–2.00 is volume pricing and needs a binding commitment and an approved concession.
-   - control mode (and cap, for capped PAYG)
-   - credit validity and rollover
-   - scenario volumes
-3. Click **Calculate**. Read:
-   - recommended implementation fee and subscription floor (with cost base)
-   - markup vs margin per factor
-   - scenarios (credits needed, overage, margin, what happens at exhaustion)
-   - first-invoice examples
-   - violations (`block` must be fixed; `needs_approval` needs a concession)
-4. For every `needs_approval` item, add a concession line: `violation_code | reason | expires YYYY-MM-DD | strategic reason`. Concessions are always time-limited and recorded. A pilot discount normally lasts 3 to 6 months.
-5. Write the customer texts: pilot scope, renewal method. Click **Save as proposal draft**.
-6. Check the **customer preview** on the proposal page. It must never show costs, factors or margins (the system guarantees this).
-7. Click **Submit for approval**.
-
-## 4. Approval (another person)
-
-- The approver opens **Approvals**, reviews the internal guardrails, the margin snapshot and the concessions, then chooses *Approve*, *Request changes* or *Reject*, with a comment.
-- An approved proposal is frozen. *Edit* creates version 2 and supersedes version 1.
-
-## 5. Send → acceptance → contract → launch
-
-1. **Send to customer.** This emails a link (`/proposal/<token>`) and creates the PDF. KES amounts use the rate on the send date.
-2. The customer clicks *Accept*, which records name, time and IP. If they accepted by email or on paper, use *Record acceptance*.
-3. **Create contract.** Link the customer's Tujitume organization and set the start date.
-4. Complete the **launch checklist**:
-   - control selected (never unlimited)
-   - billing contact
-   - organization linked
-   - rate card pinned
-   - credit validity and rollover set
-5. Click **Launch**. This:
-   - allots the included credits
-   - issues the first invoice (implementation fee + first subscription period)
-   - creates the pilot review task
-
-   The customer can pay with M-Pesa from Billing & AI usage, or finance records a bank payment.
-
-## 6. During the pilot
-
-- **Metering:** runs from day one, even for free credits.
-- **Alerts:** the customer sees 70 / 85 / 100% alerts.
-- **When credits run out (with enforcement on for the organization):**
-  - admin approval: the customer's account administrator gets one request to approve a bundle or a limited PAYG continuation.
-  - AI work waits as `paused_credits`. It never fails, and it resumes on its own.
-- **Time:** log implementation, support and custom work hours on the lead or contract. Mark recurring custom work, because it feeds the renewal.
-- **Pilot price:** reverts to normal on the expiry date automatically. To extend it you need a new approved concession; nothing extends it silently.
-
-## 7. Pilot review (60–90 days) and renewal
-
-1. A week before the review date you get an email. Open the contract and click **Pilot review report**. It covers:
-   - scope vs actual usage
-   - credits used vs allotted
-   - AI economics
-   - support hours vs assumed
-   - concessions in force
-2. Complete the review with outcome notes.
-3. Click **Draft renewal**. The advisor suggests:
-   - raising or lowering the allowance based on actual use
-   - repricing support when it was underpriced
-   - dropping unused features
-   - turning recurring custom work into priced add-on lines
-
-   It never carries over the pilot discount. Edit the draft and submit it through the normal approval.
-
-## Concession policy (summary)
-
-Anything below standard is a recorded, time-limited, approved concession, made by someone other than the preparer. This covers:
-- a factor below ×2.00 prepaid or ×2.25 PAYG
-- volume pricing (×1.75–2.00 with a commitment; below ×1.75 only as a strategic override)
-- a subscription below the minimum
-- margin below the floor
-- an implementation fee below the recommendation
-- a pilot discount, or a pilot discount longer than 6 months
-
-Lifetime discounts and unlimited usage are never allowed.
+- Permissions are given on the server: `php artisan commercial:staff someone@tujitume.com approve`.
+- The button is **Save and submit for approval**. Another person opens **Approvals** and approves, asks for changes or rejects. Then press **Send to the customer**.
+- Everything below the standard needs a reason and an end date before it can be submitted. The **Concessions** tab lists them.
+- Back to one admin: a proposal that still waits can be edited or sent by any admin.
+- Credit corrections wait for approval, and so do changed margins and limits and the credit rate card. Hourly costs, the cost of an AI action and the exchange rate are used at once.

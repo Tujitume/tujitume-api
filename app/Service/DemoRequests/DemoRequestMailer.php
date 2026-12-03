@@ -40,15 +40,22 @@ class DemoRequestMailer
         ], $r->email);
     }
 
-    public function teamNotice(DemoRequest $r): bool
+    /** $leadId: the request is handled in Commercial; $linkSent: the customer was emailed their link to the full form */
+    public function teamNotice(DemoRequest $r, ?int $leadId = null, bool $linkSent = false): bool
     {
+        $admin = rtrim((string) config('app.url'), '/').'/admin';
+
         return $this->send('New '.$r->requestTypeLabel().' request: '.$r->org, self::VIEW, [
             'title' => 'New '.$r->requestTypeLabel().' request',
             'greeting' => 'Hi Tujitume team,',
-            'paragraphs' => ['A new request came in from the website. Review it in the admin under Demo Requests.'],
+            'paragraphs' => [match (true) {
+                $linkSent => 'A new request came in from the website. The customer was emailed a link to their account to fill in the full form. You will get an email when they send it; there is nothing to do until then.',
+                $leadId !== null => 'A new request came in from the website. The account link could not be sent to the customer: open the request and send it again.',
+                default => 'A new request came in from the website. Review it in the admin under Demo Requests.',
+            }],
             'details' => $this->summary($r) + ['Email' => $r->email],
-            'button_href' => rtrim((string) config('app.url'), '/').'/admin/demo-requests?status=pending',
-            'button_label' => 'Review request',
+            'button_href' => $leadId !== null ? $admin.'/commercial#/leads/'.$leadId : $admin.'/demo-requests?status=pending',
+            'button_label' => $leadId !== null ? 'Open request' : 'Review request',
         ], (string) config('mail.tujitume.contact_email', 'info@tujitume.com'));
     }
 
