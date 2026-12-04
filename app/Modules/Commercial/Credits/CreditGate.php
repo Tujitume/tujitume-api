@@ -23,6 +23,7 @@ use App\Modules\Commercial\Support\OrgAccess;
  *       capped_payg     allow at the PAYG rate until the monthly cap, then pause (monthly_cap_reached)
  *       auto_recharge   not offered (no stored payment method); behaves as hard_stop
  *   overdue invoice (not a bundle) → paused until it is paid, whatever the control and the credits left
+ *   first invoice not paid yet → only the starter credits; when they run out, paused whatever the control
  *   no active contract → Q-UNCONTRACTED: allow, meter in shadow
  */
 class CreditGate
@@ -70,6 +71,12 @@ class CreditGate
 
     private function exhausted(Contract $contract, PricingPolicy $policy, Credits $credits, string $key): GateDecision
     {
+        // Before the first invoice is paid only the starter credits can be used, whatever the control
+        if ($contract->awaitsFirstPayment()) {
+            $this->notifyOnce($contract, 'exhausted', 'commercial.credits_exhausted', ['behaviour' => 'AI actions are paused until the first invoice is paid. Paying it adds the rest of your credits.']);
+
+            return GateDecision::pause('credits_exhausted', $contract->id);
+        }
         $this->notifyExhausted($contract);
         $control = $contract->control_mode ?? 'hard_stop';
 
@@ -140,6 +147,11 @@ class CreditGate
         $available = Credits::of($this->ledger->balance($contract)->available);
         $min = $this->rateCards->credits($contract, 'application_review', 1);
         if ($available->gte($min) && $available->isPositive()) return $none;
+        if ($contract->awaitsFirstPayment()) {
+            $d = GateDecision::pause('credits_exhausted');
+
+            return ['paused' => true, 'reason' => $d->reason, 'message' => $d->message()];
+        }
         if ($contract->control_mode === 'capped_payg' && $contract->monthly_cap_minor) {
             $policy = PricingPolicy::forContract($contract);
             $spend = Money::ofDecimal(Dec::mul($this->ledger->paygCreditsThisMonth($contract)->add($min)->value, $policy->paygPricePerCredit()));

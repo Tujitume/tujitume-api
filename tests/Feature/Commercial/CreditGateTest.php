@@ -138,3 +138,38 @@ it('pauses AI while an invoice is overdue and continues once it is paid; bundles
     \Illuminate\Support\Facades\DB::table('commercial_invoices')->where('id', $invoice->id)->update(['kind' => 'bundle', 'status' => 'overdue', 'amount_paid_minor' => 0]);
     expect($try('o7')->allowed())->toBeTrue();
 });
+
+it('gives a quarter of the credits for 7 days until the first invoice is paid, then the rest; unpaid, AI stops', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $c = $this->activeContract(['control_mode' => 'capped_payg', 'monthly_cap_minor' => 50000], false);
+    $invoice = app(\App\Modules\Commercial\Billing\InvoiceBuilder::class)->first($c);
+    $allotments = app(\App\Modules\Commercial\Credits\AllotmentService::class);
+    $starter = $allotments->allotIncluded($c);
+    $ledger = app(CreditLedger::class);
+    expect($starter->credits_total)->toBe('50.0000')->and($starter->expires_at->toDateString())->toBe(now()->addDays(7)->toDateString())
+        ->and($invoice->due_date->toDateString())->toBe(now()->addDays(7)->toDateString())
+        ->and($allotments->allotIncluded($c)->id)->toBe($starter->id)->and($ledger->balance($c)->available)->toBe('50.0000');
+
+    // used up before paying: paused, even with pay as you go
+    $ledger->consume($c, Credits::of('30'), 'taste');
+    cmDrain($this, $c);
+    expect($this->gate->authorize($this->org, 'application_review', 1)->reason)->toBe('credits_exhausted')
+        ->and($this->gate->pauseState($this->org)['paused'])->toBeTrue();
+
+    // paid: the period's 200 less the 50 used
+    app(\App\Modules\Commercial\Billing\PaymentRecorder::class)->recordManual($invoice->fresh(), (int) $invoice->total_minor, 'bank', 'TX', 1);
+    expect($ledger->balance($c)->available)->toBe('150.0000')->and($starter->fresh()->expired_at)->not->toBeNull()
+        ->and($this->gate->authorize($this->org, 'application_review', 1)->allowed())->toBeTrue()
+        ->and($allotments->allotIncluded($c)->wasRecentlyCreated)->toBeFalse()->and($ledger->reconcile())->toBe([]);
+});
+
+it('stops AI when the first invoice is not paid within 7 days', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $c = $this->activeContract(['control_mode' => 'hard_stop'], false);
+    app(\App\Modules\Commercial\Billing\InvoiceBuilder::class)->first($c);
+    app(\App\Modules\Commercial\Credits\AllotmentService::class)->allotIncluded($c);
+    $this->travel(7)->days();
+    expect($this->gate->authorize($this->org, 'application_review', 1, ['reference_key' => 'd7'])->allowed())->toBeTrue();
+    $this->travel(1)->days();
+    expect($this->gate->authorize($this->org, 'application_review', 1, ['reference_key' => 'd8'])->reason)->toBe('invoice_overdue');
+});

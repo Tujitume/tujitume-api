@@ -53,6 +53,13 @@ class Contract extends Model
             ->whereDate('due_date', '<', now()->toDateString())->whereColumn('amount_paid_minor', '<', 'total_minor')->exists();
     }
 
+    /** The first invoice is issued and not paid yet: only the starter credits can be used. */
+    public function awaitsFirstPayment(): bool
+    {
+        return Invoice::where('contract_id', $this->id)->where('kind', 'first')->whereIn('status', ['issued', 'overdue'])
+            ->whereColumn('amount_paid_minor', '<', 'total_minor')->exists();
+    }
+
     public function includedCreditsPerPeriod(): string
     {
         return (string) ($this->credit_terms['included_credits_per_period'] ?? '0');

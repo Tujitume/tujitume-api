@@ -114,8 +114,11 @@ it('runs the full flow: draft → submit → four-eyes approval → send → acc
     $first = Invoice::where('contract_id', $contractId)->where('kind', 'first')->first();
     expect($first->total_minor)->toBe(400000) // 2,500 + 1,500
         ->and($first->number)->toStartWith('INV-2026-')->and($first->fx_rate_snapshot)->toBe('129.00000000')
-        ->and(Allotment::where('contract_id', $contractId)->where('source', 'included')->value('credits_total'))->toBe('200.0000')
+        ->and(Allotment::where('contract_id', $contractId)->where('source', 'included')->value('credits_total'))->toBe('50.0000') // a quarter until the first invoice is paid
+        ->and($first->due_date->toDateString())->toBe(now()->addDays(7)->toDateString())
         ->and(Lead::find($this->lead->id)->status)->toBe('launched');
+    app(\App\Modules\Commercial\Billing\PaymentRecorder::class)->recordManual($first, 400000, 'bank', 'TX', 1);
+    expect(app(\App\Modules\Commercial\Credits\CreditLedger::class)->balance(Contract::find($contractId))->available)->toBe('200.0000');
 });
 
 it('requires a recorded, time-limited concession for needs_approval items and stores it immutably on approval', function () {

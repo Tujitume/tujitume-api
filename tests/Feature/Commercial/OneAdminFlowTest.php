@@ -484,6 +484,8 @@ it('fills in a renewal without charging the setup again, and launching it ends t
     $s->postJson("{$this->api}/leads/{$lead->id}/scopes", ['summary' => 'Pilot', 'custom_development_items' => [['description' => 'Board dashboard', 'hours' => '10']]])->assertCreated();
     $first = $sendAndAccept($s->postJson("{$this->api}/proposals", ['lead_id' => $lead->id] + $s->getJson("{$this->api}/leads/{$lead->id}/calculator-defaults")->json('data.input'))->json('data.id'));
     $s->postJson("{$this->api}/contracts/{$first->id}/launch")->assertOk();
+    $paid = Invoice::where('contract_id', $first->id)->sole();
+    app(\App\Modules\Commercial\Billing\PaymentRecorder::class)->recordManual($paid, (int) $paid->total_minor, 'bank', 'TX', 1); // the full credits
 
     $id = $s->postJson("{$this->api}/contracts/{$first->id}/renewal-draft")->assertCreated()->json('data.proposal_id');
     $d = $s->getJson("{$this->api}/leads/{$lead->id}/calculator-defaults?proposal={$id}")->assertOk()->json('data');

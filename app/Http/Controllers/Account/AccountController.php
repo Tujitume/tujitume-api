@@ -230,7 +230,7 @@ class AccountController extends Controller
 
             // An organisation's subscription is bought by its owner or a super admin, for the whole team
             if (!SubscriptionHolder::canManage($user)) {
-                return response()->json(['message' => 'Only your organisation\'s owner or a super admin can change its subscription.'], 403);
+                return response()->json(['message' => 'Only your organization\'s owner or a super admin can change its subscription.'], 403);
             }
 
             $existingSubscription = BusinessSubscriptions::where('investor_id', SubscriptionHolder::idFor($user))
@@ -376,7 +376,7 @@ class AccountController extends Controller
         $validated = $request->validate(['plan' => 'required|string|in:silver,gold,platinum']);
         $user = Auth::user();
         if (! SubscriptionHolder::canManage($user)) {
-            return response()->json(['message' => 'Only your organisation\'s owner or a super admin can change its subscription.'], 403);
+            return response()->json(['message' => 'Only your organization\'s owner or a super admin can change its subscription.'], 403);
         }
 
         try {

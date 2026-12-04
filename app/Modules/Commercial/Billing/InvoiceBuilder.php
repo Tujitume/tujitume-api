@@ -105,7 +105,9 @@ class InvoiceBuilder
             $rate = $this->fx->current();
             $invoice->update([
                 'number' => InvoiceNumbering::next((string) config('commercial.invoices.number_prefix', 'INV')),
-                'status' => 'issued', 'issue_date' => now()->toDateString(), 'due_date' => now()->addDays((int) config('commercial.invoices.due_days', 14))->toDateString(),
+                'status' => 'issued', 'issue_date' => now()->toDateString(),
+                // The first invoice is due when the starter credits end
+                'due_date' => now()->addDays((int) ($invoice->kind === 'first' ? config('commercial.starter.days', 7) : config('commercial.invoices.due_days', 14)))->toDateString(),
                 'fx_rate_snapshot' => $rate?->rate, 'fx_rate_id' => $rate?->id,
             ]);
         });

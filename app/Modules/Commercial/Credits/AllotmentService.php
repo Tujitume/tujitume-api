@@ -4,8 +4,10 @@ namespace App\Modules\Commercial\Credits;
 
 use App\Modules\Commercial\Models\Allotment;
 use App\Modules\Commercial\Models\Contract;
+use App\Modules\Commercial\Models\LedgerEntry;
 use App\Modules\Commercial\Models\Reservation;
 use App\Modules\Commercial\Money\Credits;
+use App\Modules\Commercial\Money\Dec;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 
@@ -44,8 +46,27 @@ class AllotmentService
         if (! $credits->isPositive() || $contract->status !== 'active') return null;
         $p = $this->period($contract, $date);
         if ($contract->end_date && $p['start']->gt(Carbon::parse($contract->end_date)->endOfDay())) return null;
+        $key = "included:c{$contract->id}:{$p['key']}";
+        if ($existing = Allotment::where('idempotency_key', $key)->first()) return $existing;
 
-        return $this->ledger->allot($contract, 'included', $credits, $p['start'], $this->expiry($contract, $p), "included:c{$contract->id}:{$p['key']}", [
+        // Until the first invoice is paid: a share of the credits for a few days, once (not after the full credits were given)
+        if ($contract->awaitsFirstPayment()) {
+            if (Allotment::where('contract_id', $contract->id)->where('idempotency_key', 'like', "included:c{$contract->id}:%")->exists()) return null;
+            $expires = now()->addDays((int) config('commercial.starter.days', 7))->endOfDay()->min($this->expiry($contract, $p));
+
+            return $this->ledger->allot($contract, 'included', $credits->multiply(Dec::div((int) config('commercial.starter.share_pct', 25), 100)), now(), $expires,
+                "starter:c{$contract->id}", ['period_key' => $p['key'], 'rollover' => false, 'price_minor' => 0, 'note' => 'Starter credits until the first invoice is paid']);
+        }
+        // Paid: the period's credits less what the starter credits already gave; the starter's unused rest ends
+        $starter = Allotment::where('idempotency_key', "starter:c{$contract->id}")->where('period_key', $p['key'])->first();
+        if ($starter) {
+            $this->ledger->expire($starter);
+            $used = Credits::of(Dec::fixed((string) (LedgerEntry::where('allotment_id', $starter->id)->where('entry_type', 'consume')->sum('credits') ?: '0'), 4))->negate();
+            $credits = $credits->sub($used->min($credits));
+            if (! $credits->isPositive()) return null;
+        }
+
+        return $this->ledger->allot($contract, 'included', $credits, $p['start'], $this->expiry($contract, $p), $key, [
             'period_key' => $p['key'], 'rollover' => (bool) ($contract->credit_terms['rollover'] ?? false), 'price_minor' => 0,
         ]);
     }

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Commercial\Billing;
 
+use App\Modules\Commercial\Credits\AllotmentService;
 use App\Modules\Commercial\Credits\CreditLedger;
 use App\Modules\Commercial\Credits\PausedWork;
 use App\Modules\Commercial\Models\BundleOption;
@@ -76,6 +77,8 @@ class PaymentRecorder
         if ($invoice->status !== 'paid') return;
         // AI paused for the overdue invoice continues (the gate decides again)
         if (! $invoice->bundle_option_id) {
+            // The first invoice paid: the rest of the period's credits after the starter ones
+            if ($invoice->kind === 'first' && ($contract = Contract::find($invoice->contract_id))) app(AllotmentService::class)->allotIncluded($contract);
             if ($invoice->organization_id) app(PausedWork::class)->resume((int) $invoice->organization_id);
 
             return;

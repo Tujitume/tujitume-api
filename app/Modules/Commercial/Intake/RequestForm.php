@@ -17,7 +17,7 @@ final class RequestForm
     public const SOURCES = ['pilot' => 'start_pilot', 'proposal' => 'request_proposal'];
 
     public const ORG_TYPES = [
-        'foundation' => 'Foundation / grantmaker', 'ngo' => 'NGO / nonprofit', 'enterprise_support' => 'Enterprise support organisation',
+        'foundation' => 'Foundation / grantmaker', 'ngo' => 'NGO / nonprofit', 'enterprise_support' => 'Enterprise support organization',
         'accelerator' => 'Accelerator / incubator', 'government' => 'Government / public agency', 'corporate' => 'Corporate / CSR team',
         'financial' => 'Financial institution / SACCO', 'investor' => 'Investment manager', 'other' => 'Other',
     ];
@@ -199,9 +199,9 @@ final class RequestForm
         $full = ['full' => true];
 
         return [
-            ['key' => 'organisation', 'label' => 'Organisation', 'fields' => [
-                self::f('org', 'Organisation name', 'text', $req),
-                self::s('orgType', 'Organisation type', self::ORG_TYPES, $req),
+            ['key' => 'organisation', 'label' => 'Organization', 'fields' => [
+                self::f('org', 'Organization name', 'text', $req),
+                self::s('orgType', 'Organization type', self::ORG_TYPES, $req),
                 self::f('country', 'Primary country of operation', 'text', $req),
                 self::f('regions', 'Other countries or regions'),
                 self::f('sector', 'Sectors or communities served', 'text', $full),
@@ -238,7 +238,7 @@ final class RequestForm
                     'rounds' => 'Multiple review rounds', 'awards' => 'Award selection & approvals', 'milestones' => 'Milestone setup & tracking', 'disbursement' => 'Disbursement approvals',
                     'supplier' => 'Direct supplier payments', 'prerelease' => 'Pre-release verification', 'midchecks' => 'Mid-milestone progress checks',
                     'audits' => 'Project manager audits', 'reporting' => 'Impact & funder reporting']),
-                self::b('peopleBreak', 'People & review structure', 'Enter organisation-wide access needs, including external reviewers.'),
+                self::b('peopleBreak', 'People & review structure', 'Enter organization-wide access needs, including external reviewers.'),
                 self::n('staff', 'Internal users needing access', 'Program managers, administrators, finance and reporting staff.'),
                 self::n('reviewers', 'External reviewers needing access', 'Across the portfolio; exclude internal users counted above.'),
                 self::n('rounds', 'Typical review rounds per application', '', ['min' => 1, 'max' => 20]),
@@ -281,7 +281,7 @@ final class RequestForm
             ]],
             ['key' => 'rollout', 'label' => 'Rollout & support', 'fields' => [
                 self::s('readiness', 'What are you looking for?', ['broad' => 'A proposal for a broader rollout', 'pilot' => 'A focused pilot before expanding', 'scope' => 'Help defining the right scope'], $req),
-                self::s('initialScope', 'Initial coverage', ['one' => 'One program', 'selected' => 'Selected programs / workflows', 'full' => 'The full organisation', 'discovery' => 'To agree in discovery'], $req),
+                self::s('initialScope', 'Initial coverage', ['one' => 'One program', 'selected' => 'Selected programs / workflows', 'full' => 'The full organization', 'discovery' => 'To agree in discovery'], $req),
                 self::n('initialPrograms', 'Programs in the initial rollout', 'This may be smaller than your overall portfolio.'),
                 self::n('initialApps', 'Applications expected in the initial rollout', 'Total over the initial rollout period below.'),
                 self::n('initialMonths', 'Initial rollout / pilot period, in months', 'e.g. 3 for a three-month pilot.', ['min' => 1, 'max' => 120]),

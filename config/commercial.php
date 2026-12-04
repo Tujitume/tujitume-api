@@ -89,6 +89,13 @@ return [
         'due_days' => 14,
     ],
 
+    // From launch until the first invoice is paid: this share of the included credits, for these days (the first
+    // invoice is due then). Paying it gives the rest of the period's credits; not paying pauses AI (enforcement on).
+    'starter' => [
+        'share_pct' => 25,
+        'days' => 7,
+    ],
+
     'contracts' => [
         'auto_create' => true, // the contract is prepared by itself when the customer accepts; staff only launch it
         'review_after_days' => ['min' => 60, 'max' => 90, 'default' => 60],

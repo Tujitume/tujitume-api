@@ -96,6 +96,7 @@ it('buys a bundle: an issued invoice; credits arrive only when it is paid', func
 
 it('approves a continuation request with a bundle or limited PAYG; non-admins cannot', function () {
     config(['commercial.enforcement' => 'enforce']);
+    $this->invoice->update(['status' => 'paid', 'amount_paid_minor' => $this->invoice->total_minor]); // before, only the starter credits
     app(CreditLedger::class)->consume($this->contract, Credits::of('198'), 'drain');
     app(CreditGate::class)->authorize($this->organization->id, 'application_review', 1);
     $req = ContinuationRequest::where('contract_id', $this->contract->id)->where('status', 'open')->firstOrFail();

@@ -217,7 +217,7 @@ class AuthController extends Controller
             return null;
         }
 
-        $org = $membership->organization?->display_name ?: $membership->organization?->name ?: 'your organisation';
+        $org = $membership->organization?->display_name ?: $membership->organization?->name ?: 'your organization';
 
         return "Your account access to {$org} has been deactivated. Please contact {$org}'s administrator to have it restored.";
     }

@@ -79,7 +79,7 @@ They press *Accept* on the page. You get an email. The contract is prepared by i
 
 ## 5. Launch
 
-Open the contract from **To do** and press **Launch**. The customer gets their AI credits and the first invoice (setup fee, extra lines, and the first month, quarter or year). The page shows the amount before you press.
+Open the contract from **To do** and press **Launch**. The customer gets the first invoice (setup fee, extra lines, and the first month, quarter or year), due in 7 days, and 25% of their AI credits for those 7 days. Paying the invoice gives the rest of the credits; not paying it pauses AI until it is paid (`COMMERCIAL_ENFORCEMENT=enforce`). The page shows the amount before you press.
 
 Something is missing? It is listed under "Before you can launch". Most often the customer has not opened their account yet: press **Send the link again** there.
 

@@ -30,24 +30,24 @@ class InviteEmailCheck
                 ->value('status');
 
             return match ($status) {
-                'revoked' => "{$email} is already in your organisation but their access is deactivated. Reactivate them from Team Members instead of inviting them again.",
-                'pending' => "{$email} has already been invited to your organisation and has not accepted yet. Reopen or resend their invitation from Team Members.",
-                default => "{$email} is already part of your organisation.",
+                'revoked' => "{$email} is already in your organization but their access is deactivated. Reactivate them from Team Members instead of inviting them again.",
+                'pending' => "{$email} has already been invited to your organization and has not accepted yet. Reopen or resend their invitation from Team Members.",
+                default => "{$email} is already part of your organization.",
             };
         }
 
         // Part of a different organization
         if ($existing->organization_id) {
             $other = Organization::find($existing->organization_id);
-            $name = $other?->display_name ?: $other?->name ?: 'another organisation';
+            $name = $other?->display_name ?: $other?->name ?: 'another organization';
 
-            return "{$email} is already allocated to another organisation ({$name}), and an account can belong to only one organisation. "
-                . 'To work with several organisations, they can create a service provider account with a different email and be added with that.';
+            return "{$email} is already allocated to another organization ({$name}), and an account can belong to only one organization. "
+                . 'To work with several organizations, they can create a service provider account with a different email and be added with that.';
         }
 
         // A normal account (entrepreneur, investor, service provider...) that is not in any organization
         $kind = $existing->user_type?->name ? strtolower($existing->user_type->name) : 'another type';
 
-        return "{$email} already has a Tujitume account ({$kind}). Use a different email to invite them to your organisation.";
+        return "{$email} already has a Tujitume account ({$kind}). Use a different email to invite them to your organization.";
     }
 }

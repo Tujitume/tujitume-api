@@ -16,7 +16,7 @@ class SubscriptionAccess
 {
     public const CODE = 'subscription_required';
 
-    public const MESSAGE = 'Choose a plan for your organisation to do this. Go to Subscription to pick one.';
+    public const MESSAGE = 'Choose a plan for your organization to do this. Go to Subscription to pick one.';
 
     /** Is this person's work held back until their organisation has a plan? */
     public static function required(?User $user): bool

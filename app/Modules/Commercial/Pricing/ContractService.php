@@ -159,8 +159,9 @@ class ContractService
             Audit::record('contract.launched', $contract, ['status' => 'pending'], ['status' => 'active']);
         });
         $contract->refresh();
-        $this->allotments->allotIncluded($contract, Carbon::parse($contract->start_date)->max(now()));
+        // The first invoice comes first: until it is paid only the starter credits are given
         $this->invoices->first($contract);
+        $this->allotments->allotIncluded($contract, Carbon::parse($contract->start_date)->max(now()));
         if ($contract->lead_id && ($lead = Lead::find($contract->lead_id))) $this->leads->advance($lead, 'launched');
 
         return $contract->fresh();
