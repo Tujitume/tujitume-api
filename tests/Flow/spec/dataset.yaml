@@ -1,0 +1,415 @@
+# Flow dataset (spec Appendix A). Fictional people and businesses only; every address is on a test domain.
+# Dates are written relative to D0 (flow_test.d0, the day the program owner sets up the program): {{D+7}} etc.
+
+password: "Test#Pass123!"
+
+# ── A.1 Accounts ────────────────────────────────────────────────────────────────────────────────────────────
+accounts:
+  admin1:    { email: admin1@flow.test, guard: admin, name: "Flow Admin One", role: preparer, user_type: 7 }
+  admin2:    { email: admin2@flow.test, guard: admin, name: "Flow Admin Two", role: approver, user_type: 7 }
+  po:        { email: po@hff.test, user_type: 4, first_name: Wanjiku, last_name: Kamau, phone: "254700000001", organization: "Harvest Forward Foundation", workspace: hff }
+  po_editor: { email: po.editor@hff.test, user_type: 4, first_name: Otieno, last_name: Ochieng, team_role: editor }
+  po_viewer: { email: po.viewer@hff.test, user_type: 4, first_name: Achieng, last_name: Atieno, team_role: viewer }
+  rev_a:     { email: rev.a@hff.test, user_type: 4, first_name: Kiprono, last_name: Langat, reviewer: internal, tags: [agriculture, finance] }
+  rev_b:     { email: rev.b@hff.test, user_type: 4, first_name: Nyambura, last_name: Mwangi, reviewer: internal, tags: [agritech, operations] }
+  rev_c:     { email: rev.c@flow.test, user_type: 6, first_name: Baraka, last_name: Mutua, reviewer: external, tags: [aquaculture, impact], lipr_wallet: LIPRW-REVC }
+  rev_d:     { email: rev.d@flow.test, user_type: 6, first_name: Zawadi, last_name: Njoroge, reviewer: external, declines: true }
+  po_other:  { email: po@othercorp.test, user_type: 4, first_name: Imani, last_name: Kariuki, organization: "OtherCorp Impact Ltd", workspace: othercorp }
+  supplier1: { email: supplier1@flow.test, first_name: Juma, last_name: Supplier }
+  supplier2: { email: supplier2@flow.test, first_name: Neema, last_name: Supplier }
+  applicant01: { email: applicant01@flow.test, user_type: 1, ref: APP-001, first_name: Amina, last_name: Wanjiru, phone: "+254700100001", lipr_wallet: LIPRW-APP001 }
+  applicant02: { email: applicant02@flow.test, user_type: 1, ref: APP-002, first_name: Joseph, last_name: Otieno, phone: "+254700100002" }
+  applicant03: { email: applicant03@flow.test, user_type: 1, ref: APP-003, first_name: Grace, last_name: Chebet, phone: "+254700100003" }
+  applicant04: { email: applicant04@flow.test, user_type: 1, ref: APP-004, first_name: Peter, last_name: Odhiambo, phone: "+254700100004" }
+  applicant05: { email: applicant05@flow.test, user_type: 1, ref: APP-005, first_name: Mercy, last_name: Jepkosgei, phone: "+254700100005" }
+  applicant06: { email: applicant06@flow.test, user_type: 1, ref: APP-006, first_name: David, last_name: Kiprotich, phone: "+254700100006" }
+  applicant07: { email: applicant07@flow.test, user_type: 1, ref: APP-007, first_name: Faith, last_name: Muthoni, phone: "+254700100007" }
+  applicant08: { email: applicant08@flow.test, user_type: 1, ref: APP-008, first_name: Samuel, last_name: Kibet, phone: "+254700100008" }
+  applicant09: { email: applicant09@flow.test, user_type: 1, ref: APP-009, first_name: Esther, last_name: Wambui, phone: "+254700100009" }
+  applicant10: { email: applicant10@flow.test, user_type: 1, ref: APP-010, first_name: Njeri, last_name: Gathoni, phone: "+254700100010" }
+
+# Magic LIPR phone numbers (the stub picks the callback outcome from them)
+magic_phones: { success: "254700000001", failed: "254700000002", duplicate: "254700000003", delayed: "254700000004", timeout: "254700000005", refused: "254700000006" }
+
+# ── A.2 Commercial (TEST VALUES ONLY, not business decisions) ───────────────────────────────────────────────
+commercial:
+  lead:
+    organization: "Harvest Forward Foundation"
+    country: Kenya
+    sector: funders
+    contact_email: po@hff.test
+    contact_name: "Wanjiku Kamau"
+    qualification:
+      program: "Agri innovation fund, 2 rounds"
+      volume: { applications: 300, documents_per_month: 40, reviewers: 3, users: 5 }
+      workflow: [screening, scoring, review rounds, disbursement, supplier payment, verification, M&E]
+      technology: "M-Pesa rails, no SSO"
+      ai: "AI-assisted review + document analysis, about 300 reviews"
+      support: [training, onboarding]
+  policy: { prepaid_factor: 2.00, payg_factor: 2.25, volume_factor_min: 1.75, volume_factor_max: 2.00, credit_value_usd: 1.00, min_subscription: 1000, min_gross_margin: 0.50, implementation_target_margin: 0.50, contingency: 0.10, max_pilot_discount_months: 6, alert_thresholds: [70, 85, 100], default_control: admin_approval }
+  calculator_inputs:
+    implementation: [{ role: developer, hours: 20, rate: 35 }, { role: project_manager, hours: 10, rate: 30 }]
+    platform_allocation_monthly: 200
+    support: { hours: 5, rate: 30 }
+    included_credits: 300
+    included_credits_ai_cost: 150
+  expected_calculator: { implementation_cost: 1000, implementation_recommended: 2200, subscription_cost_base: 550, subscription_floor: 1100, payg_price_per_credit: 1.125, volume_price_per_credit_at_1_75: 0.875 }
+  proposal:
+    implementation_fee: 2500
+    subscription_normal: 1500
+    subscription_pilot: 1200
+    pilot_until: "D+90"
+    included_credits: 300
+    included_actions: [application_review, document_page]
+    bundle: { credits: 250, price: 250.00, factor: 2.00 }
+    payg_price_per_credit: 1.125
+    control: admin_approval
+    billing: monthly
+    concession_reason: "pilot adoption"
+  expected_invoices: { first_invoice: 3700, reference_without_discount: 4000, with_200_bundle: 4200, payg_scenario: 4225 }
+  rate_card: { application_review: 20, document_page: 2 }
+  documents_pages: { pitch_deck: 3, business_plan: 5 }
+
+# ── A.3 Program, fields, rounds ─────────────────────────────────────────────────────────────────────────────
+program:
+  title_prefix: "FLOW | Harvest Forward Fund"
+  titles: { ai_assisted: "FLOW | Harvest Forward Fund | AI-assisted", ai_only: "FLOW | Harvest Forward Fund | AI-only", manual: "FLOW | Harvest Forward Fund | Manual", round_robin: "FLOW | Harvest Forward Fund | Round-robin" }
+  total_amount: 5000000
+  amount_per_business: 1000000
+  currency: KES
+  disbursement: supplier
+  structure: multi_round
+  rounds: 2
+  industry: Agriculture
+  start: "D+7"
+  deadline: "D+37"
+  match_score_limit: 60
+  kyc_required: false
+  max_awardees: 5
+
+custom_fields:
+  - { key: counties, label: "Counties of operation", type: multi_select, required: true, options: [Nairobi, Kiambu, Nakuru, Kisumu, Uasin Gishu, Meru, Machakos, Other], scoring: { mode: in_set, partial: proportional, target: [Nakuru, Kiambu, Meru, Uasin Gishu], weight: 20 } }
+  - { key: business_age, label: "Business age (years)", type: number, required: true, scoring: { mode: range, min: 2, max: 10, weight: 20 } }
+  - { key: registered, label: "Registered business", type: boolean, required: true, scoring: { mode: equals, value: true, weight: 10 } }
+  - { key: registration_certificate, label: "Registration certificate", type: file, required: false, scoring: { mode: provided, weight: 10 } }
+  - { key: value_chain, label: "Primary value chain", type: select, required: true, options: [Horticulture, Dairy, Poultry, Grains and cereals, Aquaculture, Agritech, Agro-processing], scoring: { mode: in_set, target: [Horticulture, Dairy, Grains and cereals, Agritech], weight: 20 } }
+  - { key: employees, label: "Employees", type: number, required: false, scoring: { mode: range, min: 3, max: 50, weight: 10 } }
+  - { key: smallholders, label: "Serves smallholder farmers", type: boolean, required: false, scoring: { mode: equals, value: true, weight: 10 } }
+
+info_fields:
+  eligibility_summary: "Registered Kenyan agribusinesses operating for at least 12 months that serve smallholder farmers."
+  funder: "Harvest Forward Foundation"
+  program_brief_url: "https://hff.test/brief"
+  impact_objectives: "Raise smallholder incomes, cut post-harvest losses, create rural jobs."
+
+rounds:
+  R1:
+    name: "Public Application"
+    open: "D+7"
+    close: "D+37"
+    review_end: "D+60"
+    announce: "D+66"
+    criteria: [{ name: "Eligibility Fit", weight: 40 }, { name: "Idea Clarity", weight: 30 }, { name: "Impact Potential", weight: 30 }]
+    knockout: ["Is your business registered in Kenya?", "Has your business been operating for at least 12 months?"]
+    required_documents: [pitch_deck]
+    reviewer_mode: owner_only
+    advancement: manual
+  R2:
+    name: "Semi-Final Panel Review"
+    open: "D+70"
+    close: "D+100"
+    review_end: "D+130"
+    announce: "D+137"
+    criteria:
+      - { name: "Business Viability", weight: 30, max: 100 }
+      - { name: "Market Opportunity", weight: 20, max: 100 }
+      - { name: "Operational Readiness", weight: 20, max: 100 }
+      - { name: "Traction and Progress", weight: 20, max: 100 }
+      - { name: "Program Alignment", weight: 10, max: 100 }
+    knockout: ["Can you start using the funds within 60 days of an award?"]
+    required_documents: [pitch_deck, business_plan]
+    reviewer_mode: both
+    assignment_method: load_balanced
+    score_threshold: 65
+    max_advancing: 5
+    tie_breaker: manual
+    ai:
+      dimensions: [business_viability, market_opportunity, operational_readiness, traction, program_alignment]
+      priority_keywords: [smallholder, cold chain, women-led, rural]
+      desired_responses: [{ question: Q-R2-01, expected: "Describes a repeatable revenue model" }]
+      instructions: "Prefer evidence over claims."
+
+reviewers:
+  rev_a: { cap: 3, fee_usd: 100 }
+  rev_b: { cap: 3, fee_usd: 100 }
+  rev_c: { cap: 2, fee_usd: 100 }
+
+# ── A.4 Questions ───────────────────────────────────────────────────────────────────────────────────────────
+questions:
+  R1:
+    - { key: Q-R1-01, type: paragraph, required: true, text: "Describe the problem your business solves for smallholder farmers." }
+    - { key: Q-R1-02, type: choice, required: true, text: "What stage is your business at?", options: [Idea, Prototype, Seed, Early revenue, Growth] }
+    - { key: Q-R1-03, type: checkbox, required: true, text: "Which impact areas does your business address?", options: [Food security, Youth employment, Women empowerment, Climate resilience, Rural income] }
+    - { key: Q-R1-04, type: date, required: true, text: "When did you make your first sale?" }
+    - { key: Q-R1-05, type: text, required: false, text: "Website link" }
+  R2:
+    - { key: Q-R2-01, type: paragraph, required: true, text: "Explain your revenue model and unit economics." }
+    - { key: Q-R2-02, type: scale, required: true, text: "How ready are you to scale? (1-5)", min: 1, max: 5 }
+    - { key: Q-R2-03, type: choice, required: true, text: "Who is your main customer?", options: [Smallholder farmers, Agro-dealers, Cooperatives, Retailers and consumers, Institutions] }
+    - { key: Q-R2-04, type: paragraph, required: true, text: "How will you use KES 1,000,000?" }
+    - { key: Q-R2-05, type: date, required: false, text: "When do you expect to break even?" }
+
+# ── A.5 Applicants and expected match scores ────────────────────────────────────────────────────────────────
+# match = sum(weight x match) / sum(weight) x 100, half-up. r1: accepted | rejected | knocked_out
+applicants:
+  APP-001: { account: applicant01, business: "GreenLeaf Agritech Ltd", requested: 950000, counties: [Nairobi, Kiambu, Nakuru], business_age: 4, registered: true, certificate: true, value_chain: Agritech, employees: 12, smallholders: true, match: 90, r1: accepted, hero: true, knockout_registered: "Yes" }
+  APP-002: { account: applicant02, business: "Maziwa Fresh Dairy Cooperative", requested: 800000, counties: [Nakuru], business_age: 7, registered: true, certificate: true, value_chain: Dairy, employees: 25, smallholders: true, match: 85, r1: accepted, knockout_registered: "Yes" }
+  APP-003: { account: applicant03, business: "Savannah Poultry Hub", requested: 600000, counties: [Machakos, Nairobi], business_age: 3, registered: true, certificate: true, value_chain: Poultry, employees: 8, smallholders: true, match: 60, r1: accepted, knockout_registered: "Yes" }
+  APP-004: { account: applicant04, business: "Lakeview Aqua Farms", requested: 1000000, counties: [Kisumu], business_age: 6, registered: true, certificate: true, value_chain: Aquaculture, employees: 15, smallholders: false, match: 50, r1: accepted, knockout_registered: "Yes" }
+  APP-005: { account: applicant05, business: "Highland Grain Millers", requested: 700000, counties: [Uasin Gishu, Nakuru], business_age: 12, registered: true, certificate: true, value_chain: "Grains and cereals", employees: 45, smallholders: true, match: 70, r1: accepted, knockout_registered: "Yes" }
+  APP-006: { account: applicant06, business: "FreshRoute Logistics", requested: 900000, counties: [Kiambu], business_age: 5, registered: true, certificate: false, value_chain: Agro-processing, employees: 30, smallholders: true, match: 55, r1: accepted, knockout_registered: "Yes" }
+  APP-007: { account: applicant07, business: "Kilimo Smart Irrigation", requested: 500000, counties: [Meru], business_age: 2, registered: true, certificate: true, value_chain: Agritech, employees: 6, smallholders: true, match: 85, r1: accepted, knockout_registered: "Yes" }
+  APP-008: { account: applicant08, business: "Sunrise Honey Collective", requested: 400000, counties: [Kiambu], business_age: 1, registered: false, certificate: false, value_chain: Agro-processing, employees: 2, smallholders: true, match: 15, r1: rejected, knockout_registered: "Yes" }
+  APP-009: { account: applicant09, business: "Baraka Organic Fertilizers", requested: 650000, counties: [Nairobi], business_age: 0, registered: false, certificate: false, value_chain: Agro-processing, employees: 1, smallholders: false, match: 0, r1: knocked_out, knockout_registered: "No" }
+  APP-010: { account: applicant10, business: "Mama Njeri Mushroom Growers", requested: 450000, counties: [Kiambu], business_age: 3, registered: true, certificate: false, value_chain: Horticulture, employees: 9, smallholders: true, match: 75, r1: rejected, knockout_registered: "Yes" }
+
+# Answers. The hero (APP-001) is exact (A.4); the others are templated from their business.
+answers:
+  hero:
+    R1: { Q-R1-01: "Post-harvest losses of 30-40% because farmers lack cold-chain access", Q-R1-02: Growth, Q-R1-03: [Food security, Rural income], Q-R1-04: "2023-04-10", Q-R1-05: "https://greenleaf.flow.test" }
+    R2: { Q-R2-01: "12% commission per transaction plus subscription; KES 40 cost per farmer onboarded versus KES 160 revenue", Q-R2-02: 4, Q-R2-03: Smallholder farmers, Q-R2-04: "Cold-chain trailers 40%, installation 30%, scale-up 30%", Q-R2-05: "D+300" }
+  template:
+    R1: { Q-R1-01: "Smallholder farmers lose income after harvest; we give them reliable buyers and storage.", Q-R1-02: Early revenue, Q-R1-03: [Food security, Rural income], Q-R1-04: "2024-02-15", Q-R1-05: "" }
+    R2: { Q-R2-01: "We earn a margin on every sale and a monthly service fee from farmer groups.", Q-R2-02: 3, Q-R2-03: Cooperatives, Q-R2-04: "Equipment 50%, working capital 30%, training 20%", Q-R2-05: "D+400" }
+
+# ── A.7 Round 2 scores (weights 30/20/20/20/10, in criterion order) ─────────────────────────────────────────
+scores:
+  human:
+    APP-001: { reviewer: [88, 82, 90, 92, 85], total: 87.7, po: [84, 80, 86, 88, 81], po_total: 84.1, average: 85.9 }
+    APP-002: { reviewer: [82, 78, 80, 80, 76], total: 79.8, po: [78, 74, 76, 76, 72], po_total: 75.8, average: 77.8 }
+    APP-004: { reviewer: [78, 76, 75, 80, 70], total: 76.6, average: 76.6 }
+    APP-007: { reviewer: [74, 72, 70, 76, 72], total: 73.0, average: 73.0 }
+    APP-003: { reviewer: [70, 68, 72, 70, 66], total: 69.6, average: 69.6 }
+    APP-006: { reviewer: [68, 66, 70, 64, 68], total: 67.2, average: 67.2 }
+    APP-005: { reviewer: [60, 56, 58, 58, 54], total: 57.8, average: 57.8 }
+  ai:
+    APP-001: { scores: [86, 80, 88, 90, 84], total: 85.8 }
+    APP-002: { scores: [80, 76, 78, 78, 74], total: 77.8 }
+    APP-004: { scores: [76, 74, 73, 78, 68], total: 74.6 }
+    APP-007: { scores: [76, 74, 72, 78, 74], total: 75.0 }
+    APP-003: { scores: [66, 64, 68, 66, 62], total: 65.6 }
+    APP-006: { scores: [64, 60, 66, 60, 62], total: 62.6 }
+    APP-005: { scores: [60, 58, 60, 60, 56], total: 59.2 }
+  edge_e7_app006: { scores: [72, 70, 72, 68, 70], total: 70.6 }
+  expected_finalize:
+    human: { advanced: [APP-001, APP-002, APP-004, APP-007, APP-003], not_selected: { APP-006: cap, APP-005: threshold } }
+    ai_only: { advanced: [APP-001, APP-002, APP-007, APP-004, APP-003], not_selected: { APP-006: threshold, APP-005: threshold } }
+
+# ── A.8 Funding plans and suppliers ─────────────────────────────────────────────────────────────────────────
+suppliers:
+  S1: { name: "Agri Equipment Kenya Ltd", method: mpesa_paybill, paybill: "400200", account: GL-001, email: supplier1@flow.test, phone: "254700000001" }
+  S2: { name: "SolarWorks East Africa Ltd", method: mpesa_till, till: "5123456", email: supplier2@flow.test, phone: "254700000001" }
+
+funding:
+  hero:
+    planning_mode: hybrid
+    milestones:
+      - { key: M1, title: "Equipment procurement", amount: 380000, due: "D+170", mprv: true, supplier: S1, payment_route: direct_to_supplier, allowed_edits: [title, description, estimated_completion_date, expected_outcomes, can_add_suppliers, can_add_budget_items], budget_items: [{ name: "Cold-chain trailers x2", amount: 300000 }, { name: "Temperature sensors", amount: 80000 }] }
+      - { key: M2, title: "Installation and onboarding", amount: 285000, due: "D+200", mprv: true, mid_milestone: true, supplier: S2, payment_route: direct_to_supplier, allowed_edits: [title, description, estimated_completion_date, expected_outcomes, can_add_suppliers, can_add_budget_items] }
+      - { key: M3, title: "Scale-up and reporting", amount: 285000, due: "D+230", mprv: true, final_approval: true, payment_route: direct_to_applicant, allowed_edits: [] }
+    total: 950000
+  others:
+    APP-002: [400000, 400000]
+    APP-004: [500000, 500000]
+    APP-007: [250000, 250000]
+    APP-003: [300000, 300000]
+  total_awarded: 3850000
+  pre_agreement_comment: "Supplier invoices will be uploaded when funds are released."
+  rejection_reason: "Provide the supplier delivery timeline."
+
+# ── A.9 Verification, completion, M&E ───────────────────────────────────────────────────────────────────────
+verification:
+  mprv_files: [quotation, supplier-invoice]
+  mprv_notes: "Quotes from two suppliers attached."
+  m2_rejection_reason: "Invoice date is missing."
+  completion_notes: "Equipment delivered and commissioned."
+
+checkpoints:
+  CP1: { title: "30-day implementation check", type: monitoring, due: "D+175", requirement: "Progress summary, budget usage, implementation photos, early KPI actuals", require_site_visit: true, kpis: ["Jobs created", "Budget utilization"], evidence: ["Implementation photos or videos", "Supplier receipts and delivery notes"], fields: [written_report, document_upload, photo_video, kpi_actual_values] }
+  CP2: { title: "Budget usage report", type: reporting, due: "D+205", require_site_visit: false, kpis: ["Budget utilization", "Evidence completeness"] }
+  CP3: { title: "Impact evaluation", type: reporting, due: "D+260", require_site_visit: false, kpis: ["Jobs created", "Farmers reached"] }
+
+cp1_submission:
+  report: "Trailers delivered and installed in Gilgil; 12 people hired; 65% of the budget used."
+  kpis: { "Jobs created": 12, "Budget utilization": 65 }
+  beneficiaries: ["Amina Wanjiru", "Joseph Otieno", "Grace Chebet"]
+  files: [receipts, site-photo]
+  change_request: "Add supplier delivery notes."
+
+site_visit:
+  reviewer: rev_c
+  fee_usd: 80
+  start: "D+180"
+  location: "Nakuru County, Gilgil"
+  objective: "Confirm equipment commissioning and jobs created"
+  kpi_targets: { "Jobs created": 15 }
+  report: { observations: "Trailers operational", risk: "Minor delivery delay", lat: -1.2921, lng: 36.8219, photos: [site-photo, completion-photo] }
+
+# ── S1 request bodies the code accepts (A.2 written as payloads; see docs/qa/DISCOVERY.md, commercial) ───────
+commercial_payloads:
+  request_proposal: { name: "Wanjiku Kamau", org: "Harvest Forward Foundation", email: po@hff.test, request_type: proposal, timezone: Africa/Nairobi, notes: "FLOW | Agri innovation fund, 2 rounds, about 300 applications" }
+  request_pilot: { name: "Pili Mwende", org: "FLOW Pilot Request Co", email: pilot.lead@flow.test, request_type: pilot, timezone: Africa/Nairobi }
+  proposal_answers:
+    org: "Harvest Forward Foundation"
+    orgType: foundation
+    country: Kenya
+    contact: "Wanjiku Kamau"
+    email: po@hff.test
+    role: "Programme Director"
+    problem: "Screen and score about 300 applications for an agri innovation fund"
+    period: "12m"
+    basis: actual
+    programs: "1"
+    applications: "300"
+    peakMonth: "120"
+    workflows: [intake, scoring, disbursement]
+    rounds: "2"
+    staff: "5"
+    reviewers: "3"
+    reviewMode: assisted
+    aiTasks: [summaries]
+    readiness: broad
+    initialScope: selected
+    initialPrograms: "1"
+    success: "One fund, 300 applications reviewed, ten awardees funded"
+  scope:
+    summary: "FLOW | Agri innovation fund: screening, scoring, two review rounds, supplier disbursement, verification and M&E"
+    minimum_outcome: "One program run end to end"
+    inclusions: [screening, scoring, review rounds, disbursement, supplier payment, verification, "M&E"]
+    exclusions: [SSO]
+    volumes: { normal: { ai_actions: { application_review: "300" } } }
+    integrations: ["M-Pesa rails"]
+    ai_control_preference: admin_approval
+  settings: { min_subscription: "1000", min_gross_margin_pct: "50", impl_target_margin_pct: "50", contingency_pct: "10", max_pilot_discount_months: 6, default_credit_validity_days: 90, default_control: admin_approval, implementation_hourly_cost: "35", support_hourly_cost: "30", ai_costs: { application_review: "10" }, fx_rate: "130" }
+  staff_rates:
+    - { role: developer, hourly_cost: "35", currency: USD, effective_from: "{{D-30}}" }
+    - { role: project_manager, hourly_cost: "30", currency: USD, effective_from: "{{D-30}}" }
+  platform_cost: { category: hosting, name: "FLOW | Platform allocation (A.2)", monthly_amount: "200", allocation_driver: fixed, effective_from: "{{D-30}}" }
+  document_billing: { is_billable: true, reference_loaded_cost: "1" }
+  calculator:
+    currency: USD
+    billing_period: monthly
+    implementation_fee_minor: 250000
+    implementation: { hours: [{ role: developer, hours: "20" }, { role: project_manager, hours: "10" }] }
+    subscription: { proposed_minor: 150000, pilot_minor: 120000, discount_expiry_date: "{{D+90}}", included_credits: "300", support_hours_per_month: [{ role: support, hours: "5" }] }
+    bundles: [{ name: "250 credits", credits: "250", factor: "2.00", validity_days: 90 }]
+    control_mode: admin_approval
+    credit_terms: { usage_period: quarterly, rollover: false, validity_days: 90 }
+    pilot_start: "{{D-1}}"
+    pilot_end: "{{D+89}}"
+    valid_until: "{{D+30}}"
+    review_after_days: 60
+    concessions: [{ violation_code: pilot_discount, reason: "pilot adoption", expires_at: "{{D+90}}" }]
+  acceptance: { name: "Wanjiku Kamau", title: "Programme Director", email: po@hff.test, agree: true, first_payment: trial }
+  first_payment: { amount_minor: 370000, method: bank, reference: "FLOW-PAY-0001", received_at: "{{D-2}}" }
+
+# ── S2 request bodies the code accepts (A.3 / A.4 written as payloads; see docs/qa/DISCOVERY.md, program setup) ───
+# Program custom fields were removed from the code: the seven scoring factors are Round 1 questions with match points
+# (sum 100; scored questions must be required). "Registration certificate provided" is a yes/no question plus an optional,
+# unscored upload (DECISIONS.md D-12). Industry: the seed has no Agriculture (F-200), the flow uses "Development Programs".
+program_payloads:
+  create:
+    program_title: "FLOW | Harvest Forward Fund | AI-assisted"
+    program_description: "Registered Kenyan agribusinesses operating for at least 12 months that serve smallholder farmers. Funder: Harvest Forward Foundation."
+    total_program_amount: 5000000
+    funding_per_business: 1000000
+    currency: KES
+    disbursement_type: supplier
+    program_type: multi_round
+    total_rounds: 2
+    application_start_date: "{{D+7}}"
+    application_deadline: "{{D+37}}"
+    use_match_score: true
+    match_score_limit: 60
+    require_kyc_verification_to_apply: false
+    review_method: ai_assisted
+    eligibility_summary: "legacy descriptive field (must be ignored)"
+    funder: "legacy descriptive field (must be ignored)"
+  team:
+    - { key: po_editor, role_id: 10002, phone: "254700000201" }
+    - { key: po_viewer, role_id: 10003, phone: "254700000202" }
+    - { key: rev_a, role_id: 10004, phone: "254700000203" }
+    - { key: rev_b, role_id: 10004, phone: "254700000204" }
+  external_reviewers:
+    - { key: rev_c, phone: "254700000205" }
+    - { key: rev_d, phone: "254700000206" }
+  r1_criteria_bad: [{ name: "Eligibility Fit", weight: 40, score_range: 100 }, { name: "Idea Clarity", weight: 30, score_range: 100 }, { name: "Impact Potential", weight: 20, score_range: 100 }]
+  r1:
+    round_name: "Public Application"
+    open_date: "{{D+7}}"
+    close_date: "{{D+37}}"
+    review_period_end: "{{D+60}}"
+    announcement_date: "{{D+66}}"
+    rubric_mode: weighted
+    scoring_criteria: [{ name: "Eligibility Fit", weight: 40, score_range: 100 }, { name: "Idea Clarity", weight: 30, score_range: 100 }, { name: "Impact Potential", weight: 30, score_range: 100 }]
+    knockout_questions: [{ text: "Is your business registered in Kenya?", disqualify_if: "no" }, { text: "Has your business been operating for at least 12 months?", disqualify_if: "no" }]
+    required_documents: [{ label: "Pitch deck", fileType: pdf, required: true }]
+    assignment_type: owner_only
+    advancement_mode: manual
+    review_method: manual
+  r2:
+    round_name: "Semi-Final Panel Review"
+    open_date: "{{D+70}}"
+    close_date: "{{D+100}}"
+    review_period_end: "{{D+130}}"
+    announcement_date: "{{D+137}}"
+    rubric_mode: weighted
+    scoring_criteria:
+      - { name: "Business Viability", weight: 30, score_range: 100 }
+      - { name: "Market Opportunity", weight: 20, score_range: 100 }
+      - { name: "Operational Readiness", weight: 20, score_range: 100 }
+      - { name: "Traction and Progress", weight: 20, score_range: 100 }
+      - { name: "Program Alignment", weight: 10, score_range: 100 }
+    knockout_questions: [{ text: "Can you start using the funds within 60 days of an award?", disqualify_if: "no" }]
+    required_documents: [{ label: "Pitch deck", fileType: pdf, required: true }, { label: "Business plan", fileType: pdf, required: true }]
+    assignment_type: external
+    assignment_method: load_balanced
+    min_reviewers_required: 1
+    advancement_mode: score_threshold
+    score_threshold: 65
+    max_advancing: 5
+    tie_breaker_rule: manual
+    review_method: ai_assisted
+  r2_ai:
+    dimensions: [business_viability, market_opportunity, operational_readiness, traction, program_alignment]
+    priority_keywords: [smallholder, cold chain, women-led, rural]
+    instructions: "Prefer evidence over claims."
+    expected_q_r2_01: "Describes a repeatable revenue model"
+  # A.4 questions (design types mapped: choice → multiple_choice, text (link) → url, scale 1-5 → linear_scale) and the
+  # seven A.3 scoring factors as scored Round 1 questions. `key` names the ref: question.R1.<key>.id
+  r1_questions:
+    - { key: Q-R1-01, body: { question_text: "Describe the problem your business solves for smallholder farmers.", question_type: paragraph, is_required: true, display_order: 1 } }
+    - { key: Q-R1-02, body: { question_text: "What stage is your business at?", question_type: multiple_choice, options: [Idea, Prototype, Seed, Early revenue, Growth], is_required: true, display_order: 2 } }
+    - { key: Q-R1-03, body: { question_text: "Which impact areas does your business address?", question_type: checkbox, options: [Food security, Youth employment, Women empowerment, Climate resilience, Rural income], is_required: true, display_order: 3 } }
+    - { key: Q-R1-04, body: { question_text: "When did you make your first sale?", question_type: date, is_required: true, display_order: 4 } }
+    - { key: Q-R1-05, body: { question_text: "Website link", question_type: url, is_required: false, display_order: 5 } }
+    - { key: counties, body: { question_text: "Counties of operation", question_type: checkbox, options: [Nairobi, Kiambu, Nakuru, Kisumu, Uasin Gishu, Meru, Machakos, Other], is_required: true, display_order: 6, use_in_match_score: true, match_points: 20, match_answers: { Nakuru: 5, Kiambu: 5, Meru: 5, "Uasin Gishu": 5 } } }
+    - { key: business_age, body: { question_text: "Business age (years)", question_type: number, is_required: true, display_order: 7, use_in_match_score: true, match_points: 20, match_answers: { min: 2, max: 10 } } }
+    - { key: registered, body: { question_text: "Is your business registered?", question_type: yes_no, is_required: true, display_order: 8, use_in_match_score: true, match_points: 10, match_answers: ["yes"] } }
+    - { key: certificate, body: { question_text: "Do you have a business registration certificate?", question_type: yes_no, is_required: true, display_order: 9, use_in_match_score: true, match_points: 10, match_answers: ["yes"] } }
+    - { key: certificate_file, body: { question_text: "Registration certificate (upload)", question_type: file_upload, options: ["max_files:1"], is_required: false, display_order: 10 } }
+    - { key: value_chain, body: { question_text: "Primary value chain", question_type: dropdown, options: [Horticulture, Dairy, Poultry, Grains and cereals, Aquaculture, Agritech, Agro-processing], is_required: true, display_order: 11, use_in_match_score: true, match_points: 20, match_answers: { Horticulture: 20, Dairy: 20, "Grains and cereals": 20, Agritech: 20 } } }
+    - { key: employees, body: { question_text: "Employees", question_type: number, is_required: true, display_order: 12, use_in_match_score: true, match_points: 10, match_answers: { min: 3, max: 50 } } }
+    - { key: smallholders, body: { question_text: "Do you serve smallholder farmers?", question_type: yes_no, is_required: true, display_order: 13, use_in_match_score: true, match_points: 10, match_answers: ["yes"] } }
+  r2_questions:
+    - { key: Q-R2-01, body: { question_text: "Explain your revenue model and unit economics.", question_type: paragraph, is_required: true, display_order: 1 } }
+    - { key: Q-R2-02, body: { question_text: "How ready are you to scale? (1-5)", question_type: linear_scale, options: { min: 1, max: 5 }, is_required: true, display_order: 2 } }
+    - { key: Q-R2-03, body: { question_text: "Who is your main customer?", question_type: multiple_choice, options: [Smallholder farmers, Agro-dealers, Cooperatives, Retailers and consumers, Institutions], is_required: true, display_order: 3 } }
+    - { key: Q-R2-04, body: { question_text: "How will you use KES 1,000,000?", question_type: paragraph, is_required: true, display_order: 4 } }
+    - { key: Q-R2-05, body: { question_text: "When do you expect to break even?", question_type: date, is_required: false, display_order: 5 } }
+  # A.1 reviewers on R2. The design pays every reviewer 100 USD; the code forces internal fees to 0 (F-210).
+  reviewers:
+    - { key: rev_a, body: { order_type: round_review, reviewer_type: internal, max_apps_assigned: 3, expertise_tags: [agriculture, finance], reviewer_fee: 100, fee_currency: usd, reviewer_payment_basis: flat_round_fee, minimum_apps_to_get_paid: 1 } }
+    - { key: rev_b, body: { order_type: round_review, reviewer_type: internal, max_apps_assigned: 3, expertise_tags: [agritech, operations], reviewer_fee: 100, fee_currency: usd, reviewer_payment_basis: flat_round_fee, minimum_apps_to_get_paid: 1 } }
+    - { key: rev_c, body: { order_type: round_review, reviewer_type: external, max_apps_assigned: 2, expertise_tags: [aquaculture, impact], reviewer_fee: 100, fee_currency: usd, reviewer_payment_basis: flat_round_fee, minimum_apps_to_get_paid: 1 } }
+  wallet: { org_deposit: 1000000, transfer: 1000000, failed_deposit: 2500, direct_deposit: 1000 }

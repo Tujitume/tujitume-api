@@ -1,0 +1,383 @@
+stage: S13V
+title: "Assignment variants: manual (FLOW-MAN) and round-robin (FLOW-RR)"
+summary: >
+  Two small one-round programs, Round 1 only, D+272 to D+276. FLOW-MAN: internal coaches A (60%) and B (40%) accept,
+  nothing is dealt automatically, and the PO assigns 4 applications to A and 3 to B. FLOW-RR: B accepts first and
+  takes the two waiting applications, A accepts second and gets none, then the two new applications go to A, the
+  least-loaded coach. Scoring and finalize do not depend on the assignment method, so they are not repeated here.
+
+steps:
+  # ── FLOW-MAN: manual assignment ───────────────────────────────────────────────────────────────────────────────
+  - id: S13.8a
+    title: "FLOW-MAN: the PO creates the manual-assignment program"
+    finding: F-201
+    actor: po
+    at: "D+272 09:00"
+    request:
+      method: POST
+      uri: /api/v1/programs/create-program
+      json: { $merge: ["{{data:program_payloads.create}}", { program_title: "{{data:program.titles.manual}}", program_industry_id: "{{ref:industry.id}}", application_start_date: "{{D+273}}", application_deadline: "{{D+274}}", review_method: manual, match_score_limit: null }] }
+    expect:
+      status: 201
+    capture:
+      man.program.id: data.program.id
+      man.round.R1.id: data.firstRound.id
+    ui: "Programs › New program"
+
+  - id: S13.8b
+    title: "FLOW-MAN Round 1: internal coaches, manual assignment"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/rounds/{{ref:man.round.R1.id}}"
+      json: { $merge: ["{{data:program_payloads.r1}}", { open_date: "{{D+273}}", close_date: "{{D+274}}", review_period_end: "{{D+275}}", announcement_date: "{{D+276}}", assignment_type: internal, assignment_method: manual }] }
+    expect:
+      status: 200
+      db:
+        - { table: program_rounds, where: { id: "{{ref:man.round.R1.id}}" }, has: { assignment_type: internal, assignment_method: manual } }
+    capture:
+      man.question.R1.KO-1.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:man.round.R1.id}}", question_text: "Is your business registered in Kenya?" }, column: id } }
+      man.question.R1.KO-2.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:man.round.R1.id}}", question_text: "Has your business been operating for at least 12 months?" }, column: id } }
+
+  - id: S13.8c
+    title: "FLOW-MAN Round 1 question {{item.key}}"
+    each: data:program_payloads.r1_questions
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:man.round.R1.id}}/questions", json: "{{item.body}}" }
+    expect:
+      status: 201
+    capture:
+      "man.question.R1.{{item.key}}.id": data.id
+
+  - id: S13.8d
+    title: "FLOW-MAN: the PO adds {{item.key}} with {{item.pct}}% of the applications"
+    each: [{ key: rev_a, n: 0, pct: 60, max: 4 }, { key: rev_b, n: 1, pct: 40, max: 3 }]
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:man.round.R1.id}}/reviewers"
+      json: { $merge: ["{{data:program_payloads.reviewers.[item.n].body}}", { user_id: "{{actor:[item.key].id}}", assigned_percentage: "{{item.pct}}", max_apps_assigned: "{{item.max}}" }] }
+    expect:
+      status: 201
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:man.round.R1.id}}", user_id: "{{actor:[item.key].id}}" }, has: { acceptance_status: pending, assigned_percentage: "{{item.pct}}" } }
+    ui: "Program › Round 1 › Reviewers › Assign (percentage)"
+
+  - id: S13.8e
+    title: "FLOW-MAN: the PO confirms configuration step {{item.value}}"
+    each: [setup, questions, reviewers, scoring, notifications]
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:man.round.R1.id}}/configuration-steps", json: { step: "{{item.value}}" } }
+    expect:
+      status: 200
+
+  - id: S13.8f
+    title: "FLOW-MAN: the PO publishes Round 1 (opens D+273)"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:man.round.R1.id}}/publish" }
+    expect:
+      status: 200
+      db:
+        - { table: program_rounds, where: { id: "{{ref:man.round.R1.id}}" }, has: { status: published } }
+
+  - id: S13.8g
+    title: "FLOW-MAN: {{item.key}} applies; manual mode deals nothing automatically"
+    each: data:applicants
+    where: { r1: accepted }
+    at: "D+273 10:00"
+    actor: "{{item.account}}"
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:man.program.id}}/applications"
+      multipart:
+        startup_name: "{{item.business}}"
+        contact_person_name: "{{data:accounts.[item.account].first_name}} {{data:accounts.[item.account].last_name}}"
+        contact_person_email: "{{data:accounts.[item.account].email}}"
+        sector: "{{item.value_chain}}"
+        stage: "{{data:answers.template.R1.Q-R1-02}}"
+        total_amount_requested: "{{item.requested}}"
+        round_answers:
+          - { question_id: "{{ref:man.question.R1.Q-R1-01.id}}", response: "{{data:answers.template.R1.Q-R1-01}}" }
+          - { question_id: "{{ref:man.question.R1.Q-R1-02.id}}", response: "{{data:answers.template.R1.Q-R1-02}}" }
+          - { question_id: "{{ref:man.question.R1.Q-R1-03.id}}", response: "{{data:answers.template.R1.Q-R1-03|json}}" }
+          - { question_id: "{{ref:man.question.R1.Q-R1-04.id}}", response: "{{data:answers.template.R1.Q-R1-04}}" }
+          - { question_id: "{{ref:man.question.R1.counties.id}}", response: "{{item.counties|json}}" }
+          - { question_id: "{{ref:man.question.R1.business_age.id}}", response: "{{item.business_age}}" }
+          - { question_id: "{{ref:man.question.R1.registered.id}}", response: "{{item.registered|yesno}}" }
+          - { question_id: "{{ref:man.question.R1.certificate.id}}", response: "{{item.certificate|yesno}}" }
+          - { question_id: "{{ref:man.question.R1.value_chain.id}}", response: "{{item.value_chain}}" }
+          - { question_id: "{{ref:man.question.R1.employees.id}}", response: "{{item.employees}}" }
+          - { question_id: "{{ref:man.question.R1.smallholders.id}}", response: "{{item.smallholders|yesno}}" }
+          - { question_id: "{{ref:man.question.R1.KO-1.id}}", response: "{{item.knockout_registered}}" }
+          - { question_id: "{{ref:man.question.R1.KO-2.id}}", response: "Yes" }
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_[item.key]}}" }
+    expect:
+      status: 201
+    capture:
+      "man.app.{{item.key}}.id": data.id
+
+  - id: S13.8h
+    title: "FLOW-MAN: seven applications in Round 1, none assigned"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:man.program.id}}", current_round_id: "{{ref:man.round.R1.id}}" }, count: 7 }
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:man.round.R1.id}}" }, count: 0 }
+
+  - id: NEG-28a
+    title: "NEG-28: the PO cannot assign applications to a coach who has not accepted yet (422)"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:man.round.R1.id}}/reviewers/{{actor:rev_a.id}}/assign-applications", json: { application_ids: ["{{ref:man.app.APP-001.id}}"] } }
+    expect:
+      status: 422
+      json:
+        message: { contains: "must accept the request" }
+      db:
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:man.round.R1.id}}" }, count: 0 }
+
+  - id: S13.8i
+    title: "FLOW-MAN: {{item.key}} accepts (queue {{item.queue}}); manual mode still deals nothing"
+    each: [{ key: rev_a, queue: 1 }, { key: rev_b, queue: 2 }]
+    actor: "{{item.key}}"
+    at: "D+273 12:00"
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:man.round.R1.id}}/reviewers/accept" }
+    expect:
+      status: 200
+      json:
+        data.queue_position: "{{item.queue}}"
+      db:
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:man.round.R1.id}}" }, count: 0 }
+    ui: "Reviewer › Requests › Accept"
+
+  - id: NEG-28b
+    title: "NEG-28: an application of another program cannot be assigned in this round (422)"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:man.round.R1.id}}/reviewers/{{actor:rev_a.id}}/assign-applications", json: { application_ids: ["{{ref:aio.app.APP-001.id}}"] } }
+    expect:
+      status: 422
+      json:
+        message: { contains: "must belong to this round" }
+
+  - id: S13.8j
+    title: "FLOW-MAN: one call that splits the applications by the 60/40 percentages"
+    status: NOT-APPLICABLE
+    reason: >
+      No such call: assign-applications takes one coach and the PO's own list of applications
+      (RoundReviewerController.php:398). The percentages are only checked to add up to 100 or less (:1029-1034).
+      The split is done below with two calls (F-1304).
+
+  - id: S13.8k
+    title: "FLOW-MAN: the PO assigns APP-001 to APP-004 to A (60% of 7 = 4)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:man.round.R1.id}}/reviewers/{{actor:rev_a.id}}/assign-applications"
+      json: { application_ids: ["{{ref:man.app.APP-001.id}}", "{{ref:man.app.APP-002.id}}", "{{ref:man.app.APP-003.id}}", "{{ref:man.app.APP-004.id}}"] }
+    expect:
+      status: 200
+      json:
+        data.assigned: 4
+      db:
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:man.round.R1.id}}", reviewer_id: "{{actor:rev_a.id}}" }, count: 4 }
+      mail:
+        - { to: "{{actor:rev_a.email}}", count: 1 }
+    ui: "Program › Round 1 › Applications › Assign to Business Coach"
+
+  - id: S13.8k2
+    title: "FLOW-MAN: the PO assigns APP-005 to APP-007 to B (40% of 7 = 3)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:man.round.R1.id}}/reviewers/{{actor:rev_b.id}}/assign-applications"
+      json: { application_ids: ["{{ref:man.app.APP-005.id}}", "{{ref:man.app.APP-006.id}}", "{{ref:man.app.APP-007.id}}"] }
+    expect:
+      status: 200
+      json:
+        data.assigned: 3
+      db:
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:man.round.R1.id}}", reviewer_id: "{{actor:rev_b.id}}" }, count: 3 }
+      mail:
+        - { to: "{{actor:rev_b.email}}", count: 1 }
+
+  - id: S13.8l
+    title: "FLOW-MAN: A has 4 and B has 3; every application has one coach and is marked assigned"
+    do: assert
+    expect:
+      db:
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:man.round.R1.id}}", reviewer_id: "{{actor:rev_a.id}}" }, count: 4 }
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:man.round.R1.id}}", reviewer_id: "{{actor:rev_b.id}}" }, count: 3 }
+        - { table: program_applications, where: { id: "{{ref:man.app.APP-001.id}}" }, has: { round_status: assigned, assigned_reviewer_id: "{{actor:rev_a.id}}" } }
+        - { table: program_applications, where: { id: "{{ref:man.app.APP-007.id}}" }, has: { round_status: assigned, assigned_reviewer_id: "{{actor:rev_b.id}}" } }
+        - { table: program_applications, where: { program_id: "{{ref:man.program.id}}", round_status: assigned }, count: 7 }
+
+  - id: S13.8m
+    title: "FLOW-MAN: finalize results match S6.1 with the same human scores"
+    status: NOT-APPLICABLE
+    reason: >
+      Scoring and finalize never read the assignment method (it is used only in RoundReviewerController and the
+      new-application routing, ProgramApplicationController.php:1049); S5/S6 already cover them with human scores.
+
+  # ── FLOW-RR: round-robin ──────────────────────────────────────────────────────────────────────────────────────
+  - id: S13.9a
+    title: "FLOW-RR: the PO creates the round-robin program"
+    finding: F-201
+    actor: po
+    at: "D+272 11:00"
+    request:
+      method: POST
+      uri: /api/v1/programs/create-program
+      json: { $merge: ["{{data:program_payloads.create}}", { program_title: "{{data:program.titles.round_robin}}", program_industry_id: "{{ref:industry.id}}", application_start_date: "{{D+273}}", application_deadline: "{{D+274}}", review_method: manual, match_score_limit: null }] }
+    expect:
+      status: 201
+    capture:
+      rr.program.id: data.program.id
+      rr.round.R1.id: data.firstRound.id
+
+  - id: S13.9b
+    title: "FLOW-RR Round 1: internal coaches, round-robin"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/rounds/{{ref:rr.round.R1.id}}"
+      json: { $merge: ["{{data:program_payloads.r1}}", { open_date: "{{D+273}}", close_date: "{{D+274}}", review_period_end: "{{D+275}}", announcement_date: "{{D+276}}", assignment_type: internal, assignment_method: round_robin }] }
+    expect:
+      status: 200
+      db:
+        - { table: program_rounds, where: { id: "{{ref:rr.round.R1.id}}" }, has: { assignment_type: internal, assignment_method: round_robin } }
+    capture:
+      rr.question.R1.KO-1.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:rr.round.R1.id}}", question_text: "Is your business registered in Kenya?" }, column: id } }
+      rr.question.R1.KO-2.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:rr.round.R1.id}}", question_text: "Has your business been operating for at least 12 months?" }, column: id } }
+
+  - id: S13.9c
+    title: "FLOW-RR Round 1 question {{item.key}}"
+    each: data:program_payloads.r1_questions
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:rr.round.R1.id}}/questions", json: "{{item.body}}" }
+    expect:
+      status: 201
+    capture:
+      "rr.question.R1.{{item.key}}.id": data.id
+
+  - id: S13.9d
+    title: "FLOW-RR: the PO adds {{item.key}}"
+    each: [{ key: rev_a, n: 0 }, { key: rev_b, n: 1 }]
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:rr.round.R1.id}}/reviewers"
+      json: { $merge: ["{{data:program_payloads.reviewers.[item.n].body}}", { user_id: "{{actor:[item.key].id}}" }] }
+    expect:
+      status: 201
+
+  - id: S13.9e
+    title: "FLOW-RR: the PO confirms configuration step {{item.value}}"
+    each: [setup, questions, reviewers, scoring, notifications]
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:rr.round.R1.id}}/configuration-steps", json: { step: "{{item.value}}" } }
+    expect:
+      status: 200
+
+  - id: S13.9f
+    title: "FLOW-RR: the PO publishes Round 1"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:rr.round.R1.id}}/publish" }
+    expect:
+      status: 200
+
+  - id: S13.9g
+    title: "FLOW-RR: {{item.key}} applies before any coach has accepted: it waits, unassigned"
+    each: data:applicants
+    where: { key: { in: [APP-001, APP-002] } }
+    at: "D+273 10:00"
+    actor: "{{item.account}}"
+    request: &rr_apply
+      method: POST
+      uri: "/api/v1/programs/{{ref:rr.program.id}}/applications"
+      multipart:
+        startup_name: "{{item.business}}"
+        contact_person_name: "{{data:accounts.[item.account].first_name}} {{data:accounts.[item.account].last_name}}"
+        contact_person_email: "{{data:accounts.[item.account].email}}"
+        sector: "{{item.value_chain}}"
+        stage: "{{data:answers.template.R1.Q-R1-02}}"
+        total_amount_requested: "{{item.requested}}"
+        round_answers:
+          - { question_id: "{{ref:rr.question.R1.Q-R1-01.id}}", response: "{{data:answers.template.R1.Q-R1-01}}" }
+          - { question_id: "{{ref:rr.question.R1.Q-R1-02.id}}", response: "{{data:answers.template.R1.Q-R1-02}}" }
+          - { question_id: "{{ref:rr.question.R1.Q-R1-03.id}}", response: "{{data:answers.template.R1.Q-R1-03|json}}" }
+          - { question_id: "{{ref:rr.question.R1.Q-R1-04.id}}", response: "{{data:answers.template.R1.Q-R1-04}}" }
+          - { question_id: "{{ref:rr.question.R1.counties.id}}", response: "{{item.counties|json}}" }
+          - { question_id: "{{ref:rr.question.R1.business_age.id}}", response: "{{item.business_age}}" }
+          - { question_id: "{{ref:rr.question.R1.registered.id}}", response: "{{item.registered|yesno}}" }
+          - { question_id: "{{ref:rr.question.R1.certificate.id}}", response: "{{item.certificate|yesno}}" }
+          - { question_id: "{{ref:rr.question.R1.value_chain.id}}", response: "{{item.value_chain}}" }
+          - { question_id: "{{ref:rr.question.R1.employees.id}}", response: "{{item.employees}}" }
+          - { question_id: "{{ref:rr.question.R1.smallholders.id}}", response: "{{item.smallholders|yesno}}" }
+          - { question_id: "{{ref:rr.question.R1.KO-1.id}}", response: "{{item.knockout_registered}}" }
+          - { question_id: "{{ref:rr.question.R1.KO-2.id}}", response: "Yes" }
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_[item.key]}}" }
+    expect:
+      status: 201
+      db:
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:rr.round.R1.id}}" }, count: 0 }
+    capture:
+      "rr.app.{{item.key}}.id": data.id
+
+  - id: S13.9h
+    title: "FLOW-RR: B accepts first (queue 1) and takes both waiting applications"
+    actor: rev_b
+    at: "D+273 11:00"
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:rr.round.R1.id}}/reviewers/accept" }
+    expect:
+      status: 200
+      json:
+        data.queue_position: 1
+      db:
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:rr.round.R1.id}}", reviewer_id: "{{actor:rev_b.id}}" }, count: 2 }
+        - { table: program_applications, where: { id: "{{ref:rr.app.APP-001.id}}" }, has: { assigned_reviewer_id: "{{actor:rev_b.id}}" } }
+    ui: "Reviewer › Requests › Accept"
+
+  - id: S13.9i
+    title: "FLOW-RR: A accepts second (queue 2); nothing is waiting, so A gets none (no re-deal)"
+    actor: rev_a
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:rr.round.R1.id}}/reviewers/accept" }
+    expect:
+      status: 200
+      json:
+        data.queue_position: 2
+      db:
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:rr.round.R1.id}}", reviewer_id: "{{actor:rev_a.id}}" }, count: 0 }
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:rr.round.R1.id}}", reviewer_id: "{{actor:rev_b.id}}" }, count: 2 }
+
+  - id: NEG-28c
+    title: "NEG-28: the manual assign call is refused in a round-robin round (422)"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:rr.round.R1.id}}/reviewers/{{actor:rev_a.id}}/assign-applications", json: { application_ids: ["{{ref:rr.app.APP-001.id}}"] } }
+    expect:
+      status: 422
+      json:
+        message: { contains: "only available in manual assignment method" }
+
+  - id: S13.9j
+    title: "FLOW-RR: {{item.key}} applies after both accepted: it goes to the least-loaded coach, A"
+    each: data:applicants
+    where: { key: { in: [APP-003, APP-004] } }
+    at: "D+273 13:00"
+    actor: "{{item.account}}"
+    request: *rr_apply
+    expect:
+      status: 201
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:rr.program.id}}", startup_name: "{{item.business}}" }, has: { assigned_reviewer_id: "{{actor:rev_a.id}}" } }
+    capture:
+      "rr.app.{{item.key}}.id": data.id
+
+  - id: S13.9k
+    title: "FLOW-RR: final split A 2, B 2; each application has exactly one coach"
+    do: assert
+    expect:
+      db:
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:rr.round.R1.id}}", reviewer_id: "{{actor:rev_a.id}}" }, count: 2 }
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:rr.round.R1.id}}", reviewer_id: "{{actor:rev_b.id}}" }, count: 2 }
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:rr.round.R1.id}}" }, count: 4 }

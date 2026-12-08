@@ -66,3 +66,28 @@ it('refuses unsigned callbacks and non-admin payers', function () {
     \App\Models\Auth\OrganizationUserRole::create(['organization_id' => $this->organization->id, 'user_id' => $viewer->id, 'role_id' => 10003, 'status' => 'active']);
     $this->actingAs($viewer, 'sanctum')->postJson('/api/v1/commercial/org/payments/mpesa/initiate', ['invoice_id' => $this->invoice->id, 'phone' => '0712345678'])->assertForbidden();
 });
+
+it('refuses the LIPR sandbox when live payments are required, so nothing is approved without a real prompt', function () {
+    config(['services.lipr.base_path' => 'https://api.sandbox.lipr.io', 'commercial.mpesa.allow_sandbox' => false]);
+    $this->actingAsOrgOwner()->postJson('/api/v1/commercial/org/payments/mpesa/initiate', ['invoice_id' => $this->invoice->id, 'phone' => '0712345678'])
+        ->assertStatus(502)->assertJsonPath('errors.code', 'mpesa_unavailable');
+    Http::assertNothingSent();
+    expect(Payment::count())->toBe(0);
+});
+
+it('waits while the prompt is open, and ends the payment when it times out or is cancelled on the phone', function () {
+    $this->actingAsOrgOwner()->postJson('/api/v1/commercial/org/payments/mpesa/initiate', ['invoice_id' => $this->invoice->id, 'phone' => '0712345678'])->assertCreated();
+    Http::assertSent(fn ($r) => str_ends_with($r->url(), '/mobile-money/stk') && str_contains($r['timeoutUrl'], '/lipr-callback/commercial?sig='));
+
+    cmMpesaCallback('REF-123', 'Pending', 0)->assertOk();
+    expect(Payment::first()->status)->toBe('pending');
+    cmMpesaCallback('REF-123', 'Timeout', 0)->assertOk();
+    expect(Payment::first()->status)->toBe('failed')->and(Payment::first()->failure_reason)->toBe('The M-Pesa prompt was not answered in time.')
+        ->and($this->invoice->fresh()->status)->toBe('issued');
+
+    // a new try, cancelled on the phone
+    Payment::query()->update(['created_at' => now()->subMinutes(3), 'reference' => 'REF-OLD']);
+    $this->actingAsOrgOwner()->postJson('/api/v1/commercial/org/payments/mpesa/initiate', ['invoice_id' => $this->invoice->id, 'phone' => '0712345678'])->assertCreated();
+    cmMpesaCallback('REF-123', 'Cancelled', 0)->assertOk();
+    expect(Payment::latest('id')->first()->failure_reason)->toBe('The payment was cancelled on the phone.');
+});

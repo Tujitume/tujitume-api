@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Program flow suite (tests/Feature/ProgramFlow): the whole program lifecycle through the real API, driven by
+  tests/Flow/spec. Separate from phpunit.xml so the normal `php artisan test` (and CI) never runs it.
+  Run:  php artisan test -c phpunit.flow.xml        (about 3-6 minutes; one full flow, then per-stage results)
+  Own SQLite file, own state folders and own LIPR stub port, so it never touches the QA sandbox (database/flow.sqlite).
+  APP_ENV=flow (not testing) on purpose: the app then behaves exactly as under flow:run (CSRF on the staff login form,
+  no unit-test shortcuts). Values not set here come from .env.flow.
+-->
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+>
+    <testsuites>
+        <testsuite name="Flow">
+            <directory>tests/Feature/ProgramFlow</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <ini name="memory_limit" value="1G"/>
+        <env name="APP_ENV" value="flow" force="true"/>
+        <env name="APP_KEY" value="base64:hXyzuGebnHAVMs+36wutVBOWAaENNuR8sylJu2Y871Q=" force="true"/>
+        <env name="APP_URL" value="http://127.0.0.1:8001" force="true"/>
+        <env name="API_URL" value="http://127.0.0.1:8001/api" force="true"/>
+        <env name="FRONTEND_URL" value="http://localhost:5173" force="true"/>
+        <env name="BCRYPT_ROUNDS" value="4" force="true"/>
+        <env name="FLOW_TEST_MODE" value="true" force="true"/>
+        <env name="FLOW_STATE_DIR" value="flow-pest" force="true"/>
+        <env name="FLOW_REPORTS_DIR" value="flow-reports/pest" force="true"/>
+        <env name="FLOW_SNAPSHOTS_DIR" value="flow-snapshots-pest" force="true"/>
+        <env name="FLOW_FILES_DIR" value="app/flow-s3-pest" force="true"/>
+        <env name="FLOW_REFS_FILE" value="tests/Fixtures/.generated/refs-pest.json" force="true"/>
+        <env name="FLOW_LIPR_STUB_PORT" value="8788" force="true"/>
+        <env name="DB_CONNECTION" value="sqlite" force="true"/>
+        <env name="DB_DATABASE" value="database/flow_pest.sqlite" force="true"/>
+        <env name="DB_FOREIGN_KEYS" value="true" force="true"/>
+        <env name="CACHE_DRIVER" value="file" force="true"/>
+        <env name="SESSION_DRIVER" value="database" force="true"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="MAIL_MAILER" value="log" force="true"/>
+        <env name="BROADCAST_DRIVER" value="null" force="true"/>
+        <env name="FILESYSTEM_DISK" value="local" force="true"/>
+        <env name="SIGHTENGINE_ENABLED" value="false" force="true"/>
+        <env name="PULSE_ENABLED" value="false" force="true"/>
+        <env name="TELESCOPE_ENABLED" value="false" force="true"/>
+        <env name="LIPR_CALLBACK_SECRET" value="flow-callback-secret" force="true"/>
+        <env name="AI_REVIEW_ENABLED" value="true" force="true"/>
+        <env name="AI_REVIEW_PROVIDER" value="groq" force="true"/>
+        <env name="AI_REVIEW_FALLBACKS" value="" force="true"/>
+        <env name="AI_REVIEW_EXTERNAL_CALLS_DISABLED" value="false" force="true"/>
+        <env name="GROQ_API_KEY" value="flow-fake-key" force="true"/>
+        <env name="COMMERCIAL_ENABLED" value="true" force="true"/>
+        <env name="COMMERCIAL_METERING" value="true" force="true"/>
+        <env name="COMMERCIAL_ENFORCEMENT" value="enforce" force="true"/>
+        <env name="COMMERCIAL_CAPTCHA" value="none" force="true"/>
+        <env name="COMMERCIAL_STAFF_EMAILS" value="admin1@flow.test,admin2@flow.test" force="true"/>
+        <env name="PROGRAM_IMPORTS_ENABLED" value="false" force="true"/>
+    </php>
+</phpunit>

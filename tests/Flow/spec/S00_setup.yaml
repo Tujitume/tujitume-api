@@ -1,0 +1,37 @@
+stage: S0
+title: Sandbox setup
+summary: >
+  Platform staff accounts (there is no API to create them) and the generated document fixtures. The database is fresh
+  (reference data only: roles, user types, industries, settings); the clock is at D-8.
+
+steps:
+  - id: S0.1
+    title: Document fixtures exist (pitch decks, business plans, MPRV and M&E files)
+    do: php
+    call: Tests\Flow\Hooks\Setup::files
+    expect:
+      out:
+        dir: { exists: true }
+
+  - id: S0.2
+    title: Platform staff admin1 (prepares) and admin2 (approves) exist with commercial permissions
+    do: php
+    call: Tests\Flow\Hooks\Setup::staff
+    expect:
+      out:
+        admin1.permissions: [manage, finance]
+        admin2.permissions: [approve, manage]
+      db:
+        - { table: admins, where: { email: admin1@flow.test }, count: 1 }
+        - { table: admins, where: { email: admin2@flow.test }, count: 1 }
+
+  - id: S0.3
+    title: admin1 signs in to the staff console through the real login form
+    actor: admin1
+    request: { method: GET, uri: /api/v1/commercial/admin/me }
+    expect:
+      status: 200
+      json:
+        data.email: admin1@flow.test
+        data.permissions: { contains: manage }
+        data.flags.enforcement: enforce

@@ -173,3 +173,23 @@ it('stops AI when the first invoice is not paid within 7 days', function () {
     $this->travel(1)->days();
     expect($this->gate->authorize($this->org, 'application_review', 1, ['reference_key' => 'd8'])->reason)->toBe('invoice_overdue');
 });
+
+it('gives no credits until the first invoice is paid when the customer chose to pay first, then all of them', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $c = $this->activeContract(['control_mode' => 'capped_payg', 'monthly_cap_minor' => 50000, 'signed_meta' => ['first_payment' => 'pay_now']], false);
+    $invoice = app(\App\Modules\Commercial\Billing\InvoiceBuilder::class)->first($c);
+    $allotments = app(\App\Modules\Commercial\Credits\AllotmentService::class);
+    $ledger = app(CreditLedger::class);
+    expect($c->startsWithTrial())->toBeFalse()->and($allotments->allotIncluded($c))->toBeNull()->and($ledger->balance($c)->available)->toBe('0.0000');
+
+    // nothing to use yet, even with pay as you go; the customer is told to pay, not that credits ran out
+    expect($this->gate->authorize($this->org, 'application_review', 1)->reason)->toBe('credits_exhausted')
+        ->and($this->gate->pauseState($this->org)['message'])->toBe(CreditGate::PAY_FIRST)
+        ->and($this->gate->aiChoiceBlocked($this->org))->toContain('first invoice is paid');
+
+    // paid: the whole period's credits
+    app(\App\Modules\Commercial\Billing\PaymentRecorder::class)->recordManual($invoice->fresh(), (int) $invoice->total_minor, 'bank', 'TX', 1);
+    expect($ledger->balance($c)->available)->toBe('200.0000')
+        ->and($this->gate->authorize($this->org, 'application_review', 1)->allowed())->toBeTrue()
+        ->and($this->gate->aiChoiceBlocked($this->org))->toBeNull()->and($ledger->reconcile())->toBe([]);
+});

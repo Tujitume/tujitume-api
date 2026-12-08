@@ -24,10 +24,13 @@ use App\Modules\Commercial\Support\OrgAccess;
  *       auto_recharge   not offered (no stored payment method); behaves as hard_stop
  *   overdue invoice (not a bundle) → paused until it is paid, whatever the control and the credits left
  *   first invoice not paid yet → only the starter credits; when they run out, paused whatever the control
+ *       (the customer chose to pay first: no starter credits, paused until it is paid)
  *   no active contract → Q-UNCONTRACTED: allow, meter in shadow
  */
 class CreditGate
 {
+    public const PAY_FIRST = 'Your AI credits are added when the first invoice is paid. Pay it under Billing & AI usage → Invoices.';
+
     public function __construct(
         private CreditLedger $ledger = new CreditLedger(),
         private RateCards $rateCards = new RateCards(),
@@ -72,8 +75,9 @@ class CreditGate
     private function exhausted(Contract $contract, PricingPolicy $policy, Credits $credits, string $key): GateDecision
     {
         // Before the first invoice is paid only the starter credits can be used, whatever the control
+        // (a customer who chose to pay first has no credits yet: nothing ran out, so no email)
         if ($contract->awaitsFirstPayment()) {
-            $this->notifyOnce($contract, 'exhausted', 'commercial.credits_exhausted', ['behaviour' => 'AI actions are paused until the first invoice is paid. Paying it adds the rest of your credits.']);
+            if ($contract->startsWithTrial()) $this->notifyOnce($contract, 'exhausted', 'commercial.credits_exhausted', ['behaviour' => 'AI actions are paused until the first invoice is paid. Paying it adds the rest of your credits.']);
 
             return GateDecision::pause('credits_exhausted', $contract->id);
         }
@@ -127,6 +131,14 @@ class CreditGate
         }
     }
 
+    /** Why a round cannot be switched to AI review now (no credits to run it), or null when it can. */
+    public function aiChoiceBlocked(int $organizationId): ?string
+    {
+        $state = $this->pauseState($organizationId);
+
+        return $state['paused'] ? 'AI review needs AI credits, and none are available now. '.$state['message'].' Choose Manual review, or add credits first.' : null;
+    }
+
     /** Is AI paused for this organization right now (for banners and resume checks)? */
     public function pauseState(?int $organizationId): array
     {
@@ -150,7 +162,7 @@ class CreditGate
         if ($contract->awaitsFirstPayment()) {
             $d = GateDecision::pause('credits_exhausted');
 
-            return ['paused' => true, 'reason' => $d->reason, 'message' => $d->message()];
+            return ['paused' => true, 'reason' => $d->reason, 'message' => $contract->startsWithTrial() ? $d->message() : self::PAY_FIRST];
         }
         if ($contract->control_mode === 'capped_payg' && $contract->monthly_cap_minor) {
             $policy = PricingPolicy::forContract($contract);

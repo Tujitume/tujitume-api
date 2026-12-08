@@ -1,0 +1,196 @@
+stage: S8
+title: "Escrow funding and MPRV verification"
+summary: >
+  D+140: the applicant submits M1's MPRV (quotation and supplier invoice, A.9) and the PO approves it, which opens
+  M1's funds. The PO then funds APP-001's escrow by M-Pesa STK (a failed attempt first, then success and a duplicate
+  callback); the escrow amount is checked against the plan (E-5). M3's early MPRV (NEG-19a) is approved; the M2 MPRV
+  cycle of S8.4 is checked against the code's milestone sequence. NEG-19 covers the applicant approving and approving
+  twice.
+
+steps:
+  # ── S8.2 / S8.3 MPRV for M1 ─────────────────────────────────────────────────────────────────────────────────
+  - id: S8.2
+    title: "The applicant submits M1's MPRV with the quotation and the supplier invoice; the team is told"
+    at: "D+140 09:00"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/verifications"
+      multipart:
+        verification_type: mprv
+        conflict_of_interest_confirmed: 1
+        funds_usage_confirmed: 1
+        additional_declarations: "{{data:verification.mprv_notes}}"
+        answers:
+          - { answer: "Quotation attached", file: "{{file:quotation}}" }
+          - { answer: "Invoice attached", file: "{{file:supplier-invoice}}" }
+    expect:
+      status: 201
+      json:
+        data.data.decision: pending
+        data.data.verification_type: mprv
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { status: submitted } }
+      mail:
+        - { to: po@hff.test }
+    capture:
+      ver.M1.mprv.id: data.data.id
+    ui: "Deal room › Milestone 1 › MPRV"
+
+  - id: S8.2b
+    title: "The PO sees the MPRV with both files"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/verifications" }
+    expect:
+      status: 200
+      json:
+        verifications: { count: 1 }
+        verifications.0.decision: pending
+      body_contains: [quotation, invoice]
+
+  - id: NEG-19b
+    title: "NEG-19: the applicant cannot approve their own MPRV (403)"
+    actor: applicant01
+    request: { method: PATCH, uri: "/api/v1/programs/verifications/{{ref:ver.M1.mprv.id}}/approve", json: {} }
+    expect:
+      status: 403
+
+  - id: S8.3
+    title: "The PO approves M1's MPRV: M1 approved for release; the applicant is told"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/verifications/{{ref:ver.M1.mprv.id}}/approve"
+      json: { decision_notes: "FLOW | quotes match the budget" }
+    expect:
+      status: 200
+      json:
+        message: { contains: "ready for disbursement" }
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { status: approved, fund_release_status: approved, approved_at: { exists: true } } }
+      mail:
+        - { to: applicant01@flow.test }
+    ui: "Deal room › Milestone 1 › MPRV › Approve"
+
+  - id: NEG-19c
+    title: "NEG-19: approving the same MPRV twice → 422"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/verifications/{{ref:ver.M1.mprv.id}}/approve", json: {} }
+    expect:
+      status: 422
+      json:
+        message: { contains: "already been approved" }
+
+  # ── S8.1 Escrow ────────────────────────────────────────────────────────────────────────────────────────────
+  - id: NEG-8.1a
+    title: "Escrow, failed STK (test number ...002): nothing is funded"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/lipr/initiate-payment
+      json: { amount: 950000, acc_number: "{{data:magic_phones.failed}}", purpose: program_disbursement_escrow, purpose_text: "FLOW | Escrow APP-001", listing_id: "{{ref:ms.APP-001.M1.id}}" }
+    expect:
+      status: 200
+    capture:
+      escrow.fail.ref: { lipr: last }
+
+  - id: NEG-8.1b
+    title: "M-Pesa reports the failure; the escrow stays unfunded"
+    do: lipr.callback
+    reference: "{{ref:escrow.fail.ref}}"
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { escrow_funded: 0 } }
+
+  - id: S8.1
+    title: "The PO funds APP-001's escrow by M-Pesa STK (success number)"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/lipr/initiate-payment
+      json: { amount: 950000, acc_number: "{{data:magic_phones.success}}", purpose: program_disbursement_escrow, purpose_text: "FLOW | Escrow APP-001", listing_id: "{{ref:ms.APP-001.M1.id}}" }
+    expect:
+      status: 200
+      db:
+        - { table: lipr_payments, where: { purpose: program_disbursement_escrow }, min_count: 1 }
+    capture:
+      escrow.ref: { lipr: last }
+    ui: "Deal room › Fund escrow"
+
+  - id: S8.1b
+    title: "M-Pesa confirms (sent twice): escrow funded with the whole plan, 950,000 (E-5); the PO is told once"
+    do: lipr.callback
+    reference: "{{ref:escrow.ref}}"
+    outcome: success
+    duplicate: true
+    expect:
+      out:
+        statuses: { each: { eq: 200 } }
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { escrow_funded: 1, escrow_amount: 950000, escrow_funded_reference: "{{ref:escrow.ref}}", escrow_funded_at: { exists: true } } }
+        - { table: lipr_payments, where: { reference_id: "{{ref:escrow.ref}}" }, count: 1 }
+      mail:
+        - { to: po@hff.test, count: 1 }
+
+  - id: S8.1c
+    title: "Polling the escrow payment: completed"
+    finding: F-802
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/lipr/disbursement-status
+      json: { milestone_id: "{{ref:ms.APP-001.M1.id}}", referenceId: "{{ref:escrow.ref}}" }
+    expect:
+      status: 200
+      json:
+        status: completed
+
+  - id: ISO-8.1
+    title: "ISO: OtherCorp's PO cannot start an escrow payment for HFF's milestone"
+    actor: po_other
+    request:
+      method: POST
+      uri: /api/v1/lipr/initiate-payment
+      json: { amount: 950000, acc_number: "{{data:magic_phones.success}}", purpose: program_disbursement_escrow, purpose_text: "FLOW | not mine", listing_id: "{{ref:ms.APP-001.M1.id}}" }
+    expect:
+      status: 403
+
+  # ── S8.4 The other MPRVs ───────────────────────────────────────────────────────────────────────────────────
+  - id: S8.4a
+    title: "The applicant submits M2's MPRV now (to be rejected once, then approved)"
+    finding: F-801
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/verifications"
+      multipart: { verification_type: mprv, conflict_of_interest_confirmed: 1, funds_usage_confirmed: 1, additional_declarations: "FLOW | M2 quotes", document: "{{file:supplier-invoice}}" }
+    expect:
+      status: 201
+
+  - id: S8.4b
+    title: "Today: M2's MPRV waits until M1 is finished"
+    do: assert
+    expect:
+      db:
+        - { table: milestone_verifications, where: { milestone_id: "{{ref:ms.APP-001.M2.id}}" }, count: 0 }
+    capture:
+      ver.M3.mprv.id: { db: { table: milestone_verifications, where: { milestone_id: "{{ref:ms.APP-001.M3.id}}", verification_type: mprv }, column: id } }
+
+  - id: S8.4c
+    title: "M3: the PO asks a project manager to audit the MPRV"
+    status: NOT-APPLICABLE
+    reason: "request-audit needs a project-manager account (user type 3); Appendix A.1 has none. M3's MPRV is approved directly (S8.4d)."
+
+  - id: S8.4d
+    title: "The PO approves M3's MPRV (sent early in NEG-19a); M3 stays locked until M1 and M2 are released"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/verifications/{{ref:ver.M3.mprv.id}}/approve"
+      json: { decision_notes: "FLOW | fine" }
+    expect:
+      status: 200
+      json:
+        message: { contains: "remains locked" }
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M3.id}}" }, has: { fund_release_status: locked, mprv_ready: 1 } }

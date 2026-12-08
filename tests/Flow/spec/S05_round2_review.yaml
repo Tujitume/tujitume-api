@@ -1,0 +1,747 @@
+stage: S5
+title: "Round 2 review: assignment, AI reports, credits, scoring, delivery"
+summary: >
+  D+71, right after the seven Round 2 submissions: the system should deal the applications to Business Coaches A, B
+  and C (load balanced, caps 3/3/2) and each application already has an AI-assisted report. The stage checks the
+  reports (findings, quotes, OCR note, no AI scores written), the AI credits used and the 70% alert, then the coach
+  view of a report (confirm, dismiss, override, own finding). From D+101 (Round 2 closed) the coaches start reviews
+  (NEG-13 wallet check), the negative scoring cases run (NEG-14), and the A.7 human scores are entered, with the PO
+  adding a second score on APP-001 and APP-002. Orders deliver automatically; the PO sends B's work back and B
+  delivers again.
+
+steps:
+  # ── S5.1 Assignment ──────────────────────────────────────────────────────────────────────────────────────────
+  - id: S5.0
+    title: Right after the Round 2 submissions, seven applications wait for review
+    at: "D+71 13:00"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { current_round_id: "{{ref:round.R2.id}}", round_status: submitted }, count: 7 }
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", acceptance_status: accepted }, count: 3 }
+
+  - id: S5.1
+    title: "System: the seven submitted applications are dealt to A, B and C (near-even 3/2/2, caps 3/3/2)"
+    finding: F-500
+    do: php
+    call: Tests\Flow\Hooks\ReviewSetup::split
+    args: { round_id: "{{ref:round.R2.id}}", actors: [rev_a, rev_b, rev_c] }
+    expect:
+      out:
+        total: 7
+        spread: { lte: 1 }
+        rev_a: { lte: 3 }
+        rev_b: { lte: 3 }
+        rev_c: { lte: 2 }
+    ui: "Program › Round 2 › Applications (Reviewer column)"
+
+  - id: S5.1w
+    title: "Workaround (F-500): A, B and C are put back to \"pending\" so they can accept again now that applications exist"
+    doc: Logged in docs/qa/DECISIONS.md. Distribution only runs inside accept; this is what a coach accepting late would see.
+    do: php
+    call: Tests\Flow\Hooks\ReviewSetup::reopenAcceptance
+    args: { round_id: "{{ref:round.R2.id}}", actors: [rev_a, rev_b, rev_c] }
+    expect:
+      out: { pivots: 3, orders: 3 }
+
+  - id: S5.1a
+    title: "{{item.key}} accepts Round 2 again (queue position {{item.queue}}); the applications are dealt"
+    each: [{ key: rev_a, queue: 1 }, { key: rev_b, queue: 2 }, { key: rev_c, queue: 3 }]
+    actor: "{{item.key}}"
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewers/accept" }
+    expect:
+      status: 200
+      json:
+        data.queue_position: "{{item.queue}}"
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:[item.key].id}}" }, has: { acceptance_status: accepted } }
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:round.R2.id}}", reviewer_id: "{{actor:[item.key].id}}" }, min_count: 1 }
+      mail:
+        - { to: "{{actor:[item.key].email}}", subject: "Applications Assigned for Review" }
+        - { to: po@hff.test, subject: "Business Coach Accepted Assignment" }
+    ui: "Reviewer › Requests › Accept"
+
+  - id: S5.1b
+    title: "The split is near-even (max difference 1) and within the caps 3/3/2"
+    finding: F-501
+    do: php
+    call: Tests\Flow\Hooks\ReviewSetup::split
+    args: { round_id: "{{ref:round.R2.id}}", actors: [rev_a, rev_b, rev_c] }
+    expect:
+      out:
+        total: 7
+        spread: { lte: 1 }
+        rev_a: { lte: 3 }
+        rev_b: { lte: 3 }
+        rev_c: { lte: 2 }
+    vars:
+      b_app: { out: apps.rev_b.0 }
+      c_app: { out: apps.rev_c.0 }
+    capture:
+      first.rev_a: { out: apps.rev_a.0 }
+      first.rev_b: { out: apps.rev_b.0 }
+      first.rev_c: { out: apps.rev_c.0 }
+
+  - id: S5.1c
+    title: "{{item.key}} has exactly one Business Coach, and it is on that coach's list"
+    each: data:scores.human
+    steps:
+      - id: one
+        do: php
+        call: Tests\Flow\Hooks\ReviewSetup::assignee
+        args: { round_id: "{{ref:round.R2.id}}", app_id: "{{ref:app.[item.key].id}}" }
+        expect:
+          out:
+            count: 1
+            actor: { in: [rev_a, rev_b, rev_c] }
+        capture:
+          "assignee.{{item.key}}": { out: actor }
+      - id: my-applications
+        actor: "{{ref:assignee.[item.key]}}"
+        request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/my-applications" }
+        expect:
+          status: 200
+          json:
+            data.*.application_id: { some: { eq: "{{ref:app.[item.key].id}}" } }
+        ui: "Reviewer › Round 2 › My applications"
+
+  # ── S5.2 AI reports ──────────────────────────────────────────────────────────────────────────────────────────
+  - id: S5.2
+    title: "{{item.key}}: the AI report is ready, AI-labelled, with the A.7 suggested total and cited findings"
+    each: data:scores.ai
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/ai-review" }
+    expect:
+      status: 200
+      json:
+        data.status: ready
+        data.origin: ai
+        data.mode: ai_assisted
+        data.suggested_total: "{{item.total}}"
+        data.suggested_scores: { count: 5 }
+        data.suggested_scores.*.origin: { each: { eq: ai } }
+        data.findings: { min_count: 1 }
+        data.findings.*.origin: { each: { eq: ai } }
+        data.findings.*.source.type: { each: { in: [document, answer] } }
+        data.missing_items: { min_count: 1 }
+        data.summary: { not_empty: true }
+    capture:
+      "ai_review.{{item.key}}.id": data.id
+    ui: "Application › AI report"
+
+  - id: S5.2b
+    title: All seven reports are ready; verified-quote ratio is at least 0.8 except APP-003
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/ai-reviews" }
+    expect:
+      status: 200
+      json:
+        data.review_method: ai_assisted
+        data.counts.ready: 7
+        data.applications: { count: 7 }
+        data.applications.*.status: { each: { eq: ready } }
+        data.applications[application_id={{ref:app.APP-001.id}}].verified_quote_ratio: { gte: 0.8 }
+        data.applications[application_id={{ref:app.APP-002.id}}].verified_quote_ratio: { gte: 0.8 }
+        data.applications[application_id={{ref:app.APP-004.id}}].verified_quote_ratio: { gte: 0.8 }
+        data.applications[application_id={{ref:app.APP-005.id}}].verified_quote_ratio: { gte: 0.8 }
+        data.applications[application_id={{ref:app.APP-006.id}}].verified_quote_ratio: { gte: 0.8 }
+        data.applications[application_id={{ref:app.APP-007.id}}].verified_quote_ratio: { gte: 0.8 }
+        data.applications[application_id={{ref:app.APP-003.id}}].verified_quote_ratio: { lt: 0.8 }
+    ui: "Program › Round 2 › AI review overview"
+
+  - id: S5.2c
+    title: "APP-003: the fabricated quote is flagged unverified and the plan/answer contradiction is reported"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.APP-003.id}}/ai-review" }
+    expect:
+      status: 200
+      json:
+        data.quality.verified_quote_ratio: 0.75
+        data.quality.cited_findings: 4
+        data.quality.verified_findings: 3
+      db:
+        - { table: application_ai_findings, where: { review_id: "{{ref:ai_review.APP-003.id}}", quote_verified: 0 }, count: 1 }
+        - { table: application_ai_findings, where: { review_id: "{{ref:ai_review.APP-003.id}}", polarity: inconsistency }, count: 1 }
+    capture:
+      finding.fabricated.id: { db: { table: application_ai_findings, where: { review_id: "{{ref:ai_review.APP-003.id}}", quote_verified: 0 }, column: id } }
+      finding.inconsistency.id: { db: { table: application_ai_findings, where: { review_id: "{{ref:ai_review.APP-003.id}}", polarity: inconsistency }, column: id } }
+      finding.inconsistency.body: { db: { table: application_ai_findings, where: { review_id: "{{ref:ai_review.APP-003.id}}", polarity: inconsistency }, column: body } }
+      finding.traction.id: { db: { table: application_ai_findings, where: { review_id: "{{ref:ai_review.APP-003.id}}", dimension: traction }, column: id } }
+
+  - id: S5.2d
+    title: "APP-005: the image-only business plan goes through OCR, or the report says OCR is not available"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.APP-005.id}}/ai-review" }
+    expect:
+      status: 200
+      json:
+        data.extraction_notes.documents[label=Business plan].status: { in: [ok, unreadable] }
+      body_contains: [OCR]
+
+  - id: S5.2e
+    title: "No AI score rows: in an AI-assisted round the AI only suggests (application_scores source=ai = 0)"
+    do: assert
+    expect:
+      db:
+        - { table: application_scores, where: { round_id: "{{ref:round.R2.id}}", source: ai }, count: 0 }
+        - { table: application_scores, where: { round_id: "{{ref:round.R2.id}}" }, count: 0 }
+
+  - id: S5.2f
+    title: Each coach is told once that their AI reports are ready
+    finding: F-502
+    do: assert
+    expect:
+      mail:
+        - { any: true, to: rev.a@hff.test, subject: "AI Review Reports Ready", count: 1 }
+        - { any: true, to: rev.b@hff.test, subject: "AI Review Reports Ready", count: 1 }
+        - { any: true, to: rev.c@flow.test, subject: "AI Review Reports Ready", count: 1 }
+
+  - id: S5.2g
+    title: "Today: the first report was sent to the PO at once; the hourly sweep sends the other six to the PO in one notice"
+    do: artisan
+    command: ai-reviews:sweep
+    expect:
+      out: { exit_code: 0 }
+      mail:
+        - { to: po@hff.test, subject: "AI Review Reports Ready", text: "6 AI report(s)", count: 1 }
+      no_mail_to: [rev.a@hff.test, rev.b@hff.test, rev.c@flow.test]
+
+  # ── S5.3 Credits ─────────────────────────────────────────────────────────────────────────────────────────────
+  - id: S5.3
+    title: "Credits: 20 per review + 2 per document page; reserve/release/consume in the ledger; class customer; 70% alert once, 85% not"
+    doc: >
+      A.2 rate card: 36 credits per application (20 + 8 pages x 2) = 252 with OCR. Without OCR tools APP-005's
+      image-only plan (5 pages) is not read, so it is not charged: 51 pages, 242 credits. Both pass the 70% alert
+      (210) and stay under 85% (255).
+    do: php
+    call: Tests\Flow\Hooks\ReviewSetup::credits
+    args: { program_id: "{{ref:program.id}}" }
+    expect:
+      out:
+        review_events: 7
+        review_credits: 140
+        pages: { in: [51, 56] }
+        two_credits_per_page: true
+        total_credits: { in: [242, 252] }
+        classes: [customer]
+        free_tier_all: true
+        raw_cost_micros: 0
+        ledger.reserve: 7
+        ledger.release: 7
+        alerts: [threshold_70]
+      mail:
+        - { any: true, to: po@hff.test, subject: "You have used 70% of your AI credits", count: 1 }
+        - { any: true, to: po@hff.test, subject: "85%", count: 0 }
+    ui: "Organization › AI credits"
+
+  - id: S5.3b
+    title: "The alerts are measured against this period's 300 credits, of which only the AI work above was used"
+    doc: >
+      Today the expired 75 starter credits count as used in a 375 total (F-108), so the 70% alert fires at 262.5
+      "used" and 85% at 318.75. It happens to fire at the 6th application here as well, but with OCR installed
+      (252 real) the period shows 327 of 375 = 87% and the 85% alert fires too early.
+    finding: F-108
+    do: php
+    call: Tests\Flow\Hooks\ReviewSetup::credits
+    args: { program_id: "{{ref:program.id}}" }
+    expect:
+      out:
+        period_total: 300
+        period_used: { in: [242, 252] }
+
+  # ── S5.4 The coach works the AI report (APP-003) ─────────────────────────────────────────────────────────────
+  - id: S5.4a
+    title: The coach opens APP-003's AI report; every finding is labelled AI and links its evidence
+    actor: "{{ref:assignee.APP-003}}"
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.APP-003.id}}/ai-review" }
+    expect:
+      status: 200
+      json:
+        data.origin: ai
+        data.provider: { not_empty: true }
+        data.prompt_version: { not_empty: true }
+        data.findings: { count: 4 }
+        data.findings.*.source.url: { each: { regex: '~signature=~' } }
+    capture:
+      evidence.url: data.findings.0.source.url
+    ui: "Application › AI report (AI badge, provenance, evidence links)"
+
+  - id: S5.4a2
+    title: The evidence link opens the cited document
+    actor: guest
+    request: { method: GET, uri: "{{ref:evidence.url}}" }
+    expect:
+      status: 200
+      headers: { content-type: { contains: pdf } }
+
+  - id: S5.4b
+    title: The coach confirms a finding
+    actor: "{{ref:assignee.APP-003}}"
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/ai-findings/{{ref:finding.traction.id}}"
+      json: { action: confirm }
+    expect:
+      status: 200
+      json:
+        data.status: confirmed
+        data.reviewed_by: { exists: true }
+
+  - id: S5.4c
+    title: The coach dismisses the fabricated (unverified) finding with a note
+    actor: "{{ref:assignee.APP-003}}"
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/ai-findings/{{ref:finding.fabricated.id}}"
+      json: { action: dismiss, reviewer_note: "FLOW | quote not found in the documents" }
+    expect:
+      status: 200
+      json:
+        data.status: dismissed
+        data.reviewer_note: "FLOW | quote not found in the documents"
+
+  - id: S5.4d
+    title: Overriding a finding without a new text and a note → 422
+    actor: "{{ref:assignee.APP-003}}"
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/ai-findings/{{ref:finding.inconsistency.id}}"
+      json: { action: override }
+    expect:
+      status: 422
+      json:
+        success: false
+        errors.body: { exists: true }
+        errors.reviewer_note: { exists: true }
+
+  - id: S5.4e
+    title: The coach overrides the inconsistency finding; the AI's original text is kept
+    actor: "{{ref:assignee.APP-003}}"
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/ai-findings/{{ref:finding.inconsistency.id}}"
+      json: { action: override, body: "FLOW | Revenue matches a growth-stage poultry business; no contradiction.", reviewer_note: "FLOW | checked the plan" }
+    expect:
+      status: 200
+      json:
+        data.status: overridden
+        data.body: "FLOW | Revenue matches a growth-stage poultry business; no contradiction."
+        data.original_body: "{{ref:finding.inconsistency.body}}"
+        data.origin: ai
+
+  - id: S5.4f
+    title: The coach adds their own finding, labelled human
+    actor: "{{ref:assignee.APP-003}}"
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-003.id}}/ai-review/findings"
+      json: { dimension: operational_readiness, polarity: risk, title: "FLOW | One supplier for feed", body: "FLOW | All feed comes from one supplier; ask for a backup." }
+    expect:
+      status: 201
+      json:
+        data.origin: human
+        data.status: open
+        data.author_user_id: { exists: true }
+
+  - id: S5.4g
+    title: An applicant cannot open the AI report (403)
+    actor: applicant03
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.APP-003.id}}/ai-review" }
+    expect:
+      status: 403
+
+  - id: ISO-5.1
+    title: "ISO: OtherCorp's PO cannot open HFF's AI report"
+    actor: po_other
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.APP-003.id}}/ai-review" }
+    expect:
+      status: 403
+      body_not_contains: ["Savannah Poultry", suggested_scores]
+
+  # ── Pilot price reminders (daily task) ────────────────────────────────────────────────────────────────────────
+  - id: S5.4r
+    title: "Pilot price reminders 14 days (D+76) and 7 days (D+83) before it ends: one mail each, nothing in between"
+    each:
+      - { at: "D+76 09:00", sent: 1 }
+      - { at: "D+80 09:00", sent: 0 }
+      - { at: "D+83 09:00", sent: 1 }
+    steps:
+      - id: run
+        at: "{{item.at}}"
+        do: artisan
+        command: "commercial:task discount-reminders"
+        expect:
+          out:
+            output: { contains: "discount-reminders: {{item.sent}}" }
+          mail:
+            - { to: po@hff.test, subject: "Your pilot price ends on {{D+90}}", count: "{{item.sent}}" }
+          mail_count: "{{item.sent}}"
+    ui: "Email › Your pilot price ends on …"
+
+  - id: S5.4s
+    title: "All three reminders were sent once; the pilot price still ends on D+90 (nothing extended)"
+    do: assert
+    expect:
+      db:
+        - { table: commercial_alerts_sent, where: { contract_id: "{{ref:contract.id}}", period_key: discount }, count: 3 }
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { discount_expiry_date: { starts_with: "{{D+90}}" }, pilot_subscription_minor: 120000 } }
+
+  # ── S5.5 Start review and the wallet check ───────────────────────────────────────────────────────────────────
+  - id: S5.5
+    title: "D+101 (Round 2 closed): the coach of APP-001 starts the review"
+    at: "D+101 09:00"
+    actor: "{{ref:assignee.APP-001}}"
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/applications/{{ref:app.APP-001.id}}/start-review" }
+    expect:
+      status: 200
+      db:
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:round.R2.id}}", application_id: "{{ref:app.APP-001.id}}" }, has: { status: in_review, started_at: { exists: true } } }
+    ui: "Reviewer › Application › Start review"
+
+  - id: NEG-13a
+    title: "NEG-13 set-up: the program wallet is drained"
+    doc: There is no withdraw-from-program endpoint, so the balance is set directly (DECISIONS.md).
+    do: php
+    call: Tests\Flow\Hooks\ReviewSetup::setProgramWalletBalance
+    args: { program_id: "{{ref:program.id}}", balance: 0 }
+    capture:
+      wallet.program.before: { out: previous }
+
+  - id: NEG-13b
+    title: "NEG-13: the paid coach C cannot start a review while the wallet cannot cover the fees (422); the PO is told"
+    actor: rev_c
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/applications/{{ref:app.[var:c_app].id}}/start-review" }
+    expect:
+      status: 422
+      json:
+        success: false
+        message: { contains: "Insufficient program wallet funds" }
+      mail:
+        - { to: po@hff.test, subject: "Deposit Funds to Start Program Reviews" }
+
+  - id: NEG-13c
+    title: "NEG-13: the 422 says how much is required, available and missing"
+    finding: F-503
+    actor: rev_c
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/applications/{{ref:app.[var:c_app].id}}/start-review" }
+    expect:
+      status: 422
+      json:
+        required: 100
+        available: 0
+        shortfall: 100
+
+  - id: NEG-13d
+    title: "NEG-13: the wallet is refilled"
+    do: php
+    call: Tests\Flow\Hooks\ReviewSetup::setProgramWalletBalance
+    args: { program_id: "{{ref:program.id}}", balance: "{{ref:wallet.program.before}}" }
+    expect:
+      out: { balance: 1000000 }
+
+  - id: NEG-13e
+    title: "NEG-13: with the wallet refilled C starts the review"
+    actor: rev_c
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/applications/{{ref:app.[var:c_app].id}}/start-review" }
+    expect:
+      status: 200
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_c.id}}" }, has: { work_status: in_progress } }
+
+  # ── NEG-14 Scoring rules ─────────────────────────────────────────────────────────────────────────────────────
+  - id: NEG-14a
+    title: "NEG-14: a missing criterion → 422"
+    actor: "{{ref:assignee.APP-001}}"
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/scores"
+      json:
+        criterion_scores:
+          - { criterion: "Business Viability", score: 88 }
+          - { criterion: "Market Opportunity", score: 82 }
+          - { criterion: "Operational Readiness", score: 90 }
+          - { criterion: "Traction and Progress", score: 92 }
+    expect:
+      status: 422
+      json:
+        message: { contains: "Missing scores for criteria: Program Alignment" }
+      db:
+        - { table: application_scores, where: { round_id: "{{ref:round.R2.id}}" }, count: 0 }
+
+  - id: NEG-14b
+    title: "NEG-14: a misnamed criterion → 422"
+    actor: "{{ref:assignee.APP-001}}"
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/scores"
+      json:
+        criterion_scores:
+          - { criterion: "Business Viabilty", score: 88 }
+          - { criterion: "Market Opportunity", score: 82 }
+          - { criterion: "Operational Readiness", score: 90 }
+          - { criterion: "Traction and Progress", score: 92 }
+          - { criterion: "Program Alignment", score: 85 }
+    expect:
+      status: 422
+      json:
+        message: { contains: "Missing scores for criteria: Business Viability" }
+
+  - id: NEG-14c
+    title: "NEG-14: a score above the criterion's range (150 of 100) → 422"
+    finding: F-504
+    actor: "{{ref:assignee.APP-001}}"
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/scores"
+      json:
+        criterion_scores:
+          - { criterion: "Business Viability", score: 150 }
+          - { criterion: "Market Opportunity", score: 82 }
+          - { criterion: "Operational Readiness", score: 90 }
+          - { criterion: "Traction and Progress", score: 92 }
+          - { criterion: "Program Alignment", score: 85 }
+    expect:
+      status: 422
+
+  - id: NEG-14d
+    title: "NEG-14: an applicant cannot score (403)"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/scores"
+      json: { criterion_scores: [{ criterion: "Business Viability", score: 100 }] }
+    expect:
+      status: 403
+
+  - id: NEG-14e
+    title: "NEG-14: scoring an application that is not in this round (APP-008, left in Round 1) → 422"
+    actor: rev_a
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-008.id}}/scores"
+      json: { criterion_scores: [{ criterion: "Eligibility Fit", score: 50 }, { criterion: "Idea Clarity", score: 50 }, { criterion: "Impact Potential", score: 50 }] }
+    expect:
+      status: 422
+      db:
+        - { table: application_scores, where: { application_id: "{{ref:app.APP-008.id}}" }, count: 0 }
+
+  - id: NEG-14f
+    title: "NEG-14: accepting the assignment twice → 422"
+    actor: rev_a
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewers/accept" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "Already accepted" }
+
+  - id: NEG-14g
+    title: "Q-REVSCORE: a coach cannot score an application assigned to another coach (403)"
+    actor: rev_b
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.[var:c_app].id}}/scores"
+      json:
+        criterion_scores:
+          - { criterion: "Business Viability", score: 50 }
+          - { criterion: "Market Opportunity", score: 50 }
+          - { criterion: "Operational Readiness", score: 50 }
+          - { criterion: "Traction and Progress", score: 50 }
+          - { criterion: "Program Alignment", score: 50 }
+    expect:
+      status: 403
+      json:
+        message: { contains: "not assigned to you" }
+
+  - id: PERM-5.1
+    title: "PERM: a team viewer cannot score (403)"
+    actor: po_viewer
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/scores"
+      json: { criterion_scores: [{ criterion: "Business Viability", score: 50 }] }
+    expect:
+      status: 403
+
+  # ── S5.6 A.7 scores ──────────────────────────────────────────────────────────────────────────────────────────
+  - id: S5.6
+    title: "{{item.key}}: its coach submits the A.7 scores (form started from the AI suggestion) → total {{item.total}}"
+    each: data:scores.human
+    actor: "{{ref:assignee.[item.key]}}"
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/scores"
+      json:
+        from_ai: true
+        overall_comment: "FLOW | {{item.key}} scored against the Round 2 rubric"
+        criterion_scores:
+          - { criterion: "Business Viability", score: "{{item.reviewer.0}}", comment: "FLOW | viability" }
+          - { criterion: "Market Opportunity", score: "{{item.reviewer.1}}", comment: "FLOW | market" }
+          - { criterion: "Operational Readiness", score: "{{item.reviewer.2}}", comment: "FLOW | operations" }
+          - { criterion: "Traction and Progress", score: "{{item.reviewer.3}}", comment: "FLOW | traction" }
+          - { criterion: "Program Alignment", score: "{{item.reviewer.4}}", comment: "FLOW | alignment" }
+    expect:
+      status: 201
+      json:
+        data.rubric_mode: weighted
+        data.total_score: { approx: "{{item.total}}", tol: 0.01 }
+        data.ai_action: edited
+      db:
+        - { table: application_scores, where: { application_id: "{{ref:app.[item.key].id}}", round_id: "{{ref:round.R2.id}}", source: human }, count: 1 }
+        - { table: reviewer_application_assignments, where: { round_id: "{{ref:round.R2.id}}", application_id: "{{ref:app.[item.key].id}}" }, has: { status: completed } }
+    ui: "Reviewer › Application › Score (AI suggestion pre-filled)"
+
+  - id: S5.6b
+    title: "The PO adds a second score on {{item.key}} (no assignment needed) → average {{item.average}}"
+    each: data:scores.human
+    where: { key: { in: [APP-001, APP-002] } }
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/scores"
+      json:
+        overall_comment: "FLOW | PO second score"
+        criterion_scores:
+          - { criterion: "Business Viability", score: "{{item.po.0}}" }
+          - { criterion: "Market Opportunity", score: "{{item.po.1}}" }
+          - { criterion: "Operational Readiness", score: "{{item.po.2}}" }
+          - { criterion: "Traction and Progress", score: "{{item.po.3}}" }
+          - { criterion: "Program Alignment", score: "{{item.po.4}}" }
+    expect:
+      status: 201
+      json:
+        data.total_score: { approx: "{{item.po_total}}", tol: 0.01 }
+        data.average_score: { approx: "{{item.average}}", tol: 0.01 }
+      db:
+        - { table: application_scores, where: { application_id: "{{ref:app.[item.key].id}}", round_id: "{{ref:round.R2.id}}" }, count: 2 }
+
+  - id: S5.6c
+    title: "{{item.key}}: average {{item.average}}, round status scored"
+    each: data:scores.human
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.[item.key].id}}" }, has: { average_score: { approx: "{{item.average}}", tol: 0.01 }, round_status: scored } }
+
+  - id: S5.6d
+    title: "Eligible to advance: the six at 65 or more yes, APP-005 (57.8) no"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { current_round_id: "{{ref:round.R2.id}}", is_eligible_to_advance: 1 }, count: 6 }
+        - { table: program_applications, where: { id: "{{ref:app.APP-005.id}}" }, has: { is_eligible_to_advance: 0 } }
+        - { table: application_scores, where: { round_id: "{{ref:round.R2.id}}" }, count: 9 }
+        - { table: application_scores, where: { round_id: "{{ref:round.R2.id}}", source: ai }, count: 0 }
+
+  # ── S5.7 Orders: delivered, modification, delivered again ───────────────────────────────────────────────────
+  - id: S5.7
+    title: Every coach's order delivered itself when their scoring was done; the team was told each time
+    do: assert
+    expect:
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_a.id}}" }, has: { work_status: delivered, delivered_at: { exists: true } } }
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_b.id}}" }, has: { work_status: delivered } }
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_c.id}}" }, has: { work_status: delivered } }
+      mail:
+        - { any: true, to: po@hff.test, subject: "Round Scoring Complete — Ready to Finalize", count: 3 }
+    ui: "Program › Round 2 › Business Coach orders"
+
+  - id: S5.7a
+    title: The PO's order list shows the three delivered orders
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewer-orders" }
+    expect:
+      status: 200
+      json:
+        data[id={{ref:order.rev_b.id}}].work_status.value: delivered
+        data[id={{ref:order.rev_c.id}}].work_status.value: delivered
+
+  - id: PERM-5.2
+    title: "PERM: a team viewer cannot send work back (403)"
+    actor: po_viewer
+    request:
+      method: POST
+      uri: "/api/v1/programs/reviewer-orders/{{ref:order.rev_b.id}}/request-modification"
+      json: { modification_note: "FLOW | viewer try" }
+    expect:
+      status: 403
+
+  - id: PERM-5.3
+    title: "PERM: coach B cannot approve their own order (403)"
+    actor: rev_b
+    request: { method: POST, uri: "/api/v1/programs/reviewer-orders/{{ref:order.rev_b.id}}/approve" }
+    expect:
+      status: 403
+
+  - id: S5.7b
+    title: The PO asks coach B to revise their work; B is told
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/reviewer-orders/{{ref:order.rev_b.id}}/request-modification"
+      json:
+        modification_note: "FLOW | Please add a comment on traction for each application."
+        flagged_items: [{ field_id: traction, label: "Traction and Progress", note: "FLOW | comment missing" }]
+    expect:
+      status: 200
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_b.id}}" }, has: { work_status: modification_requested } }
+      mail:
+        - { to: rev.b@hff.test, subject: "Modification Requested — Action Required" }
+    ui: "Program › Round 2 › Orders › Request modification"
+
+  - id: S5.7c
+    title: "B re-scores {{var:b_app}} with the same marks and a fuller comment; the order waits for B to deliver"
+    actor: rev_b
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.[var:b_app].id}}/scores"
+      json:
+        overall_comment: "FLOW | revised after the PO's request"
+        criterion_scores:
+          - { criterion: "Business Viability", score: "{{data:scores.human.[var:b_app].reviewer.0}}" }
+          - { criterion: "Market Opportunity", score: "{{data:scores.human.[var:b_app].reviewer.1}}" }
+          - { criterion: "Operational Readiness", score: "{{data:scores.human.[var:b_app].reviewer.2}}" }
+          - { criterion: "Traction and Progress", score: "{{data:scores.human.[var:b_app].reviewer.3}}", comment: "FLOW | traction evidence checked" }
+          - { criterion: "Program Alignment", score: "{{data:scores.human.[var:b_app].reviewer.4}}" }
+    expect:
+      status: 201
+      json:
+        data.total_score: { approx: "{{data:scores.human.[var:b_app].total}}", tol: 0.01 }
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_b.id}}" }, has: { work_status: modification_requested } }
+        - { table: application_scores, where: { application_id: "{{ref:app.[var:b_app].id}}", round_id: "{{ref:round.R2.id}}" }, count: 1 }
+
+  - id: S5.7d
+    title: B delivers again; the PO is told
+    actor: rev_b
+    request:
+      method: POST
+      uri: "/api/v1/programs/reviewer-orders/{{ref:order.rev_b.id}}/deliver"
+      json: { delivery_note: "FLOW | comments added" }
+    expect:
+      status: 200
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_b.id}}" }, has: { work_status: delivered, delivery_note: "FLOW | comments added" } }
+      mail:
+        - { to: po@hff.test, subject: "Business Coach Work Submitted for Review" }
+    ui: "Reviewer › Orders › Deliver"
+
+  - id: S5.7e
+    title: "Approving work before the review period ends → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/reviewer-orders/{{ref:order.rev_c.id}}/approve" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "after the review period ends" }
+
+  - id: S5.7f
+    title: "The coach sees their orders with the paid-threshold flag"
+    actor: rev_c
+    request: { method: GET, uri: "/api/v1/programs/reviewer/orders" }
+    expect:
+      status: 200
+      json:
+        data[id={{ref:order.rev_c.id}}].paid_threshold_met: true
+        data[id={{ref:order.rev_c.id}}].payment_status.value: unpaid
+    ui: "Reviewer › Orders"

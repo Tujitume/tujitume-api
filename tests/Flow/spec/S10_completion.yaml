@@ -1,0 +1,229 @@
+stage: S10
+title: "Milestone completion"
+summary: >
+  D+160: the applicant reports M1 and M2 complete (A.9 notes and proof files); the PO approves M1, rejects M2 once
+  with a reason and approves the resubmission. M3 is paid to the applicant's own M-Pesa wallet, then its final
+  approval is submitted and approved. With every milestone finished APP-001 moves on to monitoring (S11). NEG-21
+  covers completion before release, a non-owner approving and a rejection without a reason.
+
+steps:
+  - id: NEG-21a
+    title: "NEG-21: a completion report before the funds are released → 422"
+    at: "D+160 09:00"
+    actor: applicant02
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-002.M2.id}}/completions"
+      multipart: { completion_report: "FLOW | too early" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "Funds must be fully released" }
+
+  - id: S10.1
+    title: "The applicant reports M1 complete with notes and proof files; the team is told"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/completions"
+      multipart:
+        completion_report: "{{data:verification.completion_notes}}"
+        delivery_notes: "FLOW | Trailers commissioned in Gilgil."
+        proof_files: ["{{file:receipts}}", "{{file:completion-photo}}"]
+    expect:
+      status: 201
+      json:
+        data.decision: pending
+      mail:
+        - { to: po@hff.test }
+    capture:
+      completion.M1.id: data.id
+    ui: "Deal room › Milestone 1 › Report completion"
+
+  - id: NEG-21b
+    title: "NEG-21: the applicant cannot approve their own completion (403)"
+    actor: applicant01
+    request: { method: PATCH, uri: "/api/v1/programs/completions/{{ref:completion.M1.id}}/approve", json: {} }
+    expect:
+      status: 403
+
+  - id: NEG-21b2
+    title: "NEG-21: a team editor cannot approve it either (only the program creator) (403)"
+    actor: po_editor
+    request: { method: PATCH, uri: "/api/v1/programs/completions/{{ref:completion.M1.id}}/approve", json: {} }
+    expect:
+      status: 403
+
+  - id: S10.2
+    title: "The PO approves M1's completion; the applicant is told"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/completions/{{ref:completion.M1.id}}/approve"
+      json: { decision_notes: "FLOW | verified on site" }
+    expect:
+      status: 200
+      json:
+        message: { contains: "Completion approved" }
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { status: completion_approved, completion_approved_at: { exists: true } } }
+      mail:
+        - { to: applicant01@flow.test }
+
+  - id: S10.2b
+    title: "The applicant reports M2 complete"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/completions"
+      multipart: { completion_report: "FLOW | Cold rooms installed.", proof_files: ["{{file:delivery-notes}}"] }
+    expect:
+      status: 201
+    capture:
+      completion.M2.a.id: data.id
+
+  - id: NEG-21c
+    title: "NEG-21: rejecting without a reason → 422"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/completions/{{ref:completion.M2.a.id}}/reject", json: {} }
+    expect:
+      status: 422
+      json:
+        errors.decision_notes: { exists: true }
+
+  - id: S10.2c
+    title: "The PO rejects M2's completion with a reason; the applicant sees it"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/completions/{{ref:completion.M2.a.id}}/reject"
+      json: { decision_notes: "{{data:verification.m2_rejection_reason}}" }
+    expect:
+      status: 200
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M2.id}}" }, has: { status: completion_rejected } }
+      mail:
+        - { to: applicant01@flow.test }
+
+  - id: S10.2d
+    title: "The rejection reason is visible to the applicant"
+    actor: applicant01
+    request: { method: GET, uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/completions" }
+    expect:
+      status: 200
+      json:
+        data.0.decision: rejected
+        data.0.decision_notes: "{{data:verification.m2_rejection_reason}}"
+
+  - id: S10.2e
+    title: "The applicant resubmits M2 with the invoice date (attempt 2)"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/completions"
+      multipart: { completion_report: "FLOW | Cold rooms installed; invoice dated {{D+155}}.", proof_files: ["{{file:supplier-invoice}}"] }
+    expect:
+      status: 201
+      json:
+        data.attempt_number: 2
+      mail:
+        - { to: po@hff.test }
+    capture:
+      completion.M2.b.id: data.id
+
+  - id: NEG-21d
+    title: "NEG-21: deciding the rejected attempt again → 422"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/completions/{{ref:completion.M2.a.id}}/approve", json: {} }
+    expect:
+      status: 422
+      json:
+        message: { contains: "already been rejected" }
+
+  - id: S10.2f
+    title: "The PO approves the resubmission: M2 complete"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/completions/{{ref:completion.M2.b.id}}/approve", json: {} }
+    expect:
+      status: 200
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M2.id}}" }, has: { status: completion_approved } }
+        - { table: milestone_completion_submissions, where: { milestone_id: "{{ref:ms.APP-001.M2.id}}" }, count: 2 }
+
+  # ── M3: paid to the applicant, then final approval ───────────────────────────────────────────────────────────
+  - id: S10.3a
+    title: "M3 is open for release (its MPRV was approved in S8.4d); the applicant sets up an M-Pesa wallet"
+    actor: applicant01
+    request: { method: POST, uri: /api/v1/lipr-onboard }
+    expect:
+      status: 200
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M3.id}}" }, has: { fund_release_status: approved } }
+
+  - id: S10.3b
+    title: "The PO releases M3 (285,000) from escrow to the applicant's wallet"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M3.id}}/release-funds"
+      json: { type: pay_from_escrow }
+    expect:
+      status: 200
+      db:
+        - { table: disbursements, where: { milestone_id: "{{ref:ms.APP-001.M3.id}}" }, has: { recipient_type: business_owner, amount: 285000, status: processing } }
+    capture:
+      release.M3.ref: { lipr: last }
+
+  - id: S10.3c
+    title: "LIPR confirms the wallet transfer: M3 released"
+    do: lipr.callback
+    reference: "{{ref:release.M3.ref}}"
+    outcome: success
+    expect:
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M3.id}}" }, has: { fund_release_status: released, fund_released: 1 } }
+
+  - id: S10.3d
+    title: "The applicant submits M3's final approval"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M3.id}}/verifications"
+      multipart: { verification_type: final_approval, conflict_of_interest_confirmed: 1, funds_usage_confirmed: 1, additional_declarations: "FLOW | Scale-up report attached.", document: "{{file:receipts}}" }
+    expect:
+      status: 201
+      json:
+        data.data.decision: pending
+    capture:
+      ver.M3.final.id: data.data.id
+
+  - id: S10.3e
+    title: "The PO approves the final approval; every milestone of APP-001 is finished"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/verifications/{{ref:ver.M3.final.id}}/approve", json: { decision_notes: "FLOW | complete" } }
+    expect:
+      status: 200
+      json:
+        message: { contains: "Final approval approved" }
+      db:
+        - { table: program_milestones, where: { app_id: "{{ref:app.APP-001.id}}", fund_released: 1 }, count: 3 }
+
+  - id: S10.3f
+    title: "After M3 the application is completed"
+    finding: F-1000
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { status: completed } }
+
+  - id: S10.3g
+    title: "Today: the application is \"in_monitoring\" until its M&E checkpoints are verified or monitoring is closed (S11)"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { status: in_monitoring } }
+
+  - id: S10.4
+    title: "The program becomes completed once every awardee is completed"
+    status: NOT-APPLICABLE
+    reason: "Only APP-001 runs to the end in the flow. Code read: nothing ever sets programs.status = completed (F-1001)."

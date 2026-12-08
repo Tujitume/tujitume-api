@@ -24,3 +24,13 @@ yarn-error.log
 
 
 /public/local-s3
+
+# Flow test sandbox (docs/qa/FLOW_TEST_STRATEGY.md): local state, reports, snapshots and generated fixtures
+.env.flow
+/storage/flow/
+/storage/flow-reports/
+/storage/flow-snapshots/
+/storage/flow-pest/
+/storage/flow-snapshots-pest/
+/tests/Fixtures/.generated/
+/tests/Fixtures/ProgramFlow/files/

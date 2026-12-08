@@ -639,7 +639,7 @@ class ProgramRoundController extends Controller
                 'max_advancing' => 'nullable|integer|min:1',
                 'tie_breaker_rule' => 'nullable|in:allow_over_cap,secondary_metric,manual',
             ] + app(\App\Service\AiReview\AiRoundSettings::class)->rules());
-            $aiChanges = app(\App\Service\AiReview\AiRoundSettings::class)->apply($validated, null, $request);
+            $aiChanges = app(\App\Service\AiReview\AiRoundSettings::class)->apply($validated, null, $request, $program);
 
             // Check if round number already exists
             $rounds = ProgramRound::where('program_id', $program->id)->count();

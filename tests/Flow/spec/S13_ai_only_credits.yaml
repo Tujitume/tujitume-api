@@ -1,0 +1,765 @@
+stage: S13
+title: "AI-only program and credits"
+summary: >
+  D+263 to D+270. The commercial scheduler (never run during S0–S12) catches up: the old allotment expires and the
+  pilot months are invoiced; staff extend the contract past the pilot, which opens this quarter's 300 credits and
+  invoices the later months at the normal price; the PO pays. The PO then runs a second program, "AI-only", through
+  the API with the seven applicants who reached Round 2. Staff leave 32 credits in the period: the first review fails
+  at the provider (failure, 0 credits) and is rerun (20 credits); the second review finds 12 credits and the rest of the
+  round pauses (paused_credits) with one continuation request. The PO approves the 250-credit bundle, staff record the
+  payment and the paused reviews finish. After the review period one "round scored by AI" notice goes out and the PO
+  finalizes on the AI scores.
+
+steps:
+  # ── S13.0 The commercial scheduler catches up ──────────────────────────────────────────────────────────────
+  - id: S13.0a
+    title: "Scheduler: the quarter's allotment that ended on 27 May expires with 58 credits unused"
+    at: "D+263 06:00"
+    do: artisan
+    command: "commercial:task expire-allotments"
+    expect:
+      out:
+        exit_code: 0
+        output: { contains: '"2":"58.0000"' }
+      db:
+        - { table: commercial_credit_allotments, where: { contract_id: "{{ref:contract.id}}", source: included, period_key: "2027-02-28" }, has: { credits_remaining: 0, expired_at: { exists: true } } }
+        - { table: commercial_balances, where: { contract_id: "{{ref:contract.id}}" }, has: { available: 0 } }
+
+  - id: S13.0b
+    title: "Scheduler: no new included credits — the contract ended with the pilot on 29 May"
+    do: artisan
+    command: "commercial:task included-credits"
+    expect:
+      out:
+        output: { contains: "included-credits: 0" }
+      db:
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { status: active, end_date: { starts_with: "2027-05-29" }, discount_expiry_date: { starts_with: "2027-05-30" } } }
+
+  - id: S13.0c
+    title: "Scheduler: the three missed pilot months are invoiced at the pilot price (1,200), none after the contract end"
+    do: artisan
+    command: "commercial:task invoices"
+    expect:
+      out:
+        output: { contains: "invoices: 3" }
+      db:
+        - { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: period }, count: 3 }
+        - { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: period, total_minor: 120000, status: issued }, count: 3 }
+      mail:
+        - { to: po@hff.test, subject: { starts_with: "Invoice " }, count: 3 }
+
+  - id: S13.0d
+    title: "The last pilot invoice stops at the contract end (29 May), not a full month to 27 June"
+    finding: F-1300
+    do: assert
+    expect:
+      db:
+        - { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: period, period_start: { starts_with: "2027-05-28" } }, has: { period_end: { starts_with: "2027-05-29" } } }
+
+  - id: S13.0e
+    title: "Scheduler: nothing is overdue yet (due in 14 days) and no new alert"
+    do: artisan
+    command: "commercial:task overdue"
+    expect:
+      out:
+        output: { contains: "overdue: 0" }
+
+  - id: S13.0f
+    title: "Scheduler: threshold check sends nothing (no live credits)"
+    do: artisan
+    command: "commercial:task thresholds"
+    expect:
+      out:
+        output: { contains: "thresholds: []" }
+      mail_count: 0
+
+  - id: S13.0g
+    title: "The PO's billing shows the AI paused: no credits left and nothing to add them automatically"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/credits }
+    expect:
+      status: 200
+      json:
+        data.totals.available: { approx: 0 }
+
+  - id: S13.0h
+    title: "Staff extend the contract by a year past the pilot; the pilot price end (30 May) stays as it was"
+    actor: admin1
+    at: "D+263 09:00"
+    request: { method: PATCH, uri: "/api/v1/commercial/admin/contracts/{{ref:contract.id}}", json: { end_date: "2028-05-27" } }
+    expect:
+      status: 200
+      json:
+        data.end_date: "2028-05-27"
+        data.discount_expiry_date: "2027-05-30"
+      db:
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { discount_expiry_date: { starts_with: "2027-05-30" }, subscription_minor: 150000, pilot_subscription_minor: 120000 } }
+        - { table: commercial_credit_allotments, where: { contract_id: "{{ref:contract.id}}", source: included, period_key: "2027-08-28" }, count: 1, has: { credits_total: 300, credits_remaining: 300 } }
+    ui: "Staff console › Contracts › Edit end date"
+
+  - id: S13.0i
+    title: "This quarter's 300 credits last until the quarter ends (27 November); the next quarter's arrive on 28 November"
+    finding: F-1301
+    do: assert
+    expect:
+      db:
+        - { table: commercial_credit_allotments, where: { contract_id: "{{ref:contract.id}}", source: included, period_key: "2027-08-28" }, has: { expires_at: { starts_with: "2027-11-27" } } }
+
+  - id: S13.0j
+    title: "Scheduler: the months after the pilot price ended are invoiced at the normal 1,500 (no automatic extension)"
+    do: artisan
+    command: "commercial:task invoices"
+    expect:
+      out:
+        output: { contains: "invoices: 5" }
+      db:
+        - { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: period, total_minor: 150000 }, count: 5 }
+        - { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: period, total_minor: 120000 }, count: 3 }
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { next_invoice_date: { starts_with: "2027-11-28" } } }
+
+  - id: S13.0k
+    title: "The open invoices, oldest first"
+    do: php
+    call: Tests\Flow\Hooks\Commercial::issuedInvoices
+    args: { contract_id: "{{ref:contract.id}}" }
+    expect:
+      out:
+        count: 8
+    capture:
+      invoices.open: { out: items }
+
+  - id: S13.0l
+    title: "admin1 records the PO's bank payment of invoice {{item.id}}"
+    each: ref:invoices.open
+    actor: admin1
+    request:
+      method: POST
+      uri: "/api/v1/commercial/admin/invoices/{{item.id}}/payments"
+      json: { amount_minor: "{{item.total_minor}}", method: bank, reference: "FLOW-PAY-S13-{{item.id}}", received_at: "{{D+263}}" }
+    expect:
+      status: 201
+      json:
+        data.status.value: succeeded
+      db:
+        - { table: commercial_invoices, where: { id: "{{item.id}}" }, has: { status: paid } }
+    ui: "Staff console › Invoices › Record payment"
+
+  # ── S13.1 The AI-only program, built through the API ───────────────────────────────────────────────────────
+  - id: S13.1a
+    title: "The PO creates the AI-only program (two rounds, 5 awards)"
+    finding: F-201
+    actor: po
+    at: "D+263 10:00"
+    request:
+      method: POST
+      uri: /api/v1/programs/create-program
+      json: { $merge: ["{{data:program_payloads.create}}", { program_title: "{{data:program.titles.ai_only}}", program_industry_id: "{{ref:industry.id}}", application_start_date: "{{D+264}}", application_deadline: "{{D+265}}", review_method: manual }] }
+    expect:
+      status: 201
+    capture:
+      aio.program.id: data.program.id
+      aio.round.R1.id: data.firstRound.id
+    ui: "Programs › New program"
+
+  - id: S13.1b
+    title: "The PO lets every applicant through regardless of match score (as in S3.5w)"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/programs/{{ref:aio.program.id}}", json: { match_score_limit: null } }
+    expect:
+      status: 200
+
+  - id: S13.1c
+    title: "Round 1 set-up (owner review, manual)"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/rounds/{{ref:aio.round.R1.id}}"
+      json: { $merge: ["{{data:program_payloads.r1}}", { open_date: "{{D+264}}", close_date: "{{D+265}}", review_period_end: "{{D+266}}", announcement_date: "{{D+267}}" }] }
+    expect:
+      status: 200
+    capture:
+      aio.question.R1.KO-1.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:aio.round.R1.id}}", question_text: "Is your business registered in Kenya?" }, column: id } }
+      aio.question.R1.KO-2.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:aio.round.R1.id}}", question_text: "Has your business been operating for at least 12 months?" }, column: id } }
+
+  - id: S13.1d
+    title: "Round 1 question {{item.key}}"
+    each: data:program_payloads.r1_questions
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:aio.round.R1.id}}/questions", json: "{{item.body}}" }
+    expect:
+      status: 201
+    capture:
+      "aio.question.R1.{{item.key}}.id": data.id
+
+  - id: S13.1e
+    title: "Round 2 is created (first as a manual review round)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:aio.program.id}}/rounds"
+      json: { $merge: ["{{data:program_payloads.r2}}", { open_date: "{{D+267}}", close_date: "{{D+268}}", review_period_end: "{{D+269}}", announcement_date: "{{D+270}}", review_method: manual }] }
+    expect:
+      status: 201
+    capture:
+      aio.round.R2.id: data.id
+
+  - id: S13.1e2
+    title: "Round 2 has its knockout question"
+    do: assert
+    expect:
+      db:
+        - { table: round_custom_questions, where: { round_id: "{{ref:aio.round.R2.id}}", question_type: knockout }, count: 1 }
+    capture:
+      aio.question.R2.KO-1.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:aio.round.R2.id}}", question_type: knockout }, column: id } }
+
+  - id: S13.1f
+    title: "Round 2 question {{item.key}}"
+    each: data:program_payloads.r2_questions
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:aio.round.R2.id}}/questions", json: "{{item.body}}" }
+    expect:
+      status: 201
+    capture:
+      "aio.question.R2.{{item.key}}.id": data.id
+
+  - id: NEG-25a
+    title: "NEG-25: AI-only review without the explicit consent → 422 naming confirm_ai_only"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:aio.round.R2.id}}", json: { review_method: ai_only } }
+    expect:
+      status: 422
+      json:
+        errors.confirm_ai_only: { exists: true }
+      db:
+        - { table: program_rounds, where: { id: "{{ref:aio.round.R2.id}}" }, has: { review_method: manual } }
+
+  - id: S13.1g
+    title: "The PO confirms AI-only review for Round 2: the owner alone decides, no reviewers"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/rounds/{{ref:aio.round.R2.id}}"
+      json:
+        review_method: ai_only
+        confirm_ai_only: true
+        ai_review_config:
+          dimensions: "{{data:program_payloads.r2_ai.dimensions}}"
+          priority_keywords: "{{data:program_payloads.r2_ai.priority_keywords}}"
+          instructions: "{{data:program_payloads.r2_ai.instructions}}"
+    expect:
+      status: 200
+      db:
+        - { table: program_rounds, where: { id: "{{ref:aio.round.R2.id}}" }, has: { review_method: ai_only, assignment_type: owner_only } }
+    ui: "Program › Round 2 › Review method › AI only (consent)"
+
+  - id: NEG-25b
+    title: "NEG-25: a reviewer cannot be added to an AI-only round → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:aio.round.R2.id}}/reviewers"
+      json: { $merge: ["{{data:program_payloads.reviewers.0.body}}", { user_id: "{{actor:rev_a.id}}" }] }
+    expect:
+      status: 422
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:aio.round.R2.id}}" }, count: 0 }
+
+  - id: S13.1h
+    title: "The PO confirms the Round 1 configuration step {{item.value}}"
+    each: [setup, questions, reviewers, scoring, notifications]
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:aio.round.R1.id}}/configuration-steps", json: { step: "{{item.value}}" } }
+    expect:
+      status: 200
+
+  - id: S13.1i
+    title: "The PO publishes Round 1 (opens D+264)"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:aio.round.R1.id}}/publish" }
+    expect:
+      status: 200
+      db:
+        - { table: program_rounds, where: { id: "{{ref:aio.round.R1.id}}" }, has: { status: published } }
+
+  - id: S13.1j
+    title: "{{item.key}} applies to the AI-only program"
+    each: data:applicants
+    where: { r1: accepted }
+    at: "D+264 10:00"
+    actor: "{{item.account}}"
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:aio.program.id}}/applications"
+      multipart:
+        startup_name: "{{item.business}}"
+        contact_person_name: "{{data:accounts.[item.account].first_name}} {{data:accounts.[item.account].last_name}}"
+        contact_person_email: "{{data:accounts.[item.account].email}}"
+        sector: "{{item.value_chain}}"
+        stage: "{{data:answers.template.R1.Q-R1-02}}"
+        total_amount_requested: "{{item.requested}}"
+        round_answers:
+          - { question_id: "{{ref:aio.question.R1.Q-R1-01.id}}", response: "{{data:answers.template.R1.Q-R1-01}}" }
+          - { question_id: "{{ref:aio.question.R1.Q-R1-02.id}}", response: "{{data:answers.template.R1.Q-R1-02}}" }
+          - { question_id: "{{ref:aio.question.R1.Q-R1-03.id}}", response: "{{data:answers.template.R1.Q-R1-03|json}}" }
+          - { question_id: "{{ref:aio.question.R1.Q-R1-04.id}}", response: "{{data:answers.template.R1.Q-R1-04}}" }
+          - { question_id: "{{ref:aio.question.R1.counties.id}}", response: "{{item.counties|json}}" }
+          - { question_id: "{{ref:aio.question.R1.business_age.id}}", response: "{{item.business_age}}" }
+          - { question_id: "{{ref:aio.question.R1.registered.id}}", response: "{{item.registered|yesno}}" }
+          - { question_id: "{{ref:aio.question.R1.certificate.id}}", response: "{{item.certificate|yesno}}" }
+          - { question_id: "{{ref:aio.question.R1.value_chain.id}}", response: "{{item.value_chain}}" }
+          - { question_id: "{{ref:aio.question.R1.employees.id}}", response: "{{item.employees}}" }
+          - { question_id: "{{ref:aio.question.R1.smallholders.id}}", response: "{{item.smallholders|yesno}}" }
+          - { question_id: "{{ref:aio.question.R1.KO-1.id}}", response: "{{item.knockout_registered}}" }
+          - { question_id: "{{ref:aio.question.R1.KO-2.id}}", response: "Yes" }
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_[item.key]}}" }
+    expect:
+      status: 201
+      json:
+        data.match_score: "{{item.match}}"
+    capture:
+      "aio.app.{{item.key}}.id": data.id
+    ui: "Programs › Apply"
+
+  - id: S13.1k
+    title: "After Round 1 closes the PO accepts {{item.key}} into Round 2"
+    each: data:applicants
+    where: { r1: accepted }
+    actor: po
+    at: "D+266 09:00"
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:aio.app.[item.key].id}}/accept" }
+    expect:
+      status: 200
+      db:
+        - { table: program_applications, where: { id: "{{ref:aio.app.[item.key].id}}" }, has: { current_round_id: "{{ref:aio.round.R2.id}}", round_status: draft } }
+
+  - id: S13.1l
+    title: "After the review period the PO finalizes Round 1 (7 advanced)"
+    actor: po
+    at: "D+267 08:00"
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:aio.round.R1.id}}/finalize" }
+    expect:
+      status: 200
+      json:
+        data.advanced: 7
+
+  - id: S13.1m
+    title: "The PO confirms the Round 2 configuration step {{item.value}}"
+    each: [setup, questions, reviewers, scoring, notifications]
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:aio.round.R2.id}}/configuration-steps", json: { step: "{{item.value}}" } }
+    expect:
+      status: 200
+
+  - id: S13.1n
+    title: "The PO publishes Round 2 (opens today) — no reviewers, so no reviewer fee check"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:aio.round.R2.id}}/publish" }
+    expect:
+      status: 200
+      db:
+        - { table: program_rounds, where: { id: "{{ref:aio.round.R2.id}}" }, has: { status: published, review_method: ai_only } }
+        - { table: reviewer_orders, where: { round_id: "{{ref:aio.round.R2.id}}" }, count: 0 }
+
+  - id: S13.1o
+    title: "{{item.key}} answers the Round 2 questions"
+    each: data:applicants
+    where: { r1: accepted }
+    steps:
+      - id: Q-R2-01
+        actor: "{{item.account}}"
+        request: { method: POST, uri: "/api/v1/programs/applications/{{ref:aio.app.[item.key].id}}/rounds/{{ref:aio.round.R2.id}}/answer", json: { question_id: "{{ref:aio.question.R2.Q-R2-01.id}}", response: "{{data:answers.template.R2.Q-R2-01}}" } }
+        expect: { status: 200 }
+      - id: Q-R2-02
+        actor: "{{item.account}}"
+        request: { method: POST, uri: "/api/v1/programs/applications/{{ref:aio.app.[item.key].id}}/rounds/{{ref:aio.round.R2.id}}/answer", json: { question_id: "{{ref:aio.question.R2.Q-R2-02.id}}", response: "3" } }
+        expect: { status: 200 }
+      - id: Q-R2-03
+        actor: "{{item.account}}"
+        request: { method: POST, uri: "/api/v1/programs/applications/{{ref:aio.app.[item.key].id}}/rounds/{{ref:aio.round.R2.id}}/answer", json: { question_id: "{{ref:aio.question.R2.Q-R2-03.id}}", response: "{{data:answers.template.R2.Q-R2-03}}" } }
+        expect: { status: 200 }
+      - id: Q-R2-04
+        actor: "{{item.account}}"
+        request: { method: POST, uri: "/api/v1/programs/applications/{{ref:aio.app.[item.key].id}}/rounds/{{ref:aio.round.R2.id}}/answer", json: { question_id: "{{ref:aio.question.R2.Q-R2-04.id}}", response: "{{data:answers.template.R2.Q-R2-04}}" } }
+        expect: { status: 200 }
+      - id: Q-R2-05
+        actor: "{{item.account}}"
+        request: { method: POST, uri: "/api/v1/programs/applications/{{ref:aio.app.[item.key].id}}/rounds/{{ref:aio.round.R2.id}}/answer", json: { question_id: "{{ref:aio.question.R2.Q-R2-05.id}}", response: "{{D+400}}" } }
+        expect: { status: 200 }
+      - id: KO-1
+        actor: "{{item.account}}"
+        request: { method: POST, uri: "/api/v1/programs/applications/{{ref:aio.app.[item.key].id}}/rounds/{{ref:aio.round.R2.id}}/answer", json: { question_id: "{{ref:aio.question.R2.KO-1.id}}", response: "Yes" } }
+        expect: { status: 200 }
+
+  # ── S13.2 Credits run out during the round ────────────────────────────────────────────────────────────────
+  - id: S13.2a
+    title: "Before Round 2 runs, the period has its full 300 credits"
+    at: "D+267 09:00"
+    do: php
+    call: Tests\Flow\Hooks\Commercial::credits
+    args: { contract_id: "{{ref:contract.id}}" }
+    expect:
+      out:
+        available: 300
+        reserved: 0
+        open_requests: 0
+
+  - id: S13.2b
+    title: "Staff take 268 credits off (FLOW test set-up: the period is nearly used, 32 left)"
+    actor: admin1
+    request:
+      method: POST
+      uri: "/api/v1/commercial/admin/contracts/{{ref:contract.id}}/credits/adjust"
+      json: { source: adjustment, credits: "-268", reason: "FLOW | S13 set-up: leave 32 credits so the round runs out" }
+    expect:
+      status: 201
+      db:
+        - { table: commercial_balances, where: { contract_id: "{{ref:contract.id}}" }, has: { available: 32 } }
+    ui: "Staff console › Contracts › Adjust credits"
+
+  - id: S13.2c
+    title: "E-6 set-up: the AI provider will fail APP-001's first review once (server error)"
+    do: php
+    call: Tests\Flow\Hooks\Commercial::armAiError
+    args: { ref: APP-001, kind: server_error }
+
+  - id: S13.2d
+    title: "APP-001 submits Round 2; the provider fails: the review needs attention, no score"
+    actor: applicant01
+    at: "D+267 10:00"
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:aio.app.APP-001.id}}/current-round/submit"
+      multipart:
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_APP-001}}" }
+          - { document_type: "Business plan", file: "{{file:business_plan_APP-001}}" }
+    expect:
+      status: 200
+      db:
+        - { table: application_ai_reviews, where: { application_id: "{{ref:aio.app.APP-001.id}}" }, has: { status: needs_attention } }
+        - { table: application_scores, where: { application_id: "{{ref:aio.app.APP-001.id}}" }, count: 0 }
+
+  - id: E-6a
+    title: "E-6: the failed run is metered as class failure, 0 credits; nothing is reserved"
+    do: php
+    call: Tests\Flow\Hooks\Commercial::reviewUsage
+    args: { program_id: "{{ref:aio.program.id}}" }
+    expect:
+      out:
+        events: 1
+        failure: 1
+        failure_credits: 0
+        customer: 0
+        page_credits: 0
+      db:
+        - { table: commercial_balances, where: { contract_id: "{{ref:contract.id}}" }, has: { available: 32, reserved: 0 } }
+
+  - id: E-6a2
+    title: "E-6: the failed run's AI cost is still recorded (cost above 0)"
+    status: NOT-APPLICABLE
+    reason: "Every cost is 0 in this flow: the fake provider reports the free tier, and the failed call returns no tokens (tokens_in 0). The failure row exists with 0 credits (E-6a); S13.4a/S13.4e show cost 0 for all events."
+
+  - id: S13.2e
+    title: "Six minutes later the PO runs APP-001's review again: AI scores saved (source ai), 20 credits charged (12 left)"
+    actor: po
+    advance: +6m
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:aio.app.APP-001.id}}/ai-review/rerun" }
+    expect:
+      status: 202
+      db:
+        - { table: application_ai_reviews, where: { application_id: "{{ref:aio.app.APP-001.id}}" }, has: { status: ready } }
+        - { table: application_scores, where: { application_id: "{{ref:aio.app.APP-001.id}}", source: ai }, count: 1, has: { total_score: { approx: 85.8 } } }
+        - { table: program_applications, where: { id: "{{ref:aio.app.APP-001.id}}" }, has: { round_status: scored } }
+        - { table: commercial_balances, where: { contract_id: "{{ref:contract.id}}" }, has: { available: 12 } }
+      mail:
+        - { to: po@hff.test, subject: "You have used 85% of your AI credits" }
+    ui: "Program › Round 2 › AI review › Run again"
+
+  - id: E-6b
+    title: "E-6: the rerun is charged as customer usage (20 credits); the failed attempt stays at 0"
+    do: php
+    call: Tests\Flow\Hooks\Commercial::reviewUsage
+    args: { program_id: "{{ref:aio.program.id}}" }
+    expect:
+      out:
+        events: 2
+        failure: 1
+        customer: 1
+        customer_credits: 20
+
+  - id: S13.2f
+    title: "The period is at 96% (288 of 300 used); the 70% and 85% alerts fired once each"
+    do: php
+    call: Tests\Flow\Hooks\Commercial::credits
+    args: { contract_id: "{{ref:contract.id}}" }
+    expect:
+      out:
+        available: 12
+        alerts: ["2027-02-28:threshold_70", "2027-08-28:threshold_70", "2027-08-28:threshold_85"]
+
+  - id: S13.2g
+    title: "APP-002 submits: its review needs 20 credits, 12 remain → paused_credits (not failed); one continuation request; the PO is told"
+    actor: applicant02
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:aio.app.APP-002.id}}/current-round/submit"
+      multipart:
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_APP-002}}" }
+          - { document_type: "Business plan", file: "{{file:business_plan_APP-002}}" }
+    expect:
+      status: 200
+      db:
+        - { table: application_ai_reviews, where: { application_id: "{{ref:aio.app.APP-002.id}}" }, has: { status: paused_credits } }
+        - { table: commercial_continuation_requests, where: { contract_id: "{{ref:contract.id}}" }, count: 1, has: { status: open } }
+        - { table: commercial_balances, where: { contract_id: "{{ref:contract.id}}" }, has: { available: 12, reserved: 0 } }
+      mail:
+        - { to: po@hff.test, subject: "Your AI credits are used up" }
+        - { to: po@hff.test, subject: "Approval needed: continue AI usage" }
+        - { to: po@hff.test, subject: "AI review paused in Semi-Final Panel Review" }
+
+  - id: S13.2h
+    title: "{{item.key}} submits Round 2: paused as well; still one request, no second \"used up\" email"
+    each: data:applicants
+    where: { r1: accepted, key: { not_in: [APP-001, APP-002] } }
+    actor: "{{item.account}}"
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:aio.app.[item.key].id}}/current-round/submit"
+      multipart:
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_[item.key]}}" }
+          - { document_type: "Business plan", file: "{{file:business_plan_[item.key]}}" }
+    expect:
+      status: 200
+      db:
+        - { table: application_ai_reviews, where: { application_id: "{{ref:aio.app.[item.key].id}}" }, has: { status: paused_credits } }
+        - { table: commercial_continuation_requests, where: { contract_id: "{{ref:contract.id}}" }, count: 1 }
+
+  - id: S13.2i
+    title: "Six reviews wait (paused_credits), none failed; exactly one \"credits used up\" and one approval email in total"
+    do: assert
+    expect:
+      db:
+        - { table: application_ai_reviews, where: { status: paused_credits }, count: 6 }
+        - { table: application_ai_reviews, where: { status: failed }, count: 0 }
+        - { table: commercial_usage_events, where: { program_id: "{{ref:aio.program.id}}", action_type: application_review }, count: 2 }
+
+  - id: S13.2j
+    title: "The PO's AI status says paused and points at the open request"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/ai-status }
+    expect:
+      status: 200
+      json:
+        data.paused: true
+        data.open_continuation_request_id: { not_empty: true }
+    capture:
+      continuation.id: data.open_continuation_request_id
+    ui: "Billing & AI usage"
+
+  - id: S13.2k
+    title: "The PO sees the 250-credit bundle option"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/bundle-options }
+    expect:
+      status: 200
+      json:
+        data: { some: { credits: 250 } }
+    capture:
+      bundle.option.id: data.0.id
+
+  - id: NEG-26a
+    title: "NEG-26: the team editor is not the account administrator and cannot approve (403)"
+    actor: po_editor
+    request: { method: POST, uri: "/api/v1/commercial/org/continuation-requests/{{ref:continuation.id}}/approve", json: { type: bundle, bundle_option_id: "{{ref:bundle.option.id}}" } }
+    expect:
+      status: 403
+      body_contains: [not_account_admin]
+      db:
+        - { table: commercial_continuation_requests, where: { id: "{{ref:continuation.id}}" }, has: { status: open } }
+
+  - id: NEG-26b
+    title: "NEG-26: approving a pay-as-you-go continuation without a limit → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/commercial/org/continuation-requests/{{ref:continuation.id}}/approve", json: { type: payg_continuation } }
+    expect:
+      status: 422
+
+  # ── S13.3 The bundle ───────────────────────────────────────────────────────────────────────────────────────
+  - id: S13.3a
+    title: "The PO approves the request with the 250-credit bundle: an invoice of 250.00 is issued; work stays paused until it is paid"
+    actor: po
+    at: "D+267 14:00"
+    request: { method: POST, uri: "/api/v1/commercial/org/continuation-requests/{{ref:continuation.id}}/approve", json: { type: bundle, bundle_option_id: "{{ref:bundle.option.id}}" } }
+    expect:
+      status: 200
+      json:
+        data.invoice.id: { not_empty: true }
+      db:
+        - { table: commercial_continuation_requests, where: { id: "{{ref:continuation.id}}" }, has: { status: approved } }
+        - { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: bundle }, count: 1, has: { status: issued, total_minor: 25000 } }
+        - { table: application_ai_reviews, where: { status: paused_credits }, count: 6 }
+      mail:
+        - { to: po@hff.test, subject: "AI usage request approved" }
+        - { to: po@hff.test, subject: { starts_with: "Invoice " } }
+    capture:
+      invoice.bundle.id: data.invoice.id
+    ui: "Billing & AI usage › Requests › Approve"
+
+  - id: S13.3b
+    title: "admin1 records the bundle payment: 250 credits added and the six paused reviews finish on their own"
+    actor: admin1
+    request:
+      method: POST
+      uri: "/api/v1/commercial/admin/invoices/{{ref:invoice.bundle.id}}/payments"
+      json: { amount_minor: 25000, method: bank, reference: "FLOW-PAY-S13-BUNDLE", received_at: "{{D+267}}" }
+    expect:
+      status: 201
+      db:
+        - { table: commercial_credit_allotments, where: { contract_id: "{{ref:contract.id}}", source: prepaid_bundle }, count: 1, has: { credits_total: 250, invoice_id: "{{ref:invoice.bundle.id}}" } }
+        - { table: application_ai_reviews, where: { status: paused_credits }, count: 0 }
+        - { table: application_scores, where: { round_id: "{{ref:aio.round.R2.id}}", source: ai }, count: 7 }
+      mail:
+        - { to: po@hff.test, subject: "Credits added: 250 credits" }
+    ui: "Staff console › Invoices › Record payment"
+
+  - id: S13.3c
+    title: "Credits after the round: 7 reviews charged (140), 142 left of 550; alerts 70% and 85% still once each"
+    do: php
+    call: Tests\Flow\Hooks\Commercial::credits
+    args: { contract_id: "{{ref:contract.id}}" }
+    expect:
+      out:
+        available: 142
+        reserved: 0
+        open_requests: 0
+        alerts: ["2027-02-28:threshold_70", "2027-08-28:threshold_70", "2027-08-28:threshold_85"]
+        notices: { count: 2 }
+
+  - id: S13.3d
+    title: "Document pages of the re-used files are not charged again (once per file per organization)"
+    do: php
+    call: Tests\Flow\Hooks\Commercial::reviewUsage
+    args: { program_id: "{{ref:aio.program.id}}" }
+    expect:
+      out:
+        customer: 7
+        customer_credits: 140
+        page_credits: 0
+
+  - id: S13.3e
+    title: "Every application of Round 2 is scored by the AI (scored, AI rows only)"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:aio.program.id}}", round_status: scored }, count: 7 }
+        - { table: application_scores, where: { round_id: "{{ref:aio.round.R2.id}}", source: { ne: ai } }, count: 0 }
+
+  # ── E-7 and S13.5 ─────────────────────────────────────────────────────────────────────────────────────────
+  - id: E-7a
+    title: "E-7: the PO adds a human score for APP-006 (70.6); human rows replace the AI's"
+    finding: F-1302
+    actor: po
+    at: "D+268 09:00"
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:aio.app.APP-006.id}}/scores"
+      json: { criterion_scores: [{ criterion: "Business Viability", score: 72 }, { criterion: "Market Opportunity", score: 70 }, { criterion: "Operational Readiness", score: 72 }, { criterion: "Traction and Progress", score: 68 }, { criterion: "Program Alignment", score: 70 }] }
+    expect:
+      status: [200, 201]
+
+  - id: E-7b
+    title: "Today: hand scores are refused in an AI-only round (422); APP-006 keeps its AI score 62.6"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:aio.app.APP-006.id}}/scores"
+      json: { criterion_scores: [{ criterion: "Business Viability", score: 72 }, { criterion: "Market Opportunity", score: 70 }, { criterion: "Operational Readiness", score: 72 }, { criterion: "Traction and Progress", score: 68 }, { criterion: "Program Alignment", score: 70 }] }
+    expect:
+      status: 422
+      json:
+        message: { contains: "scored by the AI only" }
+      db:
+        - { table: program_applications, where: { id: "{{ref:aio.app.APP-006.id}}" }, has: { average_score: { approx: 62.6 } } }
+
+  - id: NEG-25c
+    title: "NEG-25: finalizing before the review period ends → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:aio.round.R2.id}}/finalize" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "after the review period ends" }
+
+  - id: S13.5a
+    title: "The day after the review period the hourly sweep tells the PO once: round scored by AI"
+    at: "D+270 07:00"
+    do: artisan
+    command: ai-reviews:sweep
+    expect:
+      out: { exit_code: 0 }
+      mail:
+        - { to: po@hff.test, subject: "Round Scored by AI — Review and Finalize", count: 1 }
+
+  - id: S13.5b
+    title: "The next sweep sends nothing more"
+    advance: +1h
+    do: artisan
+    command: ai-reviews:sweep
+    expect:
+      out: { exit_code: 0 }
+      mail_count: 0
+
+  - id: S13.5c
+    title: "The PO finalizes on the AI totals: 5 awarded (001, 002, 007, 004, 003), 006 and 005 below 65"
+    actor: po
+    at: "D+270 09:00"
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:aio.round.R2.id}}/finalize" }
+    expect:
+      status: 200
+      json:
+        data.advanced: 5
+        data.not_selected: 2
+      db:
+        - { table: program_rounds, where: { id: "{{ref:aio.round.R2.id}}" }, has: { status: finalized } }
+    ui: "Program › Round 2 › Finalize"
+
+  - id: S13.5d
+    title: "{{item.key}} is awarded"
+    each: data:applicants
+    where: { key: { in: [APP-001, APP-002, APP-007, APP-004, APP-003] } }
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:aio.app.[item.key].id}}" }, has: { status: awarded, round_status: advanced } }
+
+  - id: S13.5e
+    title: "{{item.key}} is not selected (below the threshold of 65)"
+    each: data:applicants
+    where: { key: { in: [APP-006, APP-005] } }
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:aio.app.[item.key].id}}" }, has: { status: rejected, round_status: not_selected } }
+
+  - id: S13.5f
+    title: "The ranking follows the AI totals (A.7): 85.8, 77.8, 75.0, 74.6, 65.6"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:aio.app.APP-007.id}}" }, has: { average_score: { approx: 75.0 } } }
+        - { table: program_applications, where: { id: "{{ref:aio.app.APP-004.id}}" }, has: { average_score: { approx: 74.6 } } }
+        - { table: program_applications, where: { id: "{{ref:aio.app.APP-003.id}}" }, has: { average_score: { approx: 65.6 } } }
+        - { table: program_applications, where: { id: "{{ref:aio.app.APP-005.id}}" }, has: { average_score: { approx: 59.2 } } }
+
+  - id: E-6c
+    title: "E-6: a retry of an already delivered review is class retry (not charged)"
+    status: NOT-APPLICABLE
+    reason: "UsageClassifier marks retry only when a customer event exists for the same review and input hash; the rerun endpoint refuses a ready review (422 'already scored'), so it cannot be reached over HTTP."
+
+  - id: E-6d
+    title: "E-6: an internal test action is class internal_test"
+    status: NOT-APPLICABLE
+    reason: "internal_test needs an internal or trial organization or generator test data; HFF is a paying customer and no flow organization is internal."

@@ -1,0 +1,143 @@
+stage: S14
+title: "Cross-cutting checks: uncontracted AI, tenant holes, unsafe text"
+summary: >
+  After the whole lifecycle: an organization without a contract (OtherCorp) and its AI use (NEG-3), the tenant holes the
+  route sweep found (TenantIsolationTest, F-1402 to F-1407; hiding another organization's program is ISO-2.5, F-001) as repeatable steps, and text that must stay inert (XSS,
+  spreadsheet formulas). The route-by-route sweeps (guest, other organization) are the Pest suites PermissionMatrixTest and
+  TenantIsolationTest; the money and data invariants are flow:verify.
+
+steps:
+  # ── NEG-3: an organization without a contract uses AI ──────────────────────────────────────────────────────────────
+  - id: NEG-3a
+    title: "NEG-3: OtherCorp has no contract; its AI status is not paused"
+    actor: po_other
+    request: { method: GET, uri: /api/v1/commercial/org/ai-status }
+    expect:
+      status: 200
+      json:
+        data.paused: false
+      db:
+        - { table: commercial_contracts, where: { organization_id: "{{ref:org.other.id}}" }, count: 0 }
+    ui: "Billing & AI usage (OtherCorp): no pause banner"
+
+  - id: NEG-3b
+    title: "NEG-3: the credit gate allows an AI review for OtherCorp and meters it in shadow (no contract, no credits)"
+    do: php
+    call: Tests\Flow\Hooks\CrossCutting::gateDecision
+    args: { actor: po_other, action: application_review, units: 1 }
+    expect:
+      out:
+        decision: allow
+        charge_basis: none
+        shadow: true
+      db:
+        - { table: commercial_credit_reservations, where: { organization_id: "{{ref:org.other.id}}" }, count: 0 }
+
+  # ── Tenant holes found by the route sweep (TenantIsolationTest) ────────────────────────────────────────────────────
+  - id: ISO-14a
+    title: "ISO: OtherCorp cannot list the applications of HFF's Round 2 (active / not selected)"
+    finding: F-1402
+    each: [active, not_selected, advanced]
+    actor: po_other
+    request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/applications/{{item.value}}" }
+    expect:
+      status: 403
+      body_not_contains: [applicant01@flow.test, applicant08@flow.test, "GreenLeaf"]
+
+  - id: ISO-14c
+    title: "ISO: OtherCorp cannot read the suppliers (and their bank / M-Pesa details) of an HFF milestone"
+    finding: F-1404
+    actor: po_other
+    request: { method: GET, uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/suppliers" }
+    expect:
+      status: 403
+      body_not_contains: [mpesa_paybill_number, bank_account_number, "400200"]
+
+  - id: ISO-14d
+    title: "ISO: OtherCorp cannot generate applications into HFF's program"
+    finding: F-1407
+    actor: po_other
+    request:
+      method: POST
+      uri: /api/v1/programs/test-data/generate-applications
+      json: { round_id: "{{ref:round.R1.id}}", num_applications: 1 }
+    expect:
+      status: 403
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}" }, count: 10 }
+
+  - id: ISO-14dw
+    title: "Workaround W-09 (F-1407): the generated application is removed"
+    do: php
+    call: Tests\Flow\Hooks\ProgramSetup::removeExtraApplications
+    args: { program_id: "{{ref:program.id}}" }
+    expect:
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}" }, count: 10 }
+
+  - id: PERM-14a
+    title: "PERM: an applicant cannot generate applications either"
+    finding: F-1407
+    actor: applicant02
+    request:
+      method: POST
+      uri: /api/v1/programs/test-data/generate-applications
+      json: { round_id: "{{ref:round.R1.id}}", num_applications: 0 }
+    expect:
+      status: 403
+
+  # ── Text that must stay inert ──────────────────────────────────────────────────────────────────────────────────────
+  - id: S14.1
+    title: "Script and spreadsheet-formula text in a supplier record is stored and returned as plain text"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/supplier-directory
+      json:
+        legal_name: "FLOW | <script>alert('xss')</script><img src=x onerror=alert(1)> Supplies"
+        contact_person: "=HYPERLINK(\"http://evil.example\",\"click\")"
+        phone: "254700000001"
+        email: xss.supplier@flow.test
+        payment_method: other
+        city: "@SUM(1+1)*cmd|' /C calc'!A0"
+    expect:
+      status: 201
+      json:
+        data.legal_name: "FLOW | <script>alert('xss')</script><img src=x onerror=alert(1)> Supplies"
+        data.contact_person: "=HYPERLINK(\"http://evil.example\",\"click\")"
+      headers:
+        Content-Type: { starts_with: application/json }
+    capture:
+      supplier.xss.id: data.id
+    ui: "Organization › Supplier directory: the name shows the tags as text, no alert; Export CSV: the contact and city cells start with ' (text, not a formula)"
+
+  - id: S14.2
+    title: "The PO's supplier list returns the same text (JSON, not HTML)"
+    actor: po
+    request: { method: GET, uri: /api/v1/programs/supplier-directory }
+    expect:
+      status: 200
+      body_contains: ["<script>alert('xss')<\\/script>"]
+      headers:
+        Content-Type: { starts_with: application/json }
+
+  - id: S14.3
+    title: "CSV exports of program and commercial data are built in the browser (formulas quoted there)"
+    status: NOT-APPLICABLE
+    reason: "No program or commercial route exports CSV or Excel. The frontend builds exports itself and prefixes cells that start with = + - @ with ' (tujitume-frontend/src/components/dashboard/list/exportData.js:57-58); checked in the UI checklist (S14.1)."
+
+  # ── Not applicable here ────────────────────────────────────────────────────────────────────────────────────────────
+  - id: S14.4
+    title: "Parallel scoring and parallel credit consumption"
+    status: NOT-APPLICABLE
+    reason: "The runner sends one request at a time through the HTTP kernel. Double submits and duplicate callbacks are covered (NEG-10d, S2.9, S9, S11.6e); the code takes row locks for credit reservations and applications (lockForUpdate). A real concurrency test needs a server and parallel clients."
+
+  - id: S14.5
+    title: "Listing 200 applications stays bounded (< 500 ms)"
+    status: NOT-APPLICABLE
+    reason: "The dataset has ten applications; every request's time is in the run report (the PO's application list takes about 80 ms). A 200-application load needs a generator the business approves (the existing one is F-1407)."
+
+  - id: S14.6
+    title: "Program imports and a knowledge layer"
+    status: NOT-APPLICABLE
+    reason: "Imports exist but are switched off (PROGRAM_IMPORTS_ENABLED=false); no knowledge layer exists (DISCOVERY.md)."

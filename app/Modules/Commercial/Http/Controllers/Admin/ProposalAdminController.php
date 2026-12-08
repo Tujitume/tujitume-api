@@ -122,7 +122,8 @@ class ProposalAdminController extends Controller
 
     public function accept(Request $request, int $proposal, ProposalService $proposals)
     {
-        $data = $request->validate(['name' => 'required|string|max:120', 'title' => 'nullable|string|max:120', 'email' => 'nullable|email']);
+        $data = $request->validate(['name' => 'required|string|max:120', 'title' => 'nullable|string|max:120', 'email' => 'nullable|email',
+            'first_payment' => 'nullable|in:trial,pay_now']);
 
         return $this->act(fn () => $proposals->accept(Proposal::findOrFail($proposal), $data, $request->ip(), (int) $request->user('admin')->id), 'Acceptance recorded.');
     }
@@ -201,7 +202,8 @@ class ProposalAdminController extends Controller
             'subscription.drivers' => 'nullable|array', 'subscription.drivers.*' => ['nullable', 'regex:/^\d{1,12}(\.\d{1,4})?$/'],
             'subscription.platform_driver_totals.*' => ['nullable', 'regex:/^\d{1,12}(\.\d{1,4})?$/'],
             'cost_components.*' => ['nullable', 'regex:/^\d{1,12}(\.\d{1,6})?$/'],
-            'ai.scenarios' => 'nullable|array', 'ai.scenarios.*' => 'nullable|array', 'ai.scenarios.*.*' => ['nullable', 'regex:/^\d{1,12}(\.\d{1,4})?$/'],
+            'ai.reference_costs_micros' => 'nullable|array', 'ai.reference_costs_micros.*' => 'nullable|integer|min:1|max:100000000',
+            'ai.scenarios' => 'nullable|array','ai.scenarios.*' => 'nullable|array', 'ai.scenarios.*.*' => ['nullable', 'regex:/^\d{1,12}(\.\d{1,4})?$/'],
         ]);
 
         // JSON decimals (10.5) arrive as PHP floats; the money classes accept exact strings only

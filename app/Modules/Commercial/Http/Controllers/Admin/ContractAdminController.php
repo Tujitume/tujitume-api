@@ -89,7 +89,9 @@ class ContractAdminController extends Controller
             return $this->domain($e, 422);
         }
 
-        return $this->ok('Launched. The first invoice was sent. The customer has '.config('commercial.starter.share_pct').'% of their AI credits for '.config('commercial.starter.days').' days; paying the invoice gives the rest.', $this->row($c));
+        return $this->ok($c->startsWithTrial()
+            ? 'Launched. The first invoice was sent. The customer has '.config('commercial.starter.share_pct').'% of their AI credits for '.config('commercial.starter.days').' days; paying the invoice gives the rest.'
+            : 'Launched. The first invoice was sent. The customer chose to pay first: their AI credits are added when it is paid.', $this->row($c));
     }
 
     public function status(Request $request, int $contract, string $action, ContractService $contracts)

@@ -1,0 +1,727 @@
+stage: S1
+title: Commercial onboarding (request to launched contract)
+summary: >
+  Harvest Forward Foundation asks for a proposal on the website, claims the account the request opened, and describes
+  its needs. Staff set the pricing rules, run the calculator (A.2), save and approve the proposal (four-eyes for this
+  stage: admin1 prepares, admin2 approves), send it; the customer accepts through the link; the contract (created on
+  acceptance) is launched, the first invoice (USD 3,700) is issued and paid. Clock D-8 to D-2. Ends with an active
+  contract, which program creation in S2 needs (402 subscription_required otherwise).
+
+steps:
+  # ── Website request ────────────────────────────────────────────────────────────────────────────────────────
+  - id: S1.0
+    title: The public request form loads its settings, with no prices
+    actor: guest
+    at: "D-8 09:00"
+    request: { method: GET, uri: /api/v1/public/commercial/intake-config }
+    expect:
+      status: 200
+      json:
+        data.honeypot_field: website
+        data.sources: { count: 2 }
+        data.sources.*.value: { each: { in: [start_pilot, request_proposal] } }
+      body_not_contains: ["USD ", "KES ", "_minor"]
+    ui: "Website › Request a proposal (form)"
+
+  - id: S1.1
+    title: The program owner requests a proposal on the website (lead `new` / `request_proposal`, account opened, staff told)
+    actor: guest
+    request: { method: POST, uri: /api/v1/contact/request-demo, json: "{{data:commercial_payloads.request_proposal}}" }
+    expect:
+      status: 201
+      json:
+        link_sent: true
+      body_not_contains: ["USD ", "KES "]
+      db:
+        - { table: commercial_leads, where: { contact_email: po@hff.test }, count: 1, has: { status: new, source: request_proposal, org_name: "Harvest Forward Foundation" } }
+        - { table: users, where: { email: po@hff.test }, count: 1, has: { user_type_id: 4, password: null } }
+        - { table: organizations, where: { name: "Harvest Forward Foundation" }, count: 1, has: { status: pending_verification } }
+      mail:
+        - { to: po@hff.test, subject: "Set your password to continue your proposal request", link: organization-invitations }
+        - { to: team@flow.test }
+    capture:
+      lead.id: { db: { table: commercial_leads, where: { contact_email: po@hff.test }, column: id } }
+      org.id: { db: { table: organizations, where: { name: "Harvest Forward Foundation" }, column: id } }
+      workspace.id: { db: { table: workspaces, where: { organization_id: "{{ref:org.id}}" }, column: id } }
+      invite.po.token: { mail: { to: po@hff.test, link: organization-invitations }, regex: '~token=([A-Za-z0-9]+)~' }
+    ui: "Website › Request a proposal › Thank-you message"
+
+  - id: S1.1r
+    title: The no-price auto-reply ("Thank you for your interest") reaches the requester with the request
+    finding: F-100
+    actor: guest
+    do: assert
+    expect:
+      mail:
+        - { to: po@hff.test, subject: "Thank you for your interest in Tujitume" }
+
+  - id: NEG-1.1
+    title: "NEG-1: an invalid email is refused (422)"
+    actor: guest
+    request: { method: POST, uri: /api/v1/contact/request-demo, json: { $merge: ["{{data:commercial_payloads.request_proposal}}", { email: "not-an-email" }] } }
+    expect:
+      status: 422
+      json: { errors.email: { exists: true } }
+      mail_count: 0
+
+  - id: NEG-1.2
+    title: "NEG-1: a filled honeypot looks like success but stores nothing"
+    actor: guest
+    request: { method: POST, uri: /api/v1/contact/request-demo, json: { name: "Bot", org: "FLOW Bot Org", email: bot@flow.test, request_type: proposal, website: "http://spam.example" } }
+    expect:
+      status: 201
+      db:
+        - { table: commercial_leads, where: { contact_email: bot@flow.test }, count: 0 }
+        - { table: users, where: { email: bot@flow.test }, count: 0 }
+      mail_count: 0
+
+  - id: NEG-1.3
+    title: "NEG-1: a second proposal request while one is open is flagged as a duplicate"
+    finding: F-102
+    actor: guest
+    request: { method: POST, uri: /api/v1/contact/request-demo, json: "{{data:commercial_payloads.request_proposal}}" }
+    expect:
+      status: 201
+      json: { duplicate: true }
+      db:
+        - { table: commercial_leads, where: { contact_email: po@hff.test }, count: 1 }
+
+  - id: NEG-1.3a
+    title: "NEG-1 (today): a second open request of the same kind is refused with 409 request_already_open"
+    actor: guest
+    request: { method: POST, uri: /api/v1/contact/request-demo, json: "{{data:commercial_payloads.request_proposal}}" }
+    expect:
+      status: 409
+      json: { code: request_already_open }
+      db:
+        - { table: commercial_leads, where: { contact_email: po@hff.test }, count: 1 }
+
+  - id: NEG-1.4
+    title: "NEG-1: five requests in a minute from one address are accepted (422 for the bad email)"
+    each: [1, 2, 3, 4, 5]
+    steps:
+      - id: r
+        actor: guest
+        keep_rate_limits: true
+        request: { method: POST, uri: /api/v1/contact/request-demo, ip: 10.9.9.9, json: { name: "Burst", org: "FLOW Burst", email: "burst-{{item.value}}", request_type: proposal } }
+        expect: { status: 422 }
+
+  - id: NEG-1.5
+    title: "NEG-1: the 6th request in a minute is throttled (429)"
+    finding: F-101
+    actor: guest
+    keep_rate_limits: true
+    request: { method: POST, uri: /api/v1/contact/request-demo, ip: 10.9.9.9, json: { name: "Burst", org: "FLOW Burst", email: "burst-6", request_type: proposal } }
+    expect: { status: 429 }
+
+  - id: NEG-1.5a
+    title: "NEG-1 (today): requests 7 to 10 still pass the throttle; the 11th gets 429"
+    each: [{ n: 7, status: 422 }, { n: 8, status: 422 }, { n: 9, status: 422 }, { n: 10, status: 422 }, { n: 11, status: 429 }]
+    steps:
+      - id: r
+        actor: guest
+        keep_rate_limits: true
+        request: { method: POST, uri: /api/v1/contact/request-demo, ip: 10.9.9.9, json: { name: "Burst", org: "FLOW Burst", email: "burst-{{item.n}}", request_type: proposal } }
+        expect: { status: "{{item.status}}" }
+
+  - id: S1.2
+    title: A second organization asks to start a pilot (lead `start_pilot`, pilot wording, no prices)
+    actor: guest
+    request: { method: POST, uri: /api/v1/contact/request-demo, json: "{{data:commercial_payloads.request_pilot}}" }
+    expect:
+      status: 201
+      json:
+        link_sent: true
+        message: { contains: pilot request }
+      body_not_contains: ["USD ", "KES "]
+      db:
+        - { table: commercial_leads, where: { contact_email: pilot.lead@flow.test }, count: 1, has: { status: new, source: start_pilot } }
+      mail:
+        - { to: pilot.lead@flow.test, subject: "Set your password to continue your pilot request" }
+    ui: "Website › Start a pilot"
+
+  # ── The program owner claims the account and describes the need ───────────────────────────────────────────
+  - id: S1.10a
+    title: The program owner opens the emailed link (set-password page for the account the request opened)
+    actor: guest
+    at: "D-8 10:00"
+    request: { method: GET, uri: "/api/v1/organization-invitations/{{ref:invite.po.token}}" }
+    expect:
+      status: 200
+      json:
+        data.email: po@hff.test
+        data.organization_name: "Harvest Forward Foundation"
+        data.expired: false
+        data.password_only: true
+    ui: "Frontend /organization-invitations/accept?token=…"
+
+  - id: S1.10b
+    title: The program owner sets a password (account claimed; no token is returned, they sign in next)
+    actor: guest
+    request:
+      method: POST
+      uri: /api/v1/organization-invitations/accept
+      json: { token: "{{ref:invite.po.token}}", password: "{{data:password}}", password_confirmation: "{{data:password}}" }
+    expect:
+      status: 200
+      json:
+        message: "Your account is ready."
+      db:
+        - { table: users, where: { email: po@hff.test }, has: { email_verified_at: { exists: true } } }
+        - { table: organization_user_roles, where: { organization_id: "{{ref:org.id}}" }, has: { status: active } }
+    ui: "Frontend › Choose a password"
+
+  - id: S1.10c
+    title: The program owner signs in (token)
+    actor: po
+    do: login
+    expect:
+      out:
+        token: { not_empty: true }
+    ui: "Frontend /login"
+
+  - id: S1.1d
+    title: The program owner completes the private proposal request (lead moves to `scoping`, auto scope v1, no-price auto-reply)
+    actor: po
+    at: "D-8 10:10"
+    request:
+      method: POST
+      uri: /api/v1/commercial/org/requests/proposal
+      json: { answers: "{{data:commercial_payloads.proposal_answers}}", acknowledged: true }
+    expect:
+      status: 201
+      body_not_contains: ["USD ", "KES ", cost_micros, margin]
+      db:
+        - { table: commercial_leads, where: { id: "{{ref:lead.id}}" }, has: { status: scoping, form_submitted_at: { exists: true } } }
+        - { table: commercial_scopes, where: { lead_id: "{{ref:lead.id}}" }, count: 1, has: { version: 1 } }
+      mail:
+        - { to: po@hff.test, subject: "Thank you for your interest in Tujitume", text: { not_contains: "USD " } }
+        - { subject: "New request to price: Harvest Forward Foundation" }
+    ui: "Frontend /request/proposal (private request form)"
+
+  - id: NEG-1.6
+    title: "NEG-1: the same request form cannot be sent without confirming the answers"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/commercial/org/requests/proposal
+      json: { answers: "{{data:commercial_payloads.proposal_answers}}" }
+    expect:
+      status: [409, 422]
+      mail_count: 0
+
+  # ── Staff pipeline ─────────────────────────────────────────────────────────────────────────────────────────
+  - id: S1.3
+    title: admin1 finds the lead and moves it to discovery
+    actor: admin1
+    at: "D-7 09:00"
+    request: { method: PATCH, uri: "/api/v1/commercial/admin/leads/{{ref:lead.id}}", json: { status: discovery, sector: funders, country: Kenya } }
+    expect:
+      status: 200
+      json:
+        data.status.value: discovery
+    ui: "Staff console /admin/commercial#/leads › lead"
+
+  - id: S1.3b
+    title: admin1 records scope v1 for the lead (status scoping)
+    finding: F-103
+    actor: admin1
+    request: { method: POST, uri: "/api/v1/commercial/admin/leads/{{ref:lead.id}}/scopes", json: "{{data:commercial_payloads.scope}}" }
+    expect:
+      status: 201
+      json:
+        data.version: 1
+      db:
+        - { table: commercial_leads, where: { id: "{{ref:lead.id}}" }, has: { status: scoping } }
+    capture:
+      scope.id: data.id
+    ui: "Staff console › lead › Scope"
+
+  - id: S1.3c
+    title: "(today) The staff scope is version 2: the request form already saved version 1"
+    actor: admin1
+    do: assert
+    expect:
+      db:
+        - { table: commercial_scopes, where: { lead_id: "{{ref:lead.id}}" }, count: 2 }
+        - { table: commercial_scopes, where: { lead_id: "{{ref:lead.id}}", version: 2 }, count: 1 }
+        - { table: commercial_leads, where: { id: "{{ref:lead.id}}" }, has: { status: scoping } }
+
+  - id: S1.3d
+    title: admin1 saves the pricing rules of A.2 (single-admin mode takes them into use at once)
+    actor: admin1
+    request: { method: PUT, uri: /api/v1/commercial/admin/pricing-settings, json: "{{data:commercial_payloads.settings}}" }
+    expect:
+      status: 200
+      json:
+        message: { contains: Saved }
+    capture:
+      action.document_analysis.id: { db: { table: commercial_action_types, where: { key: document_analysis }, column: id } }
+    ui: "Staff console › Pricing settings"
+
+  - id: S1.3e
+    title: admin1 adds the two implementation roles of A.2 (developer 35, project manager 30)
+    each: data:commercial_payloads.staff_rates
+    steps:
+      - id: rate
+        actor: admin1
+        request: { method: POST, uri: /api/v1/commercial/admin/costing/staff-rates, json: "{{item}}" }
+        expect: { status: [200, 201] }
+
+  - id: S1.3f
+    title: admin1 adds the platform cost of 200 per month (fixed allocation)
+    actor: admin1
+    request: { method: POST, uri: /api/v1/commercial/admin/costing/cost-items, json: "{{data:commercial_payloads.platform_cost}}" }
+    expect: { status: [200, 201] }
+    ui: "Staff console › Costing › Cost items"
+
+  - id: S1.3g
+    title: The rate card has a document page action (A.2 document_page = 2 credits)
+    finding: F-110
+    actor: admin1
+    do: assert
+    expect:
+      db:
+        - { table: commercial_action_types, where: { key: document_page }, count: 1 }
+
+  - id: S1.3w
+    title: "(workaround F-110) admin1 makes document analysis billable at 2 credits per page instead"
+    actor: admin1
+    request:
+      method: PATCH
+      uri: "/api/v1/commercial/admin/costing/action-types/{{ref:action.document_analysis.id}}"
+      json: "{{data:commercial_payloads.document_billing}}"
+    expect:
+      status: 200
+      db:
+        - { table: commercial_action_types, where: { key: document_analysis }, has: { is_billable: 1 } }
+
+  # ── Calculator and proposal ────────────────────────────────────────────────────────────────────────────────
+  - id: S1.4
+    title: admin1 runs the calculator with A.2 (2,200 / 1,100 / 1.125; first invoice 3,700; nothing saved)
+    actor: admin1
+    at: "D-6 09:00"
+    request: { method: POST, uri: /api/v1/commercial/admin/calculator/run, json: "{{data:commercial_payloads.calculator}}" }
+    expect:
+      status: 200
+      json:
+        data.implementation.cost: { approx: 1000 }
+        data.implementation.recommended_minor: 220000
+        data.subscription.cost_base: { approx: 550 }
+        data.subscription.recommended_floor_minor: 110000
+        data.subscription.included_credits_ai_cost: { approx: 150 }
+        data.credits.payg_price_per_credit: { approx: 1.125, tol: 0.0001 }
+        data.bundles[0].price_minor: 25000
+        data.bundles[0].price_per_credit: { approx: 1.0, tol: 0.0001 }
+        data.invoices.first_minor: 370000
+        data.violations: { not_contains: { severity: block } }
+      db:
+        - { table: commercial_proposals, count: 0 }
+    ui: "Staff console › Calculator"
+
+  - id: S1.4b
+    title: "A volume bundle at factor 1.75 prices a credit at 0.875 (needs approval)"
+    actor: admin1
+    request:
+      method: POST
+      uri: /api/v1/commercial/admin/calculator/run
+      json: { $merge: ["{{data:commercial_payloads.calculator}}", { bundles: [{ factor: "1.75" }], commitment: { months: 12, minimum_credits: "1000" } }] }
+    expect:
+      status: 200
+      json:
+        data.bundles[0].price_per_credit: { approx: 0.875, tol: 0.0001 }
+        data.violations: { contains: { code: volume_pricing, severity: needs_approval } }
+
+  - id: NEG-2.1
+    title: "NEG-2: no control selected blocks (control_not_selected)"
+    actor: admin1
+    request: { method: POST, uri: /api/v1/commercial/admin/calculator/run, json: { $merge: ["{{data:commercial_payloads.calculator}}", { control_mode: null }] } }
+    expect:
+      status: 200
+      json: { data.violations: { contains: { code: control_not_selected, severity: block } } }
+
+  - id: NEG-2.2
+    title: "NEG-2: pay as you go without a monthly cap blocks (unlimited_payg)"
+    actor: admin1
+    request: { method: POST, uri: /api/v1/commercial/admin/calculator/run, json: { $merge: ["{{data:commercial_payloads.calculator}}", { control_mode: capped_payg }] } }
+    expect:
+      status: 200
+      json: { data.violations: { contains: { code: unlimited_payg, severity: block } } }
+
+  - id: NEG-2.3
+    title: "NEG-2: a pilot price without an end date blocks (pilot_discount_without_expiry)"
+    actor: admin1
+    request: { method: POST, uri: /api/v1/commercial/admin/calculator/run, json: { $merge: ["{{data:commercial_payloads.calculator}}", { subscription: { discount_expiry_date: null } }] } }
+    expect:
+      status: 200
+      json: { data.violations: { contains: { code: pilot_discount_without_expiry, severity: block } } }
+
+  - id: NEG-2.4
+    title: "NEG-2: a subscription of 900 needs approval (subscription_below_minimum and margin_below_floor)"
+    actor: admin1
+    request: { method: POST, uri: /api/v1/commercial/admin/calculator/run, json: { $merge: ["{{data:commercial_payloads.calculator}}", { subscription: { proposed_minor: 90000, pilot_minor: null } }] } }
+    expect:
+      status: 200
+      json:
+        data.violations: { contains: { code: subscription_below_minimum, severity: needs_approval } }
+        data.violations.*.code: { contains: margin_below_floor }
+
+  - id: NEG-2.5
+    title: "NEG-2: a bundle factor of 1.5 is out of range (volume_factor_out_of_range blocks)"
+    actor: admin1
+    request: { method: POST, uri: /api/v1/commercial/admin/calculator/run, json: { $merge: ["{{data:commercial_payloads.calculator}}", { bundles: [{ factor: "1.5" }] }] } }
+    expect:
+      status: 200
+      json: { data.violations: { contains: { code: volume_factor_out_of_range, severity: block } } }
+
+  - id: S1.5a
+    title: "Four-eyes on for this stage: the preparer may not approve (COMMERCIAL_SINGLE_ADMIN=false)"
+    actor: admin1
+    do: config
+    set: { commercial.single_admin: false }
+
+  - id: S1.5b
+    title: The staff console reports four-eyes mode
+    actor: admin1
+    request: { method: GET, uri: /api/v1/commercial/admin/me }
+    expect:
+      status: 200
+      json:
+        data.flags.single_admin: false
+        data.permissions: { count: 2, contains: manage, not_contains: approve }
+
+  - id: S1.5
+    title: admin1 saves the proposal draft (pilot discount needs approval, concession "pilot adoption" until D+90)
+    actor: admin1
+    request: { method: POST, uri: /api/v1/commercial/admin/proposals, json: { $merge: [{ lead_id: "{{ref:lead.id}}" }, "{{data:commercial_payloads.calculator}}"] } }
+    expect:
+      status: 201
+      json:
+        data.status.value: draft
+        data.number: { regex: '/^PRP-\d{4}-\d+$/' }
+        data.violations: { contains: { code: pilot_discount, severity: needs_approval, covered: true } }
+      db:
+        - { table: commercial_leads, where: { id: "{{ref:lead.id}}" }, has: { status: proposal_draft } }
+    capture:
+      proposal.id: data.id
+      proposal.number: data.number
+    ui: "Staff console › Calculator › Save to proposal"
+
+  - id: NEG-2.6
+    title: "NEG-2: sending a proposal that is not approved is refused (422)"
+    finding: F-104
+    actor: admin1
+    request: { method: POST, uri: "/api/v1/commercial/admin/proposals/{{ref:proposal.id}}/send" }
+    expect:
+      status: 422
+      mail_count: 0
+
+  - id: NEG-2.6a
+    title: "NEG-2 (today): sending an unapproved proposal answers 409 proposal_not_approved"
+    actor: admin1
+    request: { method: POST, uri: "/api/v1/commercial/admin/proposals/{{ref:proposal.id}}/send" }
+    expect:
+      status: 409
+      json: { errors.code: proposal_not_approved }
+      mail_count: 0
+
+  - id: S1.6a
+    title: admin1 submits the proposal for approval (admin2 is told)
+    actor: admin1
+    at: "D-5 09:00"
+    request: { method: POST, uri: "/api/v1/commercial/admin/proposals/{{ref:proposal.id}}/submit-for-approval" }
+    expect:
+      status: 200
+      db:
+        - { table: commercial_proposals, where: { id: "{{ref:proposal.id}}" }, has: { status: pending_approval } }
+      mail:
+        - { subject: "Proposal awaiting approval: {{ref:proposal.number}}" }
+    ui: "Staff console › Proposal › Submit for approval"
+
+  - id: NEG-2.7
+    title: "NEG-2: admin1 cannot approve their own proposal (403 four_eyes)"
+    actor: admin1
+    request: { method: POST, uri: "/api/v1/commercial/admin/proposals/{{ref:proposal.id}}/approve", json: { comment: "self" } }
+    expect:
+      status: 403
+
+  - id: PERM-C1
+    title: "PERM: admin2 has no finance permission: storing an FX rate is refused (403 forbidden)"
+    actor: admin2
+    request: { method: POST, uri: /api/v1/commercial/admin/fx-rates, json: { rate: "131" } }
+    expect:
+      status: 403
+      json: { errors.code: forbidden }
+
+  - id: PERM-C2
+    title: "PERM: a program owner's token does not open the staff API (401)"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/admin/leads }
+    expect:
+      status: 401
+      body_not_contains: ["Harvest Forward Foundation"]
+
+  - id: S1.6b
+    title: admin2 approves the proposal (approval recorded, concession time-limited)
+    actor: admin2
+    request: { method: POST, uri: "/api/v1/commercial/admin/proposals/{{ref:proposal.id}}/approve", json: { comment: "Pilot terms agreed." } }
+    expect:
+      status: 200
+      db:
+        - { table: commercial_proposals, where: { id: "{{ref:proposal.id}}" }, has: { status: approved, approved_at: { exists: true } } }
+        - { table: commercial_concessions, where: { subject_type: proposal, subject_id: "{{ref:proposal.id}}" }, has: { status: approved, violation_code: pilot_discount, reason: "pilot adoption", expires_at: { starts_with: "{{D+90}}" } } }
+        - { table: commercial_audit_logs, where: { action: proposal.approved, subject_id: "{{ref:proposal.id}}" }, count: 1 }
+    ui: "Staff console › Approvals"
+
+  - id: S1.6c
+    title: Editing the approved proposal creates version 2 and supersedes version 1
+    actor: admin1
+    request:
+      method: PATCH
+      uri: "/api/v1/commercial/admin/proposals/{{ref:proposal.id}}"
+      json: { $merge: ["{{data:commercial_payloads.calculator}}", { valid_until: "{{D+31}}" }] }
+    expect:
+      status: 200
+      json:
+        message: { contains: new version }
+        data.version: 2
+        data.status.value: draft
+      db:
+        - { table: commercial_proposals, where: { id: "{{ref:proposal.id}}" }, has: { status: superseded } }
+    capture:
+      proposal.v1.id: { value: "{{ref:proposal.id}}" }
+      proposal.id: data.id
+
+  - id: S1.6d
+    title: admin1 submits version 2 for approval
+    actor: admin1
+    request: { method: POST, uri: "/api/v1/commercial/admin/proposals/{{ref:proposal.id}}/submit-for-approval" }
+    expect:
+      status: 200
+      db:
+        - { table: commercial_proposals, where: { id: "{{ref:proposal.id}}" }, has: { status: pending_approval, version: 2 } }
+
+  - id: S1.6e
+    title: admin2 approves version 2
+    actor: admin2
+    request: { method: POST, uri: "/api/v1/commercial/admin/proposals/{{ref:proposal.id}}/approve", json: { comment: "Version 2 agreed." } }
+    expect:
+      status: 200
+      db:
+        - { table: commercial_proposals, where: { id: "{{ref:proposal.id}}" }, has: { status: approved } }
+
+  - id: S1.7
+    title: admin1 sends the proposal; the customer gets the email with the link
+    actor: admin1
+    request: { method: POST, uri: "/api/v1/commercial/admin/proposals/{{ref:proposal.id}}/send" }
+    expect:
+      status: 200
+      json:
+        data.share_url: { regex: '~/proposal/[A-Za-z0-9]{32,}~' }
+      db:
+        - { table: commercial_proposals, where: { id: "{{ref:proposal.id}}" }, has: { status: sent, sent_at: { exists: true } } }
+        - { table: commercial_leads, where: { id: "{{ref:lead.id}}" }, has: { status: proposal_sent } }
+      mail:
+        - { to: po@hff.test, subject: "Your Tujitume proposal" }
+    capture:
+      proposal.token: { path: data.share_url, regex: '~/proposal/([A-Za-z0-9]+)~' }
+    ui: "Staff console › Proposal › Send"
+
+  - id: S1.7b
+    title: "The customer opens the link: 7 sections, USD 1,500 normal and 1,200 pilot price, the exact end date, no internal data"
+    actor: guest
+    request: { method: GET, uri: "/api/v1/public/commercial/proposals/{{ref:proposal.token}}" }
+    expect:
+      status: 200
+      json:
+        data.sections: { count: 7 }
+        data.organization_name: "Harvest Forward Foundation"
+        data.can_accept: true
+      body_contains: ["1,500.00", "1,200.00", "{{D+90|long}}", "never extended automatically"]
+      body_not_contains: [cost_micros, loaded_cost, direct_cost, calculator_snapshot, cost_components, policy_version, violations, markup, factor_used, groq]
+    ui: "Frontend /proposal/{token}"
+
+  - id: S1.7c
+    title: Staff download the proposal PDF through a signed link (valid 10 minutes)
+    actor: admin1
+    request: { method: GET, uri: "/api/v1/commercial/admin/proposals/{{ref:proposal.id}}/pdf" }
+    expect:
+      status: 200
+      json:
+        data.url: { contains: signature= }
+    capture:
+      proposal.pdf_url: data.url
+
+  - id: S1.8
+    title: The customer accepts through the link (name, email, time and IP recorded; contract created; staff told)
+    actor: guest
+    at: "D-4 09:00"
+    request: { method: POST, uri: "/api/v1/public/commercial/proposals/{{ref:proposal.token}}/accept", ip: 41.90.1.10, json: "{{data:commercial_payloads.acceptance}}" }
+    expect:
+      status: 200
+      json:
+        data.status.value: accepted
+      db:
+        - { table: commercial_proposals, where: { id: "{{ref:proposal.id}}" }, has: { status: accepted, accepted_at: { exists: true }, acceptance_meta: { contains: "41.90.1.10" } } }
+        - { table: commercial_leads, where: { id: "{{ref:lead.id}}" }, has: { status: { in: [accepted, contracted] } } }
+      mail:
+        - { subject: "Proposal accepted: {{ref:proposal.number}}" }
+    capture:
+      contract.id: { db: { table: commercial_contracts, where: { proposal_id: "{{ref:proposal.id}}" }, column: id } }
+    ui: "Frontend /proposal/{token} › Accept"
+
+  - id: S1.9
+    title: admin1 creates the contract from the accepted proposal (pending, launch checklist)
+    finding: F-105
+    actor: admin1
+    request: { method: POST, uri: /api/v1/commercial/admin/contracts, json: { proposal_id: "{{ref:proposal.id}}" } }
+    expect:
+      status: 201
+      json:
+        data.status.value: pending
+
+  - id: S1.9a
+    title: "(today) The contract already exists (made on acceptance): 409 contract_exists; it is pending and its checklist is complete"
+    actor: admin1
+    request: { method: GET, uri: "/api/v1/commercial/admin/contracts/{{ref:contract.id}}" }
+    expect:
+      status: 200
+      json:
+        data.status.value: pending
+        data.organization_id: "{{ref:org.id}}"
+        data.control_mode: admin_approval
+        data.checklist: { each: { ok: true } }
+        data.first_invoice_minor: 370000
+    ui: "Staff console › Contracts › contract"
+
+  - id: S1.10
+    title: The program owner's account has the organization and its workspace "hff"
+    finding: F-106
+    actor: po
+    at: "D-3 09:00"
+    do: assert
+    expect:
+      db:
+        - { table: workspaces, where: { organization_id: "{{ref:org.id}}" }, has: { slug: hff } }
+
+  - id: S1.10d
+    title: "(today) The workspace slug is made from the organization name: harvest-forward-foundation"
+    actor: po
+    do: assert
+    expect:
+      db:
+        - { table: workspaces, where: { organization_id: "{{ref:org.id}}" }, has: { slug: harvest-forward-foundation } }
+
+  - id: S1.11
+    title: admin1 launches the contract (active; first invoice USD 3,700 issued and emailed; 300 credits)
+    finding: F-107
+    actor: admin1
+    request: { method: POST, uri: "/api/v1/commercial/admin/contracts/{{ref:contract.id}}/launch" }
+    expect:
+      status: 200
+      db:
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { status: active, launched_at: { exists: true } } }
+        - { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: first }, count: 1, has: { status: issued, total_minor: 370000, due_date: "{{D+11}}" } }
+        - { table: commercial_credit_allotments, where: { contract_id: "{{ref:contract.id}}" }, sum: { column: credits_total, approx: 300 } }
+      mail:
+        - { to: po@hff.test, subject: "from Tujitume" }
+    capture:
+      invoice.first.id: { db: { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: first }, column: id } }
+    ui: "Staff console › Contracts › Launch"
+
+  - id: S1.11a
+    title: "(today) Launch gives 75 starter credits (25%) for 7 days and the first invoice is due in 7 days"
+    actor: admin1
+    do: assert
+    expect:
+      db:
+        - { table: commercial_credit_allotments, where: { contract_id: "{{ref:contract.id}}" }, count: 1, has: { source: included, credits_total: { approx: 75 } } }
+        - { table: commercial_invoices, where: { id: "{{ref:invoice.first.id}}" }, has: { due_date: { starts_with: "{{D+4}}" } } }
+
+  - id: S1.11b
+    title: The program owner sees the issued invoice (USD 3,700) in billing
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/invoices }
+    expect:
+      status: 200
+      body_contains: ["3,700.00"]
+      body_not_contains: [cost_micros, loaded_cost, margin, markup, calculator_snapshot, policy_version]
+    ui: "Frontend › Billing › Invoices"
+
+  - id: S1.11c
+    title: admin1 records the bank payment of the first invoice (paid; the rest of the period's credits added)
+    actor: admin1
+    at: "D-2 09:00"
+    request: { method: POST, uri: "/api/v1/commercial/admin/invoices/{{ref:invoice.first.id}}/payments", json: "{{data:commercial_payloads.first_payment}}" }
+    expect:
+      status: 201
+      json:
+        data.status.value: succeeded
+      db:
+        - { table: commercial_invoices, where: { id: "{{ref:invoice.first.id}}" }, has: { status: paid, amount_paid_minor: 370000 } }
+      mail:
+        - { to: po@hff.test, subject: "Payment received" }
+    ui: "Staff console › Invoices › Record payment"
+
+  - id: S1.12
+    title: "The program owner's billing shows 300 credits available and nothing used"
+    finding: F-108
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/credits }
+    expect:
+      status: 200
+      json:
+        data.totals.available: { approx: 300 }
+        data.totals.used_this_period: { approx: 0 }
+        data.totals.total_this_period: { approx: 300 }
+    ui: "Frontend › Billing › AI credits"
+
+  - id: S1.12a
+    title: "(today) After payment the period shows 75 of 375 credits used (the expired starter allotment is counted)"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/credits }
+    expect:
+      status: 200
+      json:
+        data.totals.available: { approx: 300 }
+        data.totals.used_this_period: { approx: 75 }
+        data.totals.total_this_period: { approx: 375 }
+
+  - id: E-1
+    title: "E-1: the customer's billing pages show no internal pricing data (costs, factors, margins, provider)"
+    each: [billing/overview, credits, usage, ai-status, bundle-options, invoices, continuation-requests]
+    steps:
+      - id: get
+        actor: po
+        request: { method: GET, uri: "/api/v1/commercial/org/{{item.value}}" }
+        expect:
+          status: 200
+          body_not_contains: [cost_micros, loaded_cost, direct_cost, '"factor"', factor_used, margin, markup, reference_loaded, calculator_snapshot, cost_components, unit_cost, '"provider"', groq, openrouter, "gpt-", policy_version, violations]
+        ui: "Frontend › Billing"
+
+  - id: S1.12b
+    title: The billing overview shows the active contract with the pilot price and the administrator-approval control
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/billing/overview }
+    expect:
+      status: 200
+      json:
+        data.has_contract: true
+        data.contract.status.value: active
+        data.contract.control_mode.value: admin_approval
+        data.contract.subscription.discount_expiry_date: { starts_with: "{{D+90}}" }
+
+  - id: S1.13
+    title: Back to the production setting (single-admin) for the rest of the flow
+    actor: admin1
+    do: config
+    set: { commercial.single_admin: true }
+
+  - id: S1.13b
+    title: The staff console reports single-admin mode again
+    actor: admin1
+    request: { method: GET, uri: /api/v1/commercial/admin/me }
+    expect:
+      status: 200
+      json:
+        data.flags.single_admin: true

@@ -48,8 +48,8 @@ return new class extends Migration
                 foreach ($programs as $program) {
                     DB::table('programs')->where('id', $program->id)->update([
                         'timezone' => 'UTC',
-                        'application_opens_at' => $day($program->application_start_date) ? $day($program->application_start_date) . ' 00:00:00' : null,
-                        'application_closes_at' => $day($program->application_deadline) ? $day($program->application_deadline) . ' 23:59:59' : null,
+                        'application_opens_at' => $day($program->application_start_date ?? null) ? $day($program->application_start_date ?? null) . ' 00:00:00' : null,
+                        'application_closes_at' => $day($program->application_deadline ?? null) ? $day($program->application_deadline ?? null) . ' 23:59:59' : null,
                     ]);
                 }
             });
@@ -58,8 +58,8 @@ return new class extends Migration
             ->chunkById(500, function ($rounds) use ($day) {
                 foreach ($rounds as $round) {
                     DB::table('program_rounds')->where('id', $round->id)->update([
-                        'opens_at' => $day($round->open_date) ? $day($round->open_date) . ' 00:00:00' : null,
-                        'closes_at' => $day($round->close_date) ? $day($round->close_date) . ' 23:59:59' : null,
+                        'opens_at' => $day($round->open_date ?? null) ? $day($round->open_date ?? null) . ' 00:00:00' : null,
+                        'closes_at' => $day($round->close_date ?? null) ? $day($round->close_date ?? null) . ' 23:59:59' : null,
                     ]);
                 }
             });

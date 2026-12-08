@@ -43,6 +43,11 @@ class CommercialMpesaService
     public function initiate(Invoice $invoice, string $phone, User $user): Payment
     {
         if (! $invoice->isPayable()) throw new \DomainException('invoice_not_payable');
+        if (self::onSandbox() && ! config('commercial.mpesa.allow_sandbox')) {
+            ErrorLogService::report(new \RuntimeException('Commercial M-Pesa refused: LIPR is the sandbox (no prompt on the phone). Set the live LIPR_* values in .env.'),
+                ['area' => 'commercial.mpesa', 'invoice_id' => $invoice->id]);
+            throw new \DomainException('mpesa_unavailable:M-Pesa is not set up for live payments yet. Please pay by bank transfer, or try again later.');
+        }
         $rate = $invoice->fx_rate_snapshot !== null ? (string) $invoice->fx_rate_snapshot : $this->fx->current()?->rate;
         $kes = self::kesAmount($invoice, $rate !== null ? (string) $rate : null);
         $wallet = Setting::where('key', 'platform_lipr_wallet')->value('value');
@@ -55,7 +60,8 @@ class CommercialMpesaService
         $payload = [
             'requestId' => $requestId,
             'resultUrl' => LiprCallback::url((string) config('commercial.mpesa.callback_path')),
-            'timeoutUrl' => LiprCallback::url('/lipr-callback/timeout'),
+            // A prompt that is not answered ends the payment here too (the shared timeout URL only logs it)
+            'timeoutUrl' => LiprCallback::url((string) config('commercial.mpesa.callback_path')),
             'metadata' => ['listingId' => 'commercial-invoice-'.$invoice->id],
             'wallet' => $wallet,
             'narration' => 'Tujitume invoice '.$invoice->number,
@@ -108,8 +114,22 @@ class CommercialMpesaService
 
             return $this->payments->succeed($payment, ['provider_amount_kes' => (string) $amount]);
         }
+        // Not final yet (the customer may still enter the PIN): keep waiting for the result
+        if ($status === '' || in_array($status, self::IN_PROGRESS, true)) return $payment;
 
-        return $this->payments->fail($payment, 'M-Pesa reported: '.($t['transactionStatus'] ?? 'failed'));
+        return $this->payments->fail($payment, match (true) {
+            in_array($status, ['timeout', 'timedout', 'timed_out', 'expired'], true) => 'The M-Pesa prompt was not answered in time.',
+            in_array($status, ['cancelled', 'canceled', 'rejected', 'declined'], true) => 'The payment was cancelled on the phone.',
+            default => 'M-Pesa reported: '.($t['transactionStatus'] ?? 'failed'),
+        });
+    }
+
+    public const IN_PROGRESS = ['pending', 'processing', 'queued', 'initiated', 'in_progress', 'inprogress', 'accepted', 'submitted'];
+
+    /** The LIPR sandbox: accepts the request but sends no real prompt to the phone. */
+    public static function onSandbox(): bool
+    {
+        return str_contains(strtolower((string) config('services.lipr.base_path')), 'sandbox');
     }
 
     private static function findReference(mixed $node): ?string

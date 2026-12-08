@@ -37,6 +37,16 @@ it('meters an AI review (one event per run) and charges credits from the include
         ->and(app(CreditLedger::class)->balance($c)->available)->toBe('198.0000');
 });
 
+it('charges nothing when the AI step could not run (no consent, no provider, switched off)', function () {
+    $c = $this->activeContract();
+    config(['ai_review.providers.groq.allow_applicant_data' => false]); // the organization has not confirmed applicant data may go to the AI
+    app(AiReviewDispatcher::class)->dispatchFor($this->application);
+
+    expect(cmLatestReview()->status)->toBe('needs_attention')->and(cmLatestReview()->error)->toContain('not yet confirmed')->and($this->llm->requests)->toBeEmpty()
+        ->and((string) UsageEvent::where('action_type', 'application_review')->value('credits_charged'))->not->toBe('2.0000')
+        ->and(app(CreditLedger::class)->balance($c)->available)->toBe('200.0000')->and(app(CreditLedger::class)->balance($c)->reserved)->toBe('0.0000');
+});
+
 it('behaves exactly the same with metering on and no contract (shadow, no charge)', function () {
     app(AiReviewDispatcher::class)->dispatchFor($this->application);
     expect(cmLatestReview()->status)->toBe('ready')->and(UsageEvent::where('action_type', 'application_review')->value('credits_charged'))->toBe('0.0000');
@@ -79,4 +89,35 @@ it('leaves the AI pipeline untouched when the module is disabled', function () {
     app(AiReviewDispatcher::class)->dispatchFor($this->application);
 
     expect(cmLatestReview()->status)->toBe('ready')->and(UsageEvent::count())->toBe(0);
+});
+
+it('lets a round switch to AI review only while AI credits are available', function () {
+    config(['commercial.enforcement' => 'enforce']);
+    $this->round->update(['status' => 'draft', 'review_method' => 'manual']);
+    $c = $this->activeContract(['control_mode' => 'hard_stop']);
+    $ledger = app(CreditLedger::class);
+    $ledger->consume($c, Credits::of($ledger->balance($c)->available), 'drain');
+
+    $this->patchRound(['review_method' => 'ai_assisted'])->assertStatus(422)->assertJsonValidationErrors('review_method');
+    $this->patchRound(['review_method' => 'ai_only', 'confirm_ai_only' => true])->assertStatus(422)->assertJsonValidationErrors('review_method');
+    expect($this->round->fresh()->review_method)->toBe('manual');
+    $this->patchRound(['review_method' => 'manual'])->assertOk();
+
+    // credits again: allowed
+    $ledger->allot($c, 'goodwill', Credits::of('10'), now(), now()->addDays(30), 'gw-choice');
+    $this->patchRound(['review_method' => 'ai_assisted'])->assertOk();
+
+    // a round already on AI keeps it when the credits run out, and its other settings still save
+    $ledger->consume($c, Credits::of($ledger->balance($c)->available), 'drain2');
+    $this->patchRound(['review_method' => 'ai_assisted', 'ai_review_config' => ['instructions' => 'Prefer rural impact.']])->assertOk();
+});
+
+it('leaves AI review open as before without a contract or with enforcement off', function () {
+    $this->round->update(['status' => 'draft', 'review_method' => 'manual']);
+    $this->patchRound(['review_method' => 'ai_assisted'])->assertOk(); // no contract
+    $this->round->update(['review_method' => 'manual']);
+    $c = $this->activeContract(['control_mode' => 'hard_stop']);
+    $ledger = app(CreditLedger::class);
+    $ledger->consume($c, Credits::of($ledger->balance($c)->available), 'drain');
+    $this->patchRound(['review_method' => 'ai_assisted'])->assertOk(); // enforcement off
 });

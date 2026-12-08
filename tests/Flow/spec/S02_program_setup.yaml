@@ -1,0 +1,1308 @@
+stage: S2
+title: Program setup
+summary: >
+  D0. The program owner (PO) invites the team (editor, viewer, two internal reviewers) and two external reviewers, creates
+  the AI-assisted program (A.3), configures Round 1 (owner review, match-score questions) and Round 2 (panel review, AI
+  criteria, load-balanced reviewers), funds the program wallet through the organization wallet (simulated M-Pesa STK +
+  callback), and publishes Round 1. A second organization (OtherCorp) is opened to check that nothing crosses
+  organizations. Custom program fields no longer exist in the code: the seven scoring factors are Round 1 questions with
+  match points (F-204).
+
+steps:
+  # ── Accounts: a second organization for the isolation checks, then the PO's team ────────────────────────────────────
+  - id: S2.0o
+    title: A second organization (OtherCorp) asks for a proposal on the website, so the isolation checks have another tenant
+    actor: guest
+    at: "D+0 09:00"
+    request:
+      method: POST
+      uri: /api/v1/contact/request-demo
+      ip: 10.9.2.1
+      json: { name: "Imani Kariuki", org: "OtherCorp Impact Ltd", email: po@othercorp.test, request_type: proposal, timezone: Africa/Nairobi }
+    expect:
+      status: 201
+      json: { link_sent: true }
+    capture:
+      invite.po_other.token: { mail: { to: po@othercorp.test, link: organization-invitations }, regex: '~token=([A-Za-z0-9]+)~' }
+      org.other.id: { db: { table: organizations, where: { name: "OtherCorp Impact Ltd" }, column: id } }
+    ui: "Website › Request a proposal"
+
+  - id: S2.0o2
+    title: The OtherCorp owner sets a password
+    actor: guest
+    request:
+      method: POST
+      uri: /api/v1/organization-invitations/accept
+      json: { token: "{{ref:invite.po_other.token}}", password: "{{data:password}}", password_confirmation: "{{data:password}}" }
+    expect:
+      status: 200
+
+  - id: S2.0o3
+    title: The OtherCorp owner signs in
+    actor: po_other
+    do: login
+    expect:
+      out:
+        token: { not_empty: true }
+
+  - id: S2.0t
+    title: The PO invites {{item.key}} to the team (role {{item.role_id}}); the member accepts with a password and signs in
+    each: data:program_payloads.team
+    steps:
+      - id: invite
+        actor: po
+        request:
+          method: POST
+          uri: /api/v1/register/org-team-member
+          json:
+            user_type_id: 4
+            organization_id: "{{ref:org.id}}"
+            role_id: "{{item.role_id}}"
+            email: "{{actor:[item.key].email}}"
+            first_name: "{{data:accounts.[item.key].first_name}}"
+            last_name: "{{data:accounts.[item.key].last_name}}"
+        expect:
+          status: 201
+          json:
+            email_sent: true
+          db:
+            - { table: users, where: { email: "{{actor:[item.key].email}}" }, has: { user_type_id: 4, organization_id: "{{ref:org.id}}", password: null } }
+          mail:
+            - { to: "{{actor:[item.key].email}}", subject: "You've been invited to join Harvest Forward Foundation", link: organization-invitations }
+        capture:
+          "invite.{{item.key}}.token": { mail: { to: "{{actor:[item.key].email}}", link: organization-invitations }, regex: '~token=([A-Za-z0-9]+)~' }
+        ui: "Settings › Team › Invite member"
+      - id: accept
+        actor: guest
+        request:
+          method: POST
+          uri: /api/v1/organization-invitations/accept
+          json:
+            token: "{{ref:invite.[item.key].token}}"
+            display_name: "{{data:accounts.[item.key].first_name}} {{data:accounts.[item.key].last_name}}"
+            phone: "{{item.phone}}"
+            password: "{{data:password}}"
+            password_confirmation: "{{data:password}}"
+        expect:
+          status: 200
+          db:
+            - { table: organization_user_roles, where: { organization_id: "{{ref:org.id}}", user_id: "{{actor:[item.key].id}}" }, has: { status: active, role_id: "{{item.role_id}}" } }
+        ui: "Frontend /organization-invitations/accept"
+      - id: login
+        actor: "{{item.key}}"
+        do: login
+        expect:
+          out:
+            token: { not_empty: true }
+
+  - id: S2.0x
+    title: The PO invites the external reviewers {{item.key}} (Business Coaches, user type 6); each accepts and signs in
+    each: data:program_payloads.external_reviewers
+    steps:
+      - id: invite
+        actor: po
+        request:
+          method: POST
+          uri: /api/v1/register/external-reviewer
+          json:
+            user_type_id: 6
+            organization_id: "{{ref:org.id}}"
+            email: "{{actor:[item.key].email}}"
+            first_name: "{{data:accounts.[item.key].first_name}}"
+            last_name: "{{data:accounts.[item.key].last_name}}"
+        expect:
+          status: 201
+          db:
+            - { table: users, where: { email: "{{actor:[item.key].email}}" }, has: { user_type_id: 6, organization_id: "{{ref:org.id}}" } }
+          mail:
+            - { to: "{{actor:[item.key].email}}", subject: "Business Coach for Harvest Forward Foundation", link: organization-invitations }
+        capture:
+          "invite.{{item.key}}.token": { mail: { to: "{{actor:[item.key].email}}", link: organization-invitations }, regex: '~token=([A-Za-z0-9]+)~' }
+        ui: "Reviewer Management › Invite Business Coach"
+      - id: accept
+        actor: guest
+        request:
+          method: POST
+          uri: /api/v1/organization-invitations/accept
+          json:
+            token: "{{ref:invite.[item.key].token}}"
+            display_name: "{{data:accounts.[item.key].first_name}} {{data:accounts.[item.key].last_name}}"
+            phone: "{{item.phone}}"
+            password: "{{data:password}}"
+            password_confirmation: "{{data:password}}"
+        expect:
+          status: 200
+      - id: login
+        actor: "{{item.key}}"
+        do: login
+        expect:
+          out:
+            token: { not_empty: true }
+
+  - id: S2.0m
+    title: The team list shows the four members as active
+    actor: po
+    request: { method: GET, uri: /api/v1/organizations/team-members }
+    expect:
+      status: 200
+      body_contains: [po.editor@hff.test, po.viewer@hff.test, rev.a@hff.test, rev.b@hff.test]
+    ui: "Settings › Team"
+
+  # ── S2.1 Program ─────────────────────────────────────────────────────────────────────────────────────────────────────
+  - id: S2.0i
+    title: The industry list has Agriculture (A.3)
+    finding: F-200
+    do: assert
+    expect:
+      db:
+        - { table: program_industries, where: { name: Agriculture }, count: 1 }
+
+  - id: S2.0ia
+    title: "Today: no Agriculture industry; the flow uses \"Development Programs\""
+    do: assert
+    expect:
+      db:
+        - { table: program_industries, where: { name: "Development Programs" }, count: 1 }
+    capture:
+      industry.id: { db: { table: program_industries, where: { name: "Development Programs" }, column: id } }
+
+  - id: NEG-4f
+    title: "NEG-4: creating a program without a token is refused (401)"
+    actor: guest
+    request: { method: POST, uri: /api/v1/programs/create-program, json: { program_title: "FLOW | no token" } }
+    expect:
+      status: 401
+
+  - id: NEG-4b
+    title: "NEG-4: application deadline before the start date → 422"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/create-program
+      json: { $merge: ["{{data:program_payloads.create}}", { program_industry_id: "{{ref:industry.id}}", application_deadline: "{{D+5}}" }] }
+    expect:
+      status: 422
+      json:
+        errors.application_deadline: { exists: true }
+      db:
+        - { table: programs, where: { user_id: "{{actor:po.id}}" }, count: 0 }
+
+  - id: NEG-4c
+    title: "NEG-4: funding per business above the program total → 422"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/create-program
+      json: { $merge: ["{{data:program_payloads.create}}", { program_industry_id: "{{ref:industry.id}}", funding_per_business: 6000000 }] }
+    expect:
+      status: 422
+      json:
+        errors.funding_per_business: { exists: true }
+
+  - id: NEG-4d
+    title: "NEG-4: a multi-round program without total_rounds → 422"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/create-program
+      json: { $merge: ["{{data:program_payloads.create}}", { program_industry_id: "{{ref:industry.id}}", total_rounds: null }] }
+    expect:
+      status: 422
+      json:
+        errors.total_rounds: { exists: true }
+
+  - id: PERM-2.1
+    title: "PERM: the viewer cannot create a program (role layer, 403)"
+    actor: po_viewer
+    request:
+      method: POST
+      uri: /api/v1/programs/create-program
+      json: { $merge: ["{{data:program_payloads.create}}", { program_industry_id: "{{ref:industry.id}}" }] }
+    expect:
+      status: 403
+      db:
+        - { table: programs, where: { user_id: "{{actor:po_viewer.id}}" }, count: 0 }
+
+  - id: PERM-2.2
+    title: "PERM: an organization without a plan or contract cannot create a program (402)"
+    actor: po_other
+    request:
+      method: POST
+      uri: /api/v1/programs/create-program
+      json: { $merge: ["{{data:program_payloads.create}}", { program_industry_id: "{{ref:industry.id}}", program_title: "FLOW | OtherCorp program" }] }
+    expect:
+      status: 402
+      json:
+        success: false
+        message: { contains: "Choose a plan" }
+
+  - id: S2.1
+    title: The PO creates the program with the core fields only (A.3), answer 201
+    finding: F-201
+    actor: po
+    at: "D+0 10:00"
+    request:
+      method: POST
+      uri: /api/v1/programs/create-program
+      json: { $merge: ["{{data:program_payloads.create}}", { program_industry_id: "{{ref:industry.id}}" }] }
+    expect:
+      status: 201
+    capture:
+      program.id: data.program.id
+      program.public_id: data.program.public_id
+      round.R1.id: data.firstRound.id
+    ui: "Programs › New program (wizard: basics, funding, dates)"
+
+  - id: S2.1a
+    title: "Today: 200; draft; max awardees 5; Round 1 created with it; wallet inactive; legacy fields ignored"
+    do: assert
+    expect:
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { status: draft, max_awardees: 5, match_score_limit: 60, use_match_score: 1, currency: KES, total_rounds: 2, program_type: multi_round, user_id: "{{actor:po.id}}" } }
+        - { table: program_rounds, where: { program_id: "{{ref:program.id}}" }, count: 1, has: { round_number: 1, status: draft, assignment_type: owner_only, assignment_method: manual, review_method: manual } }
+        - { table: program_wallets, where: { program_id: "{{ref:program.id}}" }, count: 1, has: { status: inactive, balance: 0, total_deposited: 0 } }
+    capture:
+      program.wallet.id: { db: { table: program_wallets, where: { program_id: "{{ref:program.id}}" }, column: id } }
+
+  - id: S2.1b
+    title: A new program is hidden until it is published (design)
+    finding: F-202
+    do: assert
+    expect:
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { visible: 0 } }
+
+  - id: S2.1w
+    title: "Workaround: the PO hides the program (today `visible` defaults to true)"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/programs/{{ref:program.id}}", json: { visible: false } }
+    expect:
+      status: 200
+      json:
+        success: true
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { visible: 0, status: draft } }
+    ui: "Program settings › Visibility"
+
+  - id: S2.1c
+    title: The program owner reads the program wallet (inactive, empty, KES)
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/{{ref:program.id}}/wallets" }
+    expect:
+      status: 200
+      json:
+        wallet.id: "{{ref:program.wallet.id}}"
+        wallet.status: inactive
+        wallet.currency: KES
+    ui: "Program › Wallet"
+
+  - id: NEG-4a
+    title: "NEG-4: choosing AI-assisted review before the AI privacy acknowledgment → 422 ai_privacy_ack_required"
+    finding: F-203
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { review_method: ai_assisted } }
+    expect:
+      status: 422
+      body_contains: [ai_privacy_ack_required]
+
+  - id: NEG-4a-w
+    title: "Today the choice is accepted without the acknowledgment; the PO switches Round 1 back to manual"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { review_method: manual } }
+    expect:
+      status: 200
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { review_method: manual } }
+
+  - id: S2.1e
+    title: The PO gives the AI privacy acknowledgment for the organization
+    actor: po
+    request: { method: POST, uri: /api/v1/programs/ai-privacy-ack, json: { confirm: true } }
+    expect:
+      status: 200
+      json:
+        success: true
+        data.provider: groq
+      db:
+        - { table: organizations, where: { id: "{{ref:org.id}}" }, has: { ai_data_ack_at: { exists: true }, ai_data_ack_by: "{{actor:po.id}}" } }
+    ui: "Program › Round › Review method › AI privacy notice"
+
+  - id: NEG-9c
+    title: "NEG-9: publishing a round without scoring criteria → 422 naming scoring_criteria"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/publish" }
+    expect:
+      status: 422
+      json:
+        message: "Round is not ready to be published."
+        errors.scoring_criteria: { exists: true }
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { status: draft } }
+
+  # ── S2.2 Scoring factors (custom fields no longer exist) ─────────────────────────────────────────────────────────────
+  - id: S2.2
+    title: The PO creates the 11 program custom fields (7 scoring factors, 4 info fields)
+    finding: F-204
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/programs/{{ref:program.id}}/custom-fields"
+      json: { key: counties, label: "Counties of operation", type: multi_select, options: [Nairobi, Kiambu, Nakuru] }
+    expect:
+      status: 201
+
+  - id: S2.2a
+    title: "Today: an optional question cannot count in the match score (the design's optional scoring fields)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/questions"
+      json: { question_text: "FLOW | optional scored", question_type: yes_no, is_required: false, display_order: 30, use_in_match_score: true, match_points: 10, match_answers: ["yes"] }
+    expect:
+      status: 422
+      body_contains: ["must be required"]
+
+  - id: NEG-5a
+    title: "NEG-5: option points on a number question → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/questions"
+      json: { question_text: "FLOW | number with options", question_type: number, is_required: true, display_order: 31, use_in_match_score: true, match_points: 10, match_answers: { Nakuru: 5 } }
+    expect:
+      status: 422
+      json:
+        errors.match_answers: { exists: true }
+
+  - id: NEG-5b
+    title: "NEG-5: a target option that is not in the options list (\"Mining\") → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/questions"
+      json: { question_text: "FLOW | target not in options", question_type: dropdown, options: [Horticulture, Dairy], is_required: true, display_order: 32, use_in_match_score: true, match_points: 10, match_answers: { Mining: 10 } }
+    expect:
+      status: 422
+      json:
+        errors.match_answers: { exists: true }
+
+  - id: NEG-5b2
+    title: "NEG-5: one unknown target option among valid ones (\"Mining\") → 422"
+    finding: F-208
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/questions"
+      json: { question_text: "FLOW | target partly outside options", question_type: checkbox, options: [Nakuru, Kiambu], is_required: true, display_order: 34, use_in_match_score: true, match_points: 10, match_answers: { Nakuru: 5, Mining: 5 } }
+    expect:
+      status: 422
+    capture:
+      question.neg5b2.id: data.id
+
+  - id: NEG-5b2a
+    title: "Today: 201 and \"Mining\" is dropped without a word; the PO deletes the test question"
+    actor: po
+    request: { method: DELETE, uri: "/api/v1/programs/questions/{{ref:question.neg5b2.id}}" }
+    expect:
+      status: 200
+      db:
+        - { table: round_custom_questions, where: { round_id: "{{ref:round.R1.id}}", question_text: "FLOW | target partly outside options" }, count: 0 }
+
+  - id: NEG-5c
+    title: "NEG-5: zero match points → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/questions"
+      json: { question_text: "FLOW | zero points", question_type: yes_no, is_required: true, display_order: 33, use_in_match_score: true, match_points: 0, match_answers: ["yes"] }
+    expect:
+      status: 422
+      json:
+        errors.match_points: { exists: true }
+
+  - id: NEG-5d
+    title: "NEG-5: a 51st field is refused"
+    status: NOT-APPLICABLE
+    reason: "Custom fields were removed (F-204); round questions have no count limit (RoundQuestionController@store)."
+
+  - id: S2.4r2
+    title: The PO creates Round 2 "Semi-Final Panel Review" (external reviewers, load-balanced, threshold 65, max 5, AI-assisted)
+    actor: po
+    at: "D+0 10:20"
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/rounds"
+      json: "{{data:program_payloads.r2}}"
+    expect:
+      status: 201
+    capture:
+      round.R2.id: data.id
+
+  - id: NEG-5e
+    title: "NEG-5: a scored question on Round 2 → 422 (The match score only applies to Round 1.)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/questions"
+      json: { question_text: "FLOW | scored R2", question_type: yes_no, is_required: true, display_order: 30, use_in_match_score: true, match_points: 10, match_answers: ["yes"] }
+    expect:
+      status: 422
+      json:
+        errors.use_in_match_score: { exists: true }
+      db:
+        - { table: round_custom_questions, where: { round_id: "{{ref:round.R2.id}}", question_text: "FLOW | scored R2" }, count: 0 }
+
+  # ── S2.4 Rounds ──────────────────────────────────────────────────────────────────────────────────────────────────────
+  - id: NEG-6c-1
+    title: "NEG-6: weighted criteria that sum to 90 are saved (the check runs when the step is confirmed)"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { rubric_mode: weighted, scoring_criteria: "{{data:program_payloads.r1_criteria_bad}}" } }
+    expect:
+      status: 200
+
+  - id: NEG-6c
+    title: "NEG-6: confirming the scoring step with weights summing to 90 → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/configuration-steps", json: { step: scoring } }
+    expect:
+      status: 422
+      json:
+        message: "This step is not complete yet."
+
+  - id: S2.4a
+    title: The PO configures Round 1 "Public Application" (owner review, manual advancement, manual review, 2 knockouts, pitch deck)
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: "{{data:program_payloads.r1}}" }
+    expect:
+      status: 200
+      json:
+        success: true
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { round_name: "Public Application", assignment_type: owner_only, assignment_method: manual, advancement_mode: manual, review_method: manual, status: draft } }
+        - { table: round_custom_questions, where: { round_id: "{{ref:round.R1.id}}", question_type: knockout }, count: 2 }
+    capture:
+      question.R1.KO-1.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:round.R1.id}}", question_text: "Is your business registered in Kenya?" }, column: id } }
+      question.R1.KO-2.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:round.R1.id}}", question_text: "Has your business been operating for at least 12 months?" }, column: id } }
+    ui: "Program › Round 1 › Setup"
+
+  - id: S2.4b
+    title: Round 1 has no assignment method (owner review) (design)
+    finding: F-205
+    do: assert
+    expect:
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { assignment_method: null } }
+
+  - id: NEG-6a
+    title: "NEG-6: an assignment method on an owner-only round → 422"
+    finding: F-205
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { assignment_method: round_robin } }
+    expect:
+      status: 422
+
+  - id: NEG-6a-w
+    title: "Today it is accepted; the PO sets Round 1 back to manual"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { assignment_method: manual } }
+    expect:
+      status: 200
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { assignment_method: manual } }
+
+  - id: S2.4c
+    title: Round 2 is saved as designed (round 2, draft, one knockout question)
+    do: assert
+    expect:
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R2.id}}" }, has: { round_number: 2, assignment_type: external, assignment_method: load_balanced, advancement_mode: score_threshold, score_threshold: 65, max_advancing: 5, tie_breaker_rule: manual, review_method: ai_assisted, status: draft } }
+        - { table: round_custom_questions, where: { round_id: "{{ref:round.R2.id}}", question_type: knockout }, count: 1 }
+    capture:
+      question.R2.KO-1.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:round.R2.id}}", question_type: knockout }, column: id } }
+    ui: "Program › Add round"
+
+  - id: S2.4d
+    title: The program stays a draft until Round 1 is published (design)
+    finding: F-206
+    do: assert
+    expect:
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { status: draft } }
+
+  - id: S2.4e
+    title: "Today: creating the last round set the program to `published`; it stays hidden, so applicants do not see it"
+    actor: po_other
+    request: { method: GET, uri: /api/v1/programs/public-programs }
+    expect:
+      status: 200
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { status: published, visible: 0 } }
+      body_not_contains: ["FLOW | Harvest Forward Fund"]
+
+  - id: S2.4f
+    title: The PO lets both internal and external reviewers review Round 2 (`both` is accepted on update only)
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}", json: { assignment_type: both } }
+    expect:
+      status: 200
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R2.id}}" }, has: { assignment_type: both } }
+
+  - id: S2.4g
+    title: Saving Round 2 again with its knockout question keeps one knockout question (design)
+    finding: F-207
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}", json: { knockout_questions: "{{data:program_payloads.r2.knockout_questions}}" } }
+    expect:
+      status: 200
+      db:
+        - { table: round_custom_questions, where: { round_id: "{{ref:round.R2.id}}", question_type: knockout }, count: 1 }
+    capture:
+      question.R2.KO-dup.id: { db: { table: round_custom_questions, where: { round_id: "{{ref:round.R2.id}}", question_type: knockout }, column: id } }
+
+  - id: S2.4w
+    title: "Workaround: the PO deletes the duplicated knockout question"
+    actor: po
+    request: { method: DELETE, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/questions", json: { ids: ["{{ref:question.R2.KO-dup.id}}"] } }
+    expect:
+      status: 200
+      db:
+        - { table: round_custom_questions, where: { round_id: "{{ref:round.R2.id}}", question_type: knockout }, count: 1 }
+
+  - id: NEG-6b
+    title: "NEG-6: a third round on a two-round program → 422 (round_number)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/rounds"
+      json: { round_name: "FLOW | third round", open_date: "{{D+140}}", close_date: "{{D+150}}" }
+    expect:
+      status: 422
+      json:
+        errors.round_number: { exists: true }
+      db:
+        - { table: program_rounds, where: { program_id: "{{ref:program.id}}" }, count: 2 }
+
+  - id: ISO-2.1
+    title: "ISO: OtherCorp cannot read or change HFF's Round 1 (403)"
+    actor: po_other
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { round_name: "FLOW | hijacked" } }
+    expect:
+      status: 403
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { round_name: "Public Application" } }
+
+  - id: ISO-2.2
+    title: "ISO: OtherCorp cannot read HFF's Round 1 configuration (403)"
+    actor: po_other
+    request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}" }
+    expect:
+      status: 403
+      lacks_keys: [scoring_criteria, knockout_questions]
+
+  - id: PERM-2.3
+    title: "PERM: an internal reviewer cannot change a round (403)"
+    actor: rev_a
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { round_name: "FLOW | reviewer edit" } }
+    expect:
+      status: 403
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { round_name: "Public Application" } }
+
+  # ── S2.5 Questions ───────────────────────────────────────────────────────────────────────────────────────────────────
+  - id: S2.5a
+    title: The PO adds Round 1 question {{item.key}}
+    each: data:program_payloads.r1_questions
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/questions", json: "{{item.body}}" }
+    expect:
+      status: 201
+      json:
+        success: true
+        data.question_type: "{{item.body.question_type}}"
+    capture:
+      "question.R1.{{item.key}}.id": data.id
+    ui: "Program › Round 1 › Questions"
+
+  - id: NEG-5g
+    title: "NEG-5: match points beyond 100 in total → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/questions"
+      json: { question_text: "FLOW | extra points", question_type: yes_no, is_required: true, display_order: 40, use_in_match_score: true, match_points: 5, match_answers: ["yes"] }
+    expect:
+      status: 422
+      json:
+        errors.match_points: { exists: true }
+      body_contains: ["points left"]
+
+  - id: S2.5b
+    title: The PO adds Round 2 question {{item.key}}
+    each: data:program_payloads.r2_questions
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/questions", json: "{{item.body}}" }
+    expect:
+      status: 201
+    capture:
+      "question.R2.{{item.key}}.id": data.id
+    ui: "Program › Round 2 › Questions"
+
+  - id: S2.5c
+    title: The PO edits one question (Q-R1-05 text)
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/questions/{{ref:question.R1.Q-R1-05.id}}", json: { question_text: "Website or social media link" } }
+    expect:
+      status: 200
+      db:
+        - { table: round_custom_questions, where: { id: "{{ref:question.R1.Q-R1-05.id}}" }, has: { question_text: "Website or social media link", is_required: 0 } }
+
+  - id: S2.5d
+    title: The PO deletes Q-R2-05
+    actor: po
+    request: { method: DELETE, uri: "/api/v1/programs/questions/{{ref:question.R2.Q-R2-05.id}}" }
+    expect:
+      status: 200
+      db:
+        - { table: round_custom_questions, where: { id: "{{ref:question.R2.Q-R2-05.id}}" }, count: 0 }
+
+  - id: S2.5e
+    title: The PO adds Q-R2-05 again
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/questions", json: "{{data:program_payloads.r2_questions.4.body}}" }
+    expect:
+      status: 201
+    capture:
+      question.R2.Q-R2-05.id: data.id
+
+  - id: S2.5f
+    title: "Round 1 has 13 questions (5 from A.4, 7 scoring factors, 1 optional upload) plus 2 knockouts; match points sum to 100"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/questions" }
+    expect:
+      status: 200
+      json:
+        data: { count: 15 }
+      db:
+        - { table: round_custom_questions, where: { round_id: "{{ref:round.R1.id}}", question_type: { ne: knockout } }, count: 13 }
+        - { table: round_custom_questions, where: { round_id: "{{ref:round.R1.id}}", use_in_match_score: 1 }, count: 7 }
+
+  - id: S2.5g
+    title: Round 2 has 5 questions plus 1 knockout, in order
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/questions" }
+    expect:
+      status: 200
+      json:
+        data: { count: 6 }
+      db:
+        - { table: round_custom_questions, where: { round_id: "{{ref:round.R2.id}}", question_type: { ne: knockout } }, count: 5 }
+
+  # ── S2.6 AI review criteria (Round 2 only) ───────────────────────────────────────────────────────────────────────────
+  - id: NEG-7a
+    title: "NEG-7: an unknown AI dimension → 422"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}", json: { ai_review_config: { dimensions: [business_viability, astrology] } } }
+    expect:
+      status: 422
+      body_contains: ["ai_review_config.dimensions"]
+
+  - id: NEG-7b
+    title: "NEG-7: a desired response for a Round 1 question → 422"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}"
+      json: { ai_review_config: { desired_responses: [{ question_id: "{{ref:question.R1.Q-R1-01.id}}", expected: "Anything" }] } }
+    expect:
+      status: 422
+      body_contains: ["ai_review_config.desired_responses"]
+
+  - id: NEG-7c
+    title: "NEG-7: a priority keyword longer than 60 characters → 422"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}"
+      json: { ai_review_config: { priority_keywords: ["FLOW keyword that is far too long to be accepted by the round settings validator"] } }
+    expect:
+      status: 422
+      body_contains: ["ai_review_config.priority_keywords"]
+
+  - id: S2.6
+    title: The PO saves the Round 2 AI criteria (5 dimensions, 4 keywords, one desired response, instructions); Round 1 has none
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}"
+      json:
+        ai_review_config:
+          dimensions: "{{data:program_payloads.r2_ai.dimensions}}"
+          priority_keywords: "{{data:program_payloads.r2_ai.priority_keywords}}"
+          desired_responses: [{ question_id: "{{ref:question.R2.Q-R2-01.id}}", expected: "{{data:program_payloads.r2_ai.expected_q_r2_01}}" }]
+          instructions: "{{data:program_payloads.r2_ai.instructions}}"
+    expect:
+      status: 200
+      json:
+        data.ai_review_config.dimensions: { count: 5 }
+        data.ai_review_config.priority_keywords: { contains: "cold chain" }
+        data.ai_review_config.desired_responses.0.question_id: "{{ref:question.R2.Q-R2-01.id}}"
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { review_method: manual, ai_review_config: null } }
+    ui: "Program › Round 2 › Review method › AI criteria"
+
+  # ── S2.7 Reviewers ───────────────────────────────────────────────────────────────────────────────────────────────────
+  - id: NEG-8a
+    title: "NEG-8: a reviewer on Round 1 (owner review only) → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/reviewers"
+      json: { order_type: round_review, reviewer_type: internal, user_id: "{{actor:rev_a.id}}", max_apps_assigned: 3 }
+    expect:
+      status: 422
+      json:
+        message: { contains: "Only the owner reviews this round" }
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R1.id}}" }, count: 0 }
+
+  - id: NEG-8c-1
+    title: "NEG-8 setup: Round 2 temporarily uses manual assignment (percentages only apply there)"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}", json: { assignment_method: manual } }
+    expect:
+      status: 200
+
+  - id: NEG-8c-2
+    title: The PO assigns Reviewer D (external, 100, 70% of the applications)
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewers"
+      json: { order_type: round_review, reviewer_type: external, user_id: "{{actor:rev_d.id}}", max_apps_assigned: 2, assigned_percentage: 70, reviewer_fee: 100, fee_currency: usd, reviewer_payment_basis: flat_round_fee, minimum_apps_to_get_paid: 1 }
+    expect:
+      status: 201
+      json:
+        data.acceptance_status: pending
+
+  - id: NEG-8c
+    title: "NEG-8: manual-mode percentages summing above 100 → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewers"
+      json: { order_type: round_review, reviewer_type: external, user_id: "{{actor:rev_c.id}}", max_apps_assigned: 2, assigned_percentage: 40, reviewer_fee: 100, fee_currency: usd, reviewer_payment_basis: flat_round_fee, minimum_apps_to_get_paid: 1 }
+    expect:
+      status: 422
+      json:
+        message: { contains: "exceed 100%" }
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:rev_c.id}}" }, count: 0 }
+
+  - id: NEG-8c-3
+    title: "NEG-8 cleanup: Round 2 back to load-balanced assignment"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}", json: { assignment_method: load_balanced } }
+    expect:
+      status: 200
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R2.id}}" }, has: { assignment_method: load_balanced } }
+
+  - id: S2.7
+    title: The PO assigns {{item.key}} to Round 2
+    each: data:program_payloads.reviewers
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewers"
+      json: { $merge: ["{{item.body}}", { user_id: "{{actor:[item.key].id}}" }] }
+    expect:
+      status: 201
+      json:
+        success: true
+        data.acceptance_status: pending
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:[item.key].id}}" }, count: 1, has: { acceptance_status: pending, max_apps_assigned: "{{item.body.max_apps_assigned}}" } }
+        - { table: reviewer_orders, where: { round_id: "{{ref:round.R2.id}}", reviewer_id: "{{actor:[item.key].id}}" }, count: 1, has: { order_type: round_review, work_status: assigned, payment_status: unpaid, acceptance_status: pending } }
+      mail:
+        - { to: "{{actor:[item.key].email}}", subject: "Applications Assigned for Review" }
+    capture:
+      "order.{{item.key}}.id": { db: { table: reviewer_orders, where: { round_id: "{{ref:round.R2.id}}", reviewer_id: "{{actor:[item.key].id}}" }, column: id } }
+    ui: "Program › Round 2 › Reviewers › Assign"
+
+  - id: S2.7a
+    title: Every reviewer is paid 100 USD for Round 2, internal ones included (A.1)
+    finding: F-210
+    do: assert
+    expect:
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:rev_a.id}}" }, has: { reviewer_fee: 100, fee_currency: usd } }
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_c.id}}" }, has: { fee_amount: 100, currency: USD } }
+
+  - id: S2.7b
+    title: "Today: internal reviewers' fee is forced to 0; the external order is 100 but labelled KES"
+    do: assert
+    expect:
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:rev_a.id}}" }, has: { reviewer_fee: 0 } }
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_a.id}}" }, has: { fee_amount: 0 } }
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:rev_c.id}}" }, has: { reviewer_fee: 100, fee_currency: usd } }
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_c.id}}" }, has: { fee_amount: 100, currency: KES, minimum_apps_to_get_paid: 1 } }
+
+  - id: S2.7c
+    title: The external reviewer's invitation gives a temporary password and a create-password link (design)
+    finding: F-213
+    do: assert
+    expect:
+      mail:
+        - { any: true, to: rev.c@flow.test, subject: "Business Coach", text: { contains_ci: "temporary password" } }
+
+  - id: NEG-8b
+    title: "NEG-8: assigning internal Reviewer A twice → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewers"
+      json: { order_type: round_review, reviewer_type: internal, user_id: "{{actor:rev_a.id}}", max_apps_assigned: 3 }
+    expect:
+      status: 422
+      body_contains: ["already assigned"]
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:rev_a.id}}" }, count: 1 }
+
+  - id: NEG-8d
+    title: "NEG-8: assigning external Reviewer C twice → 422"
+    finding: F-211
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewers"
+      json: { order_type: round_review, reviewer_type: external, user_id: "{{actor:rev_c.id}}", max_apps_assigned: 2, reviewer_fee: 100, fee_currency: usd, reviewer_payment_basis: flat_round_fee, minimum_apps_to_get_paid: 1 }
+    expect:
+      status: 422
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:rev_c.id}}" }, count: 1 }
+        - { table: reviewer_orders, where: { round_id: "{{ref:round.R2.id}}", reviewer_id: "{{actor:rev_c.id}}" }, count: 1 }
+
+  # ── S2.8 Reviewers answer ────────────────────────────────────────────────────────────────────────────────────────────
+  - id: S2.8
+    title: "{{item.key}} accepts the Round 2 assignment (queue position {{item.queue}})"
+    each: [{ key: rev_a, queue: 1 }, { key: rev_b, queue: 2 }, { key: rev_c, queue: 3 }]
+    actor: "{{item.key}}"
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewers/accept" }
+    expect:
+      status: 200
+      json:
+        data.queue_position: "{{item.queue}}"
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:[item.key].id}}" }, has: { acceptance_status: accepted, queue_position: "{{item.queue}}" } }
+        - { table: reviewer_orders, where: { round_id: "{{ref:round.R2.id}}", reviewer_id: "{{actor:[item.key].id}}" }, has: { acceptance_status: accepted } }
+      mail:
+        - { to: po@hff.test, subject: "Business Coach Accepted Assignment" }
+    ui: "Reviewer › Requests › Accept"
+
+  - id: S2.8b
+    title: Reviewer C's fee is not covered yet, so the PO is asked to deposit
+    do: assert
+    expect:
+      mail:
+        - { any: true, to: po@hff.test, subject: "Deposit Funds to Start Program Reviews" }
+
+  - id: S2.8c
+    title: Reviewer D declines; the PO is told
+    finding: F-212
+    actor: rev_d
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewers/decline" }
+    expect:
+      status: 200
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:rev_d.id}}" }, has: { acceptance_status: declined } }
+        - { table: reviewer_orders, where: { round_id: "{{ref:round.R2.id}}", reviewer_id: "{{actor:rev_d.id}}" }, has: { acceptance_status: declined } }
+      mail:
+        - { to: po@hff.test, subject: "Business Coach Declined Assignment" }
+    ui: "Reviewer › Requests › Decline"
+
+  - id: S2.8c-a
+    title: "Today: 500; the assignment is declined but D's reviewer order stays pending and the PO is not told"
+    do: assert
+    expect:
+      db:
+        - { table: round_reviewers, where: { round_id: "{{ref:round.R2.id}}", user_id: "{{actor:rev_d.id}}" }, has: { acceptance_status: declined } }
+        - { table: reviewer_orders, where: { round_id: "{{ref:round.R2.id}}", reviewer_id: "{{actor:rev_d.id}}" }, has: { acceptance_status: pending } }
+
+  - id: S2.8d
+    title: "NEG-14 (early): a reviewer cannot accept the same assignment twice → 422"
+    actor: rev_a
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewers/accept" }
+    expect:
+      status: 422
+
+  # ── S2.9 Wallet ──────────────────────────────────────────────────────────────────────────────────────────────────────
+  - id: S2.9
+    title: The PO deposits to the program wallet by M-Pesa (STK push)
+    actor: po
+    at: "D+0 11:00"
+    request:
+      method: POST
+      uri: "/api/v1/programs/wallets/{{ref:program.wallet.id}}/deposit"
+      json: { amount: "{{data:program_payloads.wallet.direct_deposit}}", acc_number: "{{data:magic_phones.success}}", purpose: "FLOW | program wallet deposit" }
+    expect:
+      status: 200
+      json:
+        success: true
+    capture:
+      deposit.direct.ref: { lipr: last }
+    ui: "Program › Wallet › Deposit"
+
+  - id: S2.9b
+    title: M-Pesa confirms the program wallet deposit (callback)
+    do: lipr.callback
+    reference: "{{ref:deposit.direct.ref}}"
+    outcome: success
+    expect:
+      out:
+        status: 200
+
+  - id: S2.9c
+    title: The deposit status shows it processed; the wallet balance rose and the wallet is active (design path)
+    finding: F-214
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/wallets/{{ref:program.wallet.id}}/deposit-status"
+      json: { reference_id: "{{ref:deposit.direct.ref}}" }
+    expect:
+      status: 200
+      db:
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 1000, status: active } }
+
+  - id: S2.9d
+    title: "Today: the program wallet path never credits; the wallet is unchanged"
+    do: assert
+    expect:
+      db:
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 0, total_deposited: 0, status: inactive } }
+
+  - id: S2.9e
+    title: A platform admin approves HFF's organization KYC (back-office; the organization wallet needs it)
+    do: php
+    call: Tests\Flow\Hooks\ProgramSetup::approveOrganizationKyc
+    actor: po
+    expect:
+      out:
+        status: verified
+
+  - id: S2.9f
+    title: The PO sets up the organization wallet (LIPR account created)
+    actor: po
+    request: { method: POST, uri: /api/v1/programs/organization-wallet/setup }
+    expect:
+      status: 200
+      json:
+        message: "Organization wallet set up."
+      db:
+        - { table: organizations, where: { id: "{{ref:org.id}}" }, has: { lipr_wallet: { starts_with: FLOWWALLET } } }
+    ui: "Organization wallet › Set up"
+
+  - id: S2.9g
+    title: The PO deposits KES 1,000,000 to the organization wallet (STK push to the success test number)
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/organization-wallet/deposit
+      json: { amount: "{{data:program_payloads.wallet.org_deposit}}", phone: "{{data:magic_phones.success}}" }
+    expect:
+      status: 200
+      json:
+        message: "Check the phone to approve the payment."
+        data.reference: { not_empty: true }
+    capture:
+      deposit.org.ref: data.reference
+    ui: "Organization wallet › Deposit"
+
+  - id: S2.9h
+    title: Before M-Pesa answers, the deposit is pending
+    actor: po
+    request: { method: POST, uri: /api/v1/programs/organization-wallet/deposit-status, json: { reference: "{{ref:deposit.org.ref}}" } }
+    expect:
+      status: 200
+      json:
+        status: pending
+
+  - id: S2.9i
+    title: M-Pesa confirms the deposit, twice (duplicate callback)
+    do: lipr.callback
+    reference: "{{ref:deposit.org.ref}}"
+    outcome: success
+    duplicate: true
+    expect:
+      out:
+        statuses: { each: { eq: 200 } }
+      db:
+        - { table: lipr_payments, where: { reference_id: "{{ref:deposit.org.ref}}" }, count: 1 }
+
+  - id: S2.9j
+    title: The deposit is credited once (full amount, no deposit fee)
+    actor: po
+    request: { method: POST, uri: /api/v1/programs/organization-wallet/deposit-status, json: { reference: "{{ref:deposit.org.ref}}" } }
+    expect:
+      status: 200
+      json:
+        status: completed
+        data.available: 1000000
+      db:
+        - { table: organizations, where: { id: "{{ref:org.id}}" }, has: { wallet_balance: 1000000 } }
+        - { table: lipr_payments, where: { reference_id: "{{ref:deposit.org.ref}}" }, has: { status: completed } }
+
+  - id: S2.9k
+    title: Asking again does not credit twice
+    actor: po
+    request: { method: POST, uri: /api/v1/programs/organization-wallet/deposit-status, json: { reference: "{{ref:deposit.org.ref}}" } }
+    expect:
+      status: 200
+      json:
+        status: completed
+      db:
+        - { table: organizations, where: { id: "{{ref:org.id}}" }, has: { wallet_balance: 1000000 } }
+
+  - id: S2.9l
+    title: A deposit from the failure test number is reported failed and credits nothing
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/organization-wallet/deposit
+      json: { amount: "{{data:program_payloads.wallet.failed_deposit}}", phone: "{{data:magic_phones.failed}}" }
+    expect:
+      status: 200
+    capture:
+      deposit.failed.ref: data.reference
+
+  - id: S2.9m
+    title: M-Pesa reports the failed payment
+    do: lipr.callback
+    reference: "{{ref:deposit.failed.ref}}"
+    expect:
+      out:
+        status: 200
+
+  - id: S2.9n
+    title: The failed deposit shows failed; the balance is unchanged
+    actor: po
+    request: { method: POST, uri: /api/v1/programs/organization-wallet/deposit-status, json: { reference: "{{ref:deposit.failed.ref}}" } }
+    expect:
+      status: 200
+      json:
+        status: failed
+      db:
+        - { table: organizations, where: { id: "{{ref:org.id}}" }, has: { wallet_balance: 1000000 } }
+
+  - id: ISO-2.3
+    title: "ISO: OtherCorp cannot move money into HFF's program wallet (403)"
+    actor: po_other
+    request: { method: POST, uri: "/api/v1/programs/wallets/{{ref:program.wallet.id}}/transfer", json: { amount: 100 } }
+    expect:
+      status: 403
+      db:
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 0 } }
+
+  - id: ISO-2.4
+    title: "ISO: OtherCorp cannot read HFF's program wallet (403)"
+    actor: po_other
+    request: { method: GET, uri: "/api/v1/programs/{{ref:program.id}}/wallets" }
+    expect:
+      status: 403
+      lacks_keys: [balance, total_deposited]
+
+  - id: S2.9o
+    title: The PO moves KES 1,000,000 from the organization wallet to the program wallet (program wallet active)
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/wallets/{{ref:program.wallet.id}}/transfer"
+      json: { amount: "{{data:program_payloads.wallet.transfer}}", purpose: "FLOW | fund the program" }
+    expect:
+      status: 200
+      json:
+        message: "Transfer successful."
+        data.new_balance: 1000000
+      db:
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 1000000, total_deposited: 1000000, status: active } }
+        - { table: organizations, where: { id: "{{ref:org.id}}" }, has: { wallet_balance: 0 } }
+    ui: "Program › Wallet › Move from organization wallet"
+
+  # ── S2.10 Publish ────────────────────────────────────────────────────────────────────────────────────────────────────
+  - id: S2.10a
+    title: The PO confirms the Round 1 configuration step {{item.value}}
+    each: [setup, questions, reviewers, scoring, notifications]
+    actor: po
+    at: "D+0 12:00"
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/configuration-steps", json: { step: "{{item.value}}" } }
+    expect:
+      status: 200
+      json:
+        message: "Step confirmed."
+    ui: "Program › Round 1 › Configuration checklist"
+
+  - id: NEG-9a
+    title: "NEG-9: publishing Round 2 before Round 1 is finalized → 422 naming previous_round"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/publish" }
+    expect:
+      status: 422
+      json:
+        errors.previous_round: { exists: true }
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R2.id}}" }, has: { status: draft } }
+
+  - id: NEG-9b-1
+    title: "NEG-9 setup: Round 1 opening moved into the past"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { open_date: "{{D-1}}" } }
+    expect:
+      status: 200
+
+  - id: NEG-9b
+    title: "NEG-9: publishing Round 1 with an open date in the past → 422 naming open_date"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/publish" }
+    expect:
+      status: 422
+      json:
+        errors.open_date: { exists: true }
+
+  - id: NEG-9b-2
+    title: "NEG-9 cleanup: Round 1 opens on D+7 again"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { open_date: "{{D+7}}" } }
+    expect:
+      status: 200
+
+  - id: NEG-9d
+    title: "NEG-9: publishing an AI round while the AI privacy gate is unmet → 422"
+    status: NOT-APPLICABLE
+    reason: "The publish check for the privacy acknowledgment is commented out (ApplicationRoundProgressController.php:343-345) and the acknowledgment was given in S2.1e; see F-215."
+
+  - id: NEG-10c
+    title: "NEG-10: applying while Round 1 is not published → 422"
+    actor: guest
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      json: { contact_person_name: "Guest Applicant", contact_person_email: guest.applicant@flow.test, total_amount_requested: 1000 }
+    expect:
+      status: 422
+      json:
+        message: { contains: "not" }
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}" }, count: 0 }
+
+  - id: PERM-2.4
+    title: "PERM: the editor cannot publish a round the PO created (403)"
+    actor: po_editor
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/publish" }
+    expect:
+      status: 403
+      json:
+        message: { contains: "Only the program owner can publish" }
+
+  - id: S2.10
+    title: The PO publishes Round 1 (opens on D+7); the program becomes published and visible
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/publish" }
+    expect:
+      status: 200
+      json:
+        success: true
+        data.opens_now: false
+        data.open_date: "{{D+7|dmy}}"
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { status: published } }
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { status: published, visible: 1 } }
+    ui: "Program › Round 1 › Publish"
+
+  - id: S2.10b
+    title: The PO is told the program is published ("Program Successfully Published")
+    finding: F-217
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/programs/{{ref:program.id}}", json: { status: published } }
+    expect:
+      status: 200
+      mail:
+        - { to: po@hff.test, subject: "Program Successfully Published" }
+
+  - id: S2.10c
+    title: The program is in the public listing, not yet accepting applications
+    actor: po_other
+    request: { method: GET, uri: /api/v1/programs/public-programs }
+    expect:
+      status: 200
+      json:
+        data.items[id={{ref:program.id}}].accepting_applications: false
+        data.items[id={{ref:program.id}}].applications_closed_reason: "Applications have not opened yet."
+      lacks_keys: [match_answers, match_points]
+    ui: "Programs (public listing)"
+
+  - id: S2.10d
+    title: Applicants see the AI-assisted review notice for Round 2 on the public program page
+    actor: guest
+    request: { method: GET, uri: "/api/v1/public/programs/{{ref:program.public_id}}" }
+    expect:
+      status: 200
+      body_contains: ["This round uses AI-assisted review"]
+      lacks_keys: [wallet, balance, total_deposited]
+    ui: "Public program page"
+
+  - id: S2.10g
+    title: "E-2: the applicant-facing program page has no scoring set-up (weights, knockout answers, match points)"
+    finding: F-002
+    actor: guest
+    request: { method: GET, uri: "/api/v1/public/programs/{{ref:program.public_id}}" }
+    expect:
+      status: 200
+      lacks_keys: [weight, disqualify_if, knockout_fail_value, match_points, match_answers, use_in_match_score]
+
+  - id: S2.10e
+    title: After publishing, the review method is locked (422 review_method_locked)
+    finding: F-216
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { review_method: ai_assisted } }
+    expect:
+      status: 422
+      body_contains: [review_method_locked]
+
+  - id: S2.10f
+    title: "Today: 422 with the error on `review_method`"
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}", json: { review_method: ai_assisted } }
+    expect:
+      status: 422
+      json:
+        errors.review_method: { exists: true }
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { review_method: manual } }
+
+  - id: ISO-2.5
+    title: "ISO: another organization cannot hide HFF's program (visibility toggle)"
+    finding: F-001
+    actor: po_other
+    request: { method: GET, uri: "/api/v1/programs/visibility/{{ref:program.id}}" }
+    expect:
+      status: 403
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { visible: 1 } }
+
+  - id: ISO-2.5a
+    title: "Today: the toggle worked for OtherCorp; HFF's program is hidden"
+    do: assert
+    expect:
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { visible: 0 } }
+
+  - id: ISO-2.5w
+    title: "Workaround: the PO toggles visibility back on"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/visibility/{{ref:program.id}}" }
+    expect:
+      status: 200
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { visible: 1 } }

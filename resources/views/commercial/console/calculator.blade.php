@@ -40,6 +40,7 @@
             ${usd('pilot', 'Pilot price per month (USD, optional)', s.pilot_minor, { hint: 'A lower price for the first months.' })}
             ${field('pilot_until', 'Pilot price until', s.discount_expiry_date || '', { type: 'date', box: 'pilot_until' })}
             ${number('credits', 'AI credits included per month', s.included_credits, { hint: '<span data-h="credits"></span>' })}
+            ${number('review_cost', 'AI cost of one review for this customer (USD, blank = standard)', i.ai?.reference_costs_micros?.application_review ? String(i.ai.reference_costs_micros.application_review / 1e6) : '', { hint: '<span data-h="review_cost"></span>' })}
             ${field('start', 'Start', i.pilot_start || '', { type: 'date' })}${field('end', 'End', i.pilot_end || '', { type: 'date' })}
             ${select('control', 'When AI credits run out', [['', 'Choose'], ...CONTROLS], i.control_mode || '')}
             ${usd('cap', 'Monthly cap for extra AI use (USD)', i.monthly_cap_minor, { box: 'cap' })}</div>
@@ -84,7 +85,11 @@
             out.bundles = n(d.b_credits) ? [{ name: num(n(d.b_credits)) + ' credits', credits: n(d.b_credits), factor: n(d.b_factor) || '2.00', validity_days: n(d.b_days) ? +n(d.b_days) : null }, ...(out.bundles || []).slice(1)] : [];
             out.credit_terms = { ...out.credit_terms, usage_period: d.usage_period, validity_days: n(d.validity_days) ? +n(d.validity_days) : null, rollover: d.rollover === '1' };
             const scenarios = {}; SCENARIOS.forEach(([k]) => actions.forEach((a) => { const v = n(d[`v_${k}_${a}`]); if (v !== '') (scenarios[k] ||= {})[a] = v; }));
-            out.ai = { ...out.ai, scenarios };
+            // This customer's own AI cost per review (many or long documents cost more); blank keeps the standard from Pricing settings
+            const own = { ...(out.ai?.reference_costs_micros || {}) }; const rc = n(d.review_cost); const rcOk = rc === '' || /^\d{0,3}(\.\d{1,6})?$/.test(rc) && +rc > 0;
+            form.elements.review_cost.classList.toggle('is-invalid', !rcOk); if (!rcOk && !bad) bad = form.elements.review_cost;
+            if (rc !== '' && rcOk) own.application_review = Math.round(+rc * 1e6); else delete own.application_review;
+            out.ai = { ...out.ai, scenarios, reference_costs_micros: own };
             out.integrations = []; out.custom_development = []; out.support_addons = (out.support_addons || []).filter((l) => l.is_recurring === false);
             form.querySelectorAll('[data-line]').forEach((row) => { const description = row.querySelector('[data-d]').value.trim(); if (description) out[row.querySelector('[data-k]').value].push({ description, price_minor: amount(row.querySelector('[data-p]')) ?? 0 }); });
             out.billing_period = d.billing_period; out.valid_until = d.valid_until || null; out.review_after_days = n(d.review_days) ? +n(d.review_days) : null;
@@ -146,6 +151,8 @@
             hint('sub', sb.recommended_floor_minor === null ? 'No recommendation until Pricing settings are filled in.' : use('subscription', 'Lowest that keeps the margin: ' + money(sb.recommended_floor_minor), sb.recommended_floor_minor === sb.proposed_minor));
             const need = o.scenarios?.normal?.credits_needed;
             hint('credits', need === undefined ? 'No AI use planned.' : use('included_credits', `A normal month needs ${esc(num(need))}`, +sb.included_credits >= +need));
+            const rl = (o.credits?.rate_lines || []).find((l) => l.action_type === 'application_review') || {}; const apps = +String(d.dr_applications || '').replace(/[\s,]/g, ''); const docs = +String(d.dr_documents || '').replace(/[\s,]/g, '');
+            hint('review_cost', `Standard ${rl.standard_cost_micros ? esc(unit(rl.standard_cost_micros / 1e6)) : 'not set'}${apps > 0 && docs > 0 ? ` · about ${esc(num(docs / apps))} documents per application` : ''}. One review = <strong>${rl.credits_per_unit ? esc(num(rl.credits_per_unit)) : '—'}</strong> credits for this customer. Set it higher when they send many or long documents.`);
             box('cap').hidden = d.control !== 'capped_payg'; box('pilot_until').hidden = !d.pilot;
 
             const notes = document.getElementById('cn'); const focused = notes.contains(document.activeElement);

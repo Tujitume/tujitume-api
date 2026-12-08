@@ -5,6 +5,7 @@ namespace App\Modules\Commercial\Pricing;
 use App\Modules\Commercial\Intake\RequestBrief;
 use App\Modules\Commercial\Models\ActionType;
 use App\Modules\Commercial\Models\Proposal;
+use App\Modules\Commercial\Models\RateCard;
 use App\Modules\Commercial\Money\Credits;
 use App\Modules\Commercial\Money\Dec;
 use App\Modules\Commercial\Support\MoneyView;
@@ -109,6 +110,8 @@ class ProposalBuilder
                 'items' => [$item('Billing period', ucfirst($p->billing_period)), $item('Support level', $content['support_level'] ?? 'Standard support'), $item('Capacity', $content['capacity'] ?? 'As scoped above')]],
             ['key' => 'included_ai_allowance', 'title' => self::SECTIONS['included_ai_allowance'], 'items' => [
                 $item('Credit quantity', Credits::of($meta['credits'] ?? 0)->display().' credits per '.(['monthly' => 'month', 'quarterly' => 'quarter', 'annual' => 'year'][$meta['usage_period'] ?? 'monthly'] ?? 'period')),
+                ...(($perReview = $p->credit_terms['credits_per_unit']['application_review'] ?? RateCard::with('lines')->find($p->rate_card_id)?->creditsPerUnit('application_review')) !== null
+                    ? [$item('One AI application review', Credits::of($perReview)->display().' credits')] : []),
                 $item('Eligible actions', collect($meta['eligible_actions'] ?? [])->map(fn ($k) => $actionLabels[$k] ?? $k)->implode(', ') ?: 'AI-assisted application review'),
                 $item('Usage period', ucfirst($meta['usage_period'] ?? 'monthly')),
                 $item('Rollover', ! empty($meta['rollover']) ? 'Unused included credits roll over once into the next period' : 'Unused included credits expire at the end of the period'),

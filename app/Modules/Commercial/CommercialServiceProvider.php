@@ -89,6 +89,8 @@ class CommercialServiceProvider extends ServiceProvider
         $this->app->instance(Hooks::AI_REVIEW_METER, $safe(fn ($review, array $run) => app(AiReviewMetering::class)->meter($review, $run)));
         // S6: may a paused review resume?
         $this->app->instance(Hooks::AI_REVIEW_RESUME, $safe(fn ($review) => app(AiReviewMetering::class)->mayResume($review), false));
+        // A round can be switched to AI review only while AI would run (credits, or no contract / enforcement off)
+        $this->app->instance(Hooks::AI_CHOICE, $safe(fn (int $organizationId) => app(\App\Modules\Commercial\Credits\CreditGate::class)->aiChoiceBlocked($organizationId)));
         // S1: other router calls logged to ai_usage_logs
         $this->app->instance(Hooks::AI_LOG_METER, $safe(fn ($log) => app(AiReviewMetering::class)->aiLog($log)));
         // S5: import AI + Google Form guessing

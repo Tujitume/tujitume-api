@@ -54,6 +54,8 @@ The provider registers the schedule; nothing goes in `Kernel.php`. Every task is
   - STK push to `services.lipr.base_path/partners/v1/payments/mobile-money/stk` into the platform wallet (`settings.platform_lipr_wallet`).
   - Result URL: `/api/lipr-callback/commercial?sig=…`, verified by the existing `lipr.callback` middleware.
 - **Amount:** balance due × the invoice's FX snapshot, rounded up to whole KES. Fees are absorbed by Tujitume (Q-MPESA).
+- **Live payments (real prompt on the phone, PIN to accept, cancel to reject):** set the live `LIPR_BASE_PATH` (`https://api.prod.lipr.io`), `LIPR_API_KEY`, `LIPR_API_SECRET` and `LIPR_SUBSCRIPTION_KEY` in the server `.env`, put the live wallet in `settings.platform_lipr_wallet`, then `php artisan config:clear`. Without them the sandbox is used: no prompt, approved by itself. With `APP_ENV=production` the sandbox is refused (`COMMERCIAL_MPESA_ALLOW_SANDBOX`). LIPR must reach `/api/lipr-callback/commercial`, so a local machine never receives the result.
+- **Result:** success marks the invoice paid; cancelled, wrong PIN or unanswered (timeout, also sent to the same URL) fails the payment so the customer can try again; in-between statuses keep it waiting.
 - **Callback:** matched by `reference` (else `requestId`).
   - Successful with enough KES: the payment succeeds, the invoice is paid, bundle credits are allotted, and paused work resumes.
   - Less money than due: the payment fails and the invoice stays open.

@@ -181,3 +181,43 @@ it('numbers invoices sequentially without gaps', function () {
     $n = collect(range(1, 3))->map(fn ($i) => $b->bundle($c, $this->bundleOption($c), "seq{$i}")->number)->all();
     expect($n)->toBe(['INV-2026-000001', 'INV-2026-000002', 'INV-2026-000003']);
 });
+
+it('charges the AI review cost set for this customer: USD 0.70 a review is 1.4 credits on their contract', function () {
+    // standard is USD 1.00 a review = 2 credits; this customer sends few documents, so the admin sets USD 0.70
+    $input = cmProposalInput(['ai' => ['reference_costs_micros' => ['application_review' => 700000], 'scenarios' => ['normal' => ['application_review' => 100]]]]);
+    $run = $this->actingAsStaff($this->preparer)->postJson('/api/v1/commercial/admin/calculator/run', $input)->assertOk();
+    expect(collect($run->json('data.credits.rate_lines'))->firstWhere('action_type', 'application_review')['credits_per_unit'])->toBe('1.4000')
+        ->and($run->json('data.scenarios.normal.credits_needed'))->toBe('140.0000');
+
+    $id = $this->actingAsStaff($this->preparer)->postJson('/api/v1/commercial/admin/proposals', $input)->assertCreated()->json('data.id');
+    expect(Proposal::find($id)->credit_terms['credits_per_unit'])->toBe(['application_review' => '1.4000'])
+        ->and(json_encode(app(\App\Modules\Commercial\Pricing\ProposalBuilder::class)->sections(Proposal::with('lines')->find($id))))->toContain('One AI application review')->toContain('1.4 credits');
+
+    Proposal::whereKey($id)->update(['status' => 'accepted']);
+    $contract = app(\App\Modules\Commercial\Pricing\ContractService::class)->createFromProposal(Proposal::with('lines', 'lead')->find($id), [], $this->preparer->id);
+    $cards = app(\App\Modules\Commercial\Pricing\RateCards::class);
+    expect($cards->credits($contract->fresh(), 'application_review', 2)->value)->toBe('2.8000')
+        ->and($cards->credits(null, 'application_review', 2)->value)->toBe('4.0000');
+
+    // blank = the standard cost from Pricing settings, nothing kept on the proposal
+    $plain = $this->actingAsStaff($this->preparer)->postJson('/api/v1/commercial/admin/proposals', cmProposalInput(['ai' => ['reference_costs_micros' => []]]))->assertCreated()->json('data.id');
+    expect(Proposal::find($plain)->credit_terms)->not->toHaveKey('credits_per_unit');
+    $this->actingAsStaff($this->preparer)->postJson('/api/v1/commercial/admin/calculator/run', cmProposalInput(['ai' => ['reference_costs_micros' => ['application_review' => 0]]]))->assertStatus(422);
+});
+
+it('lets the customer choose, when accepting, to pay the first invoice first instead of the trial', function () {
+    $id = $this->actingAsStaff($this->preparer)->postJson('/api/v1/commercial/admin/proposals', cmProposalInput())->assertCreated()->json('data.id');
+    $this->actingAsStaff($this->preparer)->postJson("/api/v1/commercial/admin/proposals/{$id}/submit-for-approval")->assertOk();
+    $this->actingAsStaff($this->approver)->postJson("/api/v1/commercial/admin/proposals/{$id}/approve")->assertOk();
+    $this->actingAsStaff($this->preparer)->postJson("/api/v1/commercial/admin/proposals/{$id}/send")->assertOk();
+    $token = Proposal::find($id)->share_token;
+
+    $view = $this->getJson("/api/v1/public/commercial/proposals/{$token}")->assertOk();
+    $this->assertNoInternalData($view->json());
+    expect($view->json('data.start_options'))->toBe(['trial' => ['days' => 7, 'share_pct' => 25, 'credits' => '50'], 'pay_now' => ['credits' => '200']])
+        ->and($view->json('data.first_payment'))->toBeNull();
+    $this->postJson("/api/v1/public/commercial/proposals/{$token}/accept", ['name' => 'Jo', 'email' => 'jo@acme.org', 'agree' => true, 'first_payment' => 'soon'])->assertStatus(422);
+    $this->postJson("/api/v1/public/commercial/proposals/{$token}/accept", ['name' => 'Jo', 'email' => 'jo@acme.org', 'agree' => true, 'first_payment' => 'pay_now'])
+        ->assertOk()->assertJsonPath('data.first_payment', 'pay_now');
+    expect(Contract::where('proposal_id', $id)->first()->startsWithTrial())->toBeFalse();
+});

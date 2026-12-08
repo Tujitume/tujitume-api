@@ -7,6 +7,8 @@ use App\Modules\Commercial\Documents\ProposalPdf;
 use App\Modules\Commercial\Http\Controllers\Concerns\Responds;
 use App\Modules\Commercial\Models\Invoice;
 use App\Modules\Commercial\Models\Proposal;
+use App\Modules\Commercial\Money\Credits;
+use App\Modules\Commercial\Money\Dec;
 use App\Modules\Commercial\Pricing\ProposalBuilder;
 use App\Modules\Commercial\Pricing\ProposalService;
 use App\Modules\Commercial\Support\MoneyView;
@@ -26,9 +28,23 @@ class PublicProposalController extends Controller
             'organization_name' => $p->lead?->org_name, 'currency' => $p->currency, 'valid_until' => $p->valid_until?->toDateString(),
             'can_accept' => $p->status === 'sent' && (! $p->valid_until || $p->valid_until->gte(now()->startOfDay())),
             'accepted_at' => $p->accepted_at?->toIso8601String(), 'accepted_by' => $p->acceptance_meta['name'] ?? null,
+            // How to start, chosen when accepting: a trial with part of the credits until the first invoice is paid, or pay it first
+            'first_payment' => $p->status === 'accepted' ? ($p->acceptance_meta['first_payment'] ?? 'trial') : null,
+            'start_options' => self::startOptions($p),
             'sections' => app(ProposalBuilder::class)->sections($p),
             'pdf_url' => Pdf::signedUrl('proposal', $p->id),
             'fx' => MoneyView::fx($p->fx_rate !== null ? (string) $p->fx_rate : null, $p->sent_at),
+        ];
+    }
+
+    private static function startOptions(Proposal $p): array
+    {
+        $credits = Credits::of($p->credit_terms['included_credits_per_period'] ?? '0');
+        $share = (int) config('commercial.starter.share_pct', 25);
+
+        return [
+            'trial' => ['days' => (int) config('commercial.starter.days', 7), 'share_pct' => $share, 'credits' => $credits->multiply(Dec::div($share, 100))->display()],
+            'pay_now' => ['credits' => $credits->display()],
         ];
     }
 
@@ -41,7 +57,8 @@ class PublicProposalController extends Controller
 
     public function accept(Request $request, string $token, ProposalService $proposals)
     {
-        $data = $request->validate(['name' => 'required|string|max:120', 'title' => 'nullable|string|max:120', 'email' => 'required|email|max:190', 'agree' => 'accepted', 'version' => 'nullable|integer']);
+        $data = $request->validate(['name' => 'required|string|max:120', 'title' => 'nullable|string|max:120', 'email' => 'required|email|max:190', 'agree' => 'accepted', 'version' => 'nullable|integer',
+            'first_payment' => 'nullable|in:trial,pay_now']);
         $linked = $this->find($token);
         if (! $linked) return $this->fail('not_found', 'Proposal not found.', 404);
         $p = $this->newest($linked);

@@ -26,11 +26,11 @@ class RateCards
         return $this->cache[$key] = $card;
     }
 
-    /** Credits for $units of an action; zero when the action is not billable or has no line. */
+    /** Credits for $units of an action; zero when the action is not billable or has no line. The contract's own price (set for this customer) comes first. */
     public function credits(?Contract $contract, string $actionType, string|int $units): Credits
     {
         if (! ActionType::where('key', $actionType)->where('is_billable', true)->exists()) return Credits::zero();
-        $per = $this->forContract($contract)?->creditsPerUnit($actionType);
+        $per = $contract?->credit_terms['credits_per_unit'][$actionType] ?? $this->forContract($contract)?->creditsPerUnit($actionType);
         if ($per === null) return Credits::zero();
 
         return Credits::of(Dec::mul(Dec::input($units), Dec::input($per)));

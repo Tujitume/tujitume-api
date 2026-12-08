@@ -205,7 +205,9 @@ class ProposalService
         }
         $meta = ['name' => strip_tags($who['name']), 'title' => isset($who['title']) ? strip_tags($who['title']) : null, 'email' => $who['email'] ?? null,
             'ip' => $ip, 'user_agent' => mb_substr((string) request()?->userAgent(), 0, 255), 'at' => now()->toIso8601String(),
-            'method' => $staffId ? 'staff_recorded' : 'link', 'recorded_by_admin_id' => $staffId];
+            'method' => $staffId ? 'staff_recorded' : 'link', 'recorded_by_admin_id' => $staffId,
+            // trial: starter credits for a few days until the first invoice is paid; pay_now: no credits until it is paid
+            'first_payment' => ($who['first_payment'] ?? null) === 'pay_now' ? 'pay_now' : 'trial'];
         $proposal->update(['status' => 'accepted', 'accepted_at' => now(), 'acceptance_meta' => $meta]);
         Audit::record('proposal.accepted', $proposal, ['status' => 'sent'], ['acceptance' => $meta], $staffId ? ['admin', $staffId] : ['system', null]);
         $this->leads->advance($proposal->lead, 'accepted');
@@ -271,6 +273,17 @@ class ProposalService
         return $input;
     }
 
+    /** Included credits, plus the credits per AI action for this customer when the admin set its own cost (the contract keeps them). */
+    private static function creditTerms(array $input, array $out): array
+    {
+        $own = array_keys(array_filter($input['ai']['reference_costs_micros'] ?? []));
+        $perUnit = collect($out['credits']['rate_lines'])->whereIn('action_type', $own)->where('is_billable', true)->whereNotNull('credits_per_unit')
+            ->pluck('credits_per_unit', 'action_type')->all();
+        $terms = array_merge(['included_credits_per_period' => $out['subscription']['included_credits']], array_diff_key($input['credit_terms'] ?? [], ['credits_per_unit' => 1]));
+
+        return $perUnit ? $terms + ['credits_per_unit' => $perUnit] : $terms;
+    }
+
     private function attributes(Lead $lead, array $input, array $out): array
     {
         $scope = $lead->latestScope();
@@ -283,7 +296,7 @@ class ProposalService
             'discount_expiry_date' => $out['subscription']['pilot_minor'] !== null ? ($input['subscription']['discount_expiry_date'] ?? null) : null,
             'review_after_days' => (int) ($input['review_after_days'] ?? config('commercial.contracts.review_after_days.default', 60)),
             'control_mode' => $input['control_mode'] ?? null, 'monthly_cap_minor' => $input['monthly_cap_minor'] ?? null,
-            'credit_terms' => array_merge(['included_credits_per_period' => $out['subscription']['included_credits']], $input['credit_terms'] ?? []),
+            'credit_terms' => self::creditTerms($input, $out),
             'commitment' => $input['commitment'] ?? null,
             'content' => array_merge(ProposalBuilder::contentFromScope($scope), $input['content'] ?? []),
             'calculator_snapshot' => ['input' => $input, 'output' => $out, 'at' => now()->toIso8601String()],

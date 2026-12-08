@@ -1,0 +1,718 @@
+stage: S7
+title: "Funding setup: planning mode, milestones, suppliers, pre-agreements, plan review, activation"
+summary: >
+  D+132: the PO builds APP-001's funding plan in hybrid mode (A.8): M1 380,000 (MPRV, supplier S1 paybill), M2 285,000
+  (MPRV + mid-milestone, supplier S2 till), M3 285,000 (MPRV + final approval, paid to the applicant). Suppliers, M1
+  budget items, the applicant's pre-agreement comments, the PO's approvals and one rejection, the applicant's
+  allowed and forbidden edits, plan submission, a change request and activation follow. NEG-17 (supplier and budget
+  rules) and NEG-18 (twice-rejected agreement, on APP-003) run here; the other awardees get simple 50/50 plans.
+
+steps:
+  # ── S7.1 Planning mode ───────────────────────────────────────────────────────────────────────────────────────
+  - id: S7.1
+    title: "The PO sets APP-001's planning mode to hybrid"
+    at: "D+132 09:00"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/planning-mode"
+      json: { planning_mode: hybrid }
+    expect:
+      status: 200
+      json:
+        success: true
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { planning_mode: hybrid, funding_setup_status: not_started } }
+    ui: "Deal room › Funding setup › Planning mode"
+
+  - id: S7.1b
+    title: "Q-PLANNING: an unknown planning mode → 422 (values: locked, hybrid)"
+    finding: F-700
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/planning-mode"
+      json: { planning_mode: flexible }
+    expect:
+      status: 422
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { planning_mode: hybrid } }
+
+  # ── S7.2 Milestone templates ─────────────────────────────────────────────────────────────────────────────────
+  - id: S7.2a
+    title: "M1 Equipment procurement, 380,000, MPRV required (two MPRV file questions)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/templates"
+      json:
+        title: "Equipment procurement"
+        description: "FLOW | Buy two cold-chain trailers and temperature sensors."
+        amount: 380000
+        sequence_order: 1
+        target_completion_date: "{{D+170}}"
+        purpose_type: capex
+        mprv_required: true
+        allowed_edits: [title, description, estimated_completion_date, expected_outcomes, can_add_suppliers, can_add_budget_items]
+        verification_questions:
+          - { type: mprv, questions: [{ question: "Quotation", type: file_upload, required: true }, { question: "Supplier invoice", type: file_upload, required: true }] }
+    expect:
+      status: 201
+      json:
+        data.is_template: true
+        data.status: pending
+        data.fund_release_status: locked
+        data.mprv_required: { exists: true }
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { funding_setup_status: in_progress } }
+    capture:
+      ms.APP-001.M1.id: data.id
+    ui: "Deal room › Funding setup › Add milestone"
+
+  - id: S7.2b
+    title: "M2 Installation and onboarding, 285,000, MPRV + mid-milestone check"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/templates"
+      json:
+        title: "Installation and onboarding"
+        description: "FLOW | Install the solar cold rooms and onboard farmer groups."
+        amount: 285000
+        sequence_order: 2
+        target_completion_date: "{{D+200}}"
+        mprv_required: true
+        mid_milestone_required: true
+        allowed_edits: [title, description, estimated_completion_date, expected_outcomes, can_add_suppliers, can_add_budget_items]
+    expect:
+      status: 201
+      json:
+        data.is_template: true
+    capture:
+      ms.APP-001.M2.id: data.id
+
+  - id: S7.2c
+    title: "M3 Scale-up and reporting, 285,000, MPRV + final approval, no applicant edits"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/templates"
+      json:
+        title: "Scale-up and reporting"
+        description: "FLOW | Reach more farmers and report the results."
+        amount: 285000
+        sequence_order: 3
+        target_completion_date: "{{D+230}}"
+        mprv_required: true
+        final_approval_required: true
+        allowed_edits: []
+    expect:
+      status: 201
+    capture:
+      ms.APP-001.M3.id: data.id
+
+  - id: S7.2d
+    title: "NEG: amount cannot be made editable for the applicant (422)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/templates"
+      json: { title: "FLOW | bad", description: x, amount: 1, allowed_edits: [amount] }
+    expect:
+      status: 422
+      json:
+        message: { contains: amount }
+
+  - id: S7.2e
+    title: "The plan sums to 950,000 and lists the three milestones with their flags"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/templates" }
+    expect:
+      status: 200
+      json:
+        data: { count: 3 }
+        summary.total_allocated: 950000
+        summary.is_complete: true
+        data[id={{ref:ms.APP-001.M2.id}}].mid_milestone_required: true
+        data[id={{ref:ms.APP-001.M3.id}}].final_approval_required: true
+
+  # ── S7.3 Suppliers and budget items ─────────────────────────────────────────────────────────────────────────
+  - id: S7.3a
+    title: "Supplier S1 (paybill 400200, account GL-001) is added; S1 gets a welcome email"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/supplier-directory
+      json: { legal_name: "Agri Equipment Kenya Ltd", contact_person: "Juma Supplier", phone: "254700000001", email: supplier1@flow.test, payment_method: mpesa_paybill, mpesa_paybill_number: "400200", mpesa_paybill_account: GL-001, city: Nakuru, country: Kenya }
+    expect:
+      status: 201
+      mail:
+        - { to: supplier1@flow.test, subject: "has added you as a supplier" }
+    capture:
+      supplier.S1.id: data.id
+    ui: "Organization › Supplier directory › Add"
+
+  - id: S7.3b
+    title: "Supplier S2 (till 5123456) is added with the till number only"
+    finding: F-701
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/supplier-directory
+      json: { legal_name: "SolarWorks East Africa Ltd", phone: "254700000001", email: supplier2@flow.test, payment_method: mpesa_till, mpesa_till_number: "5123456" }
+    expect:
+      status: 201
+
+  - id: S7.3b2
+    title: "Workaround (F-701): S2 is added with an account reference as well; S2 gets a welcome email"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/supplier-directory
+      json: { legal_name: "SolarWorks East Africa Ltd", phone: "254700000001", email: supplier2@flow.test, payment_method: mpesa_till, mpesa_till_number: "5123456", mpesa_account_reference: "FLOW-S2" }
+    expect:
+      status: [201, 422]
+      mail:
+        - { any: true, to: supplier2@flow.test, subject: "has added you as a supplier", count: 1 }
+    capture:
+      supplier.S2.id: { db: { table: supplier_directories, where: { email: supplier2@flow.test }, column: id } }
+
+  - id: NEG-17a
+    title: "NEG-17: a paybill supplier without an account number → 422"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/supplier-directory
+      json: { legal_name: "FLOW | No account", phone: "254700000001", email: noaccount@flow.test, payment_method: mpesa_paybill, mpesa_paybill_number: "400201" }
+    expect:
+      status: 422
+      json:
+        errors.mpesa_paybill_account: { exists: true }
+
+  - id: NEG-17b-1
+    title: "NEG-17 set-up: a spare supplier is added and deactivated"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/programs/supplier-directory
+      json: { legal_name: "FLOW | Spare Supplier", phone: "254700000001", email: spare@flow.test, payment_method: mpesa_mobile, lipr_mobile_number: "254700000001" }
+    expect:
+      status: 201
+    capture:
+      supplier.spare.id: data.id
+
+  - id: NEG-17b-2
+    title: "NEG-17 set-up: the spare supplier is deactivated"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/supplier-directory/{{ref:supplier.spare.id}}/deactivate" }
+    expect:
+      status: 200
+      db:
+        - { table: supplier_directories, where: { id: "{{ref:supplier.spare.id}}" }, has: { is_active: 0 } }
+
+  - id: NEG-17b
+    title: "NEG-17: assigning an inactive supplier → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/assign-suppliers"
+      json: { supplier_id: "{{ref:supplier.spare.id}}", payment_route: direct_to_supplier, quoted_amount: 1000 }
+    expect:
+      status: 422
+      json:
+        message: { contains: deactivated }
+
+  - id: S7.3c
+    title: "S1 is assigned to M1 (direct to supplier, quoted 380,000)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/assign-suppliers"
+      json: { supplier_id: "{{ref:supplier.S1.id}}", payment_route: direct_to_supplier, quoted_amount: 380000, assignment_type: primary }
+    expect:
+      status: 201
+      json:
+        success: true
+        data.payment_route: direct_to_supplier
+    capture:
+      link.M1.S1.id: data.id
+    ui: "Deal room › Milestone 1 › Suppliers"
+
+  - id: S7.3d
+    title: "S2 is assigned to M2 (direct to supplier, quoted 285,000); M3 has no supplier (paid to the applicant)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/assign-suppliers"
+      json: { supplier_id: "{{ref:supplier.S2.id}}", payment_route: direct_to_supplier, quoted_amount: 285000, assignment_type: primary }
+    expect:
+      status: 201
+    capture:
+      link.M2.S2.id: data.id
+
+  - id: NEG-17c
+    title: "NEG-17: a quote above the milestone amount → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M3.id}}/assign-suppliers"
+      json: { supplier_id: "{{ref:supplier.S1.id}}", payment_route: direct_to_supplier, quoted_amount: 999999 }
+    expect:
+      status: 422
+      json:
+        errors.quoted_amount: { exists: true }
+
+  - id: S7.3e
+    title: "M1 budget item: Cold-chain trailers x2 (2 x 150,000, from S1)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/budget-items"
+      json: { item_description: "Cold-chain trailers", unit_cost: 150000, quantity: 2, supplier_id: "{{ref:link.M1.S1.id}}", purpose_type: capex }
+    expect:
+      status: 201
+      json:
+        data.total_cost: 300000
+
+  - id: S7.3f
+    title: "M1 budget item: Temperature sensors 80,000"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/budget-items"
+      json: { item_description: "Temperature sensors", unit_cost: 80000, quantity: 1 }
+    expect:
+      status: 201
+
+  - id: NEG-17d
+    title: "NEG-17: budget items above the milestone amount → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/budget-items"
+      json: { item_description: "FLOW | extra", unit_cost: 10000, quantity: 1 }
+    expect:
+      status: 422
+      json:
+        errors.total_cost: { exists: true }
+
+  - id: S7.3g
+    title: "M1's budget items add up to 380,000"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/budget-items" }
+    expect:
+      status: 200
+      json:
+        budget_items: { count: 2 }
+        summary.total_allocated: 380000
+        status.budget_matches: true
+
+  # ── S7.4 / S7.5 Pre-agreements ──────────────────────────────────────────────────────────────────────────────
+  - id: S7.4
+    title: "The applicant comments on {{item.m}}.{{item.type}}"
+    each:
+      - { m: M1, type: mprv }
+      - { m: M2, type: mprv }
+      - { m: M2, type: mid_milestone }
+      - { m: M3, type: mprv }
+      - { m: M3, type: final_approval }
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.[item.m].id}}/agreements/{{item.type}}/comment"
+      json: { comment: "{{data:funding.pre_agreement_comment}}" }
+    expect:
+      status: 200
+      db:
+        - { table: milestone_pre_agreements, where: { milestone_id: "{{ref:ms.APP-001.[item.m].id}}", verification_type: "{{item.type}}" }, count: 1 }
+    ui: "Deal room › Milestone › Pre-agreement chat"
+
+  - id: S7.4b
+    title: "After the applicant's comments the agreements are pending"
+    finding: F-702
+    do: assert
+    expect:
+      db:
+        - { table: milestone_pre_agreements, where: { milestone_id: "{{ref:ms.APP-001.M1.id}}", verification_type: mprv }, has: { status: pending } }
+
+  - id: S7.5a
+    title: "The PO approves {{item.m}}.{{item.type}}; the ready flag is set"
+    each:
+      - { m: M1, type: mprv, flag: mprv_ready }
+      - { m: M2, type: mprv, flag: mprv_ready }
+      - { m: M3, type: mprv, flag: mprv_ready }
+      - { m: M3, type: final_approval, flag: final_approval_ready }
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.[item.m].id}}/agreements/{{item.type}}/approve" }
+    expect:
+      status: 200
+      db:
+        - { table: milestone_pre_agreements, where: { milestone_id: "{{ref:ms.APP-001.[item.m].id}}", verification_type: "{{item.type}}" }, has: { status: agreed } }
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.[item.m].id}}" }, has: { "{{item.flag}}": 1 } }
+
+  - id: S7.5b
+    title: "The PO rejects M2.mid_milestone once with a reason; the applicant is told"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/agreements/mid_milestone/reject"
+      json: { rejection_reason: "{{data:funding.rejection_reason}}" }
+    expect:
+      status: 200
+      json:
+        data.final: false
+        data.rejection_count: 1
+      db:
+        - { table: milestone_pre_agreements, where: { milestone_id: "{{ref:ms.APP-001.M2.id}}", verification_type: mid_milestone }, has: { status: rejected, rejection_count: 1 } }
+      mail:
+        - { to: applicant01@flow.test }
+
+  - id: S7.8n1
+    title: "NEG (S7.8): activating while an agreement is not agreed → 422 naming the milestone"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/activate" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "Installation and onboarding" }
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { funding_setup_status: { ne: completed } } }
+
+  - id: S7.5c
+    title: "The applicant responds to the rejection with the delivery timeline"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/agreements/mid_milestone/comment"
+      json: { comment: "FLOW | Delivery in two lots: weeks 2 and 5 after release." }
+    expect:
+      status: 200
+      db:
+        - { table: milestone_pre_agreements, where: { milestone_id: "{{ref:ms.APP-001.M2.id}}", verification_type: mid_milestone }, has: { status: { in: [pending, submitted] } } }
+
+  - id: S7.5d
+    title: "The PO approves M2.mid_milestone; every agreement is agreed"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/agreements/mid_milestone/approve" }
+    expect:
+      status: 200
+      db:
+        - { table: milestone_pre_agreements, where: { milestone_id: "{{ref:ms.APP-001.M2.id}}", verification_type: mid_milestone }, has: { status: agreed, rejection_count: 1 } }
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M2.id}}" }, has: { mid_milestone_ready: 1 } }
+
+  - id: NEG-19a
+    title: "NEG-19: an MPRV before the plan is activated → 422"
+    finding: F-800
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M3.id}}/verifications"
+      multipart: { verification_type: mprv, conflict_of_interest_confirmed: 1, funds_usage_confirmed: 1, additional_declarations: "FLOW | too early", document: "{{file:quotation}}" }
+    expect:
+      status: 422
+
+  # ── S7.6 / S7.7 Applicant edits and submission ──────────────────────────────────────────────────────────────
+  - id: S7.6a
+    title: "The PO sends the plan to the applicant to review and edit"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/submit-plan" }
+    expect:
+      status: 200
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { funding_setup_status: awaiting_applicant_revision } }
+      mail:
+        - { to: applicant01@flow.test }
+
+  - id: S7.6b
+    title: "The applicant edits an allowed field of M1 (JSON)"
+    actor: applicant01
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/milestones/templates/{{ref:ms.APP-001.M1.id}}"
+      json: { title: "Equipment procurement (cold chain)", expected_outcomes: "FLOW | Two trailers running" }
+    expect:
+      status: 200
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { title: "Equipment procurement (cold chain)", amount: 380000 } }
+    ui: "Deal room › Milestone 1 › Edit (applicant)"
+
+  - id: S7.6c
+    title: "The applicant edits an allowed field of M1 (multipart)"
+    actor: applicant01
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/milestones/templates/{{ref:ms.APP-001.M1.id}}"
+      raw_multipart: true
+      multipart: { description: "FLOW | Two cold-chain trailers and sensors (multipart edit)." }
+    expect:
+      status: 200
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { description: "FLOW | Two cold-chain trailers and sensors (multipart edit)." } }
+
+  - id: S7.6d
+    title: "Changing the amount is forbidden (403 naming the field)"
+    actor: applicant01
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/milestones/templates/{{ref:ms.APP-001.M1.id}}"
+      json: { amount: 1 }
+    expect:
+      status: 403
+      json:
+        message: { contains: amount }
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { amount: 380000 } }
+
+  - id: S7.6e
+    title: "M3 has no applicant edits (403)"
+    actor: applicant01
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/milestones/templates/{{ref:ms.APP-001.M3.id}}"
+      json: { title: "FLOW | try" }
+    expect:
+      status: 403
+
+  - id: S7.7
+    title: "The applicant submits the plan; the team is told"
+    actor: applicant01
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/submit-plan" }
+    expect:
+      status: 200
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { funding_setup_status: awaiting_owner_review } }
+      mail:
+        - { to: po@hff.test }
+    ui: "Deal room › Funding setup › Submit plan"
+
+  - id: S7.7b
+    title: "NEG: submitting again → 422"
+    finding: F-704
+    actor: applicant01
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/submit-plan" }
+    expect:
+      status: 422
+
+  - id: S7.6f
+    title: "After submitting, the applicant cannot edit (403)"
+    actor: applicant01
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/milestones/templates/{{ref:ms.APP-001.M1.id}}"
+      json: { title: "FLOW | late edit" }
+    expect:
+      status: 403
+
+  # ── S7.8 Review and activation ──────────────────────────────────────────────────────────────────────────────
+  - id: S7.8a
+    title: "The PO requests changes with a note and a checklist; the applicant is told"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/request-changes"
+      json:
+        revision_notes: "FLOW | Add the delivery dates to M2."
+        checklist: [{ item: "M2 delivery dates", status: needs_revision, notes: "FLOW | weeks please" }]
+    expect:
+      status: 200
+      json:
+        data.funding_setup_status: awaiting_applicant_revision
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { revision_requested_by: program_owner, revision_notes: "FLOW | Add the delivery dates to M2." } }
+      mail:
+        - { to: applicant01@flow.test }
+
+  - id: S7.8b
+    title: "The applicant revises M2 and resubmits"
+    actor: applicant01
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/milestones/templates/{{ref:ms.APP-001.M2.id}}"
+      json: { description: "FLOW | Install the cold rooms in weeks 2 and 5; onboard farmer groups." }
+    expect:
+      status: 200
+
+  - id: S7.8c
+    title: "The applicant resubmits the plan"
+    actor: applicant01
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/submit-plan" }
+    expect:
+      status: 200
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { funding_setup_status: awaiting_owner_review } }
+
+  - id: S7.8n2
+    title: "NEG: the applicant cannot activate the plan (403)"
+    actor: applicant01
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/activate" }
+    expect:
+      status: 403
+
+  - id: S7.8
+    title: "The PO activates the plan: milestones live, setup completed, award 950,000; the applicant is told"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/milestones/activate" }
+    expect:
+      status: 200
+      json:
+        data.total_amount: 950000
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { funding_setup_status: completed, awarded_amount: 950000, awarded_at: { exists: true } } }
+        - { table: program_milestones, where: { app_id: "{{ref:app.APP-001.id}}", is_template: 0 }, count: 3 }
+      mail:
+        - { to: applicant01@flow.test }
+    ui: "Deal room › Funding setup › Activate"
+
+  - id: S7.8d
+    title: "After activation each milestone is approved with funds pending release"
+    finding: F-705
+    do: assert
+    expect:
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { status: approved, fund_release_status: pending } }
+
+  - id: S7.8e
+    title: "Today: funds stay \"locked\" until each MPRV is approved; M1 and M2 stay \"pending\" (M3 is \"submitted\" by the early MPRV of NEG-19a)"
+    do: assert
+    expect:
+      db:
+        - { table: program_milestones, where: { app_id: "{{ref:app.APP-001.id}}", fund_release_status: locked }, count: 3 }
+        - { table: program_milestones, where: { app_id: "{{ref:app.APP-001.id}}", status: pending }, count: 2 }
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M3.id}}" }, has: { status: submitted, mprv_ready: 0 } }
+
+  - id: S7.8f
+    title: "E-4 (final value): APP-001's award is the sum of its milestones"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { awarded_amount: 950000 } }
+
+  - id: S7.8g
+    title: "Editing after activation is refused (403)"
+    finding: F-706
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/milestones/templates/{{ref:ms.APP-001.M1.id}}"
+      json: { title: "FLOW | too late" }
+    expect:
+      status: 403
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { title: "Equipment procurement (cold chain)" } }
+
+  # ── NEG-18 on APP-003 (hybrid, M1 with MPRV) ────────────────────────────────────────────────────────────────
+  - id: NEG-18-1
+    title: "NEG-18 set-up: APP-003 hybrid with M1 (MPRV) and M2"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-003.id}}/planning-mode"
+      json: { planning_mode: hybrid }
+    expect:
+      status: 200
+
+  - id: NEG-18-2
+    title: "NEG-18 set-up: APP-003 milestone {{item.key}}"
+    each: [{ key: M1, amount: 300000, seq: 1, mprv: true }, { key: M2, amount: 300000, seq: 2, mprv: false }]
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-003.id}}/milestones/templates"
+      json: { title: "FLOW | APP-003 {{item.key}}", description: "FLOW | poultry houses", amount: "{{item.amount}}", sequence_order: "{{item.seq}}", mprv_required: "{{item.mprv}}" }
+    expect:
+      status: 201
+    capture:
+      "ms.APP-003.{{item.key}}.id": data.id
+
+  - id: NEG-18-3
+    title: "NEG-18: comment → reject → comment → reject: the second rejection is final"
+    each: [{ n: 1, final: false }, { n: 2, final: true }]
+    steps:
+      - id: comment
+        actor: applicant03
+        request:
+          method: POST
+          uri: "/api/v1/programs/milestones/{{ref:ms.APP-003.M1.id}}/agreements/mprv/comment"
+          json: { comment: "FLOW | try {{item.n}}" }
+        expect:
+          status: 200
+      - id: reject
+        actor: po
+        request:
+          method: POST
+          uri: "/api/v1/programs/milestones/{{ref:ms.APP-003.M1.id}}/agreements/mprv/reject"
+          json: { rejection_reason: "FLOW | not enough detail ({{item.n}})" }
+        expect:
+          status: 200
+          json:
+            data.final: "{{item.final}}"
+            data.rejection_count: "{{item.n}}"
+
+  - id: NEG-18a
+    title: "NEG-18: the agreement is final_rejected with 2 rejections"
+    do: assert
+    expect:
+      db:
+        - { table: milestone_pre_agreements, where: { milestone_id: "{{ref:ms.APP-003.M1.id}}", verification_type: mprv }, has: { status: final_rejected, rejection_count: 2 } }
+
+  - id: NEG-18b
+    title: "NEG-18: commenting after the final rejection → 422"
+    finding: F-703
+    actor: applicant03
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-003.M1.id}}/agreements/mprv/comment"
+      json: { comment: "FLOW | one more try" }
+    expect:
+      status: 422
+
+  - id: NEG-18c
+    title: "NEG-18: activation is blocked, naming the milestone"
+    finding: F-703
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-003.id}}/milestones/activate" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "APP-003 M1" }
+
+  # ── S7.9 The other awardees ─────────────────────────────────────────────────────────────────────────────────
+  - id: S7.9
+    title: "{{item.key}}: a simple 50/50 plan (no MPRV) is activated"
+    each: [{ key: APP-002, a: 400000 }, { key: APP-004, a: 500000 }, { key: APP-007, a: 250000 }]
+    steps:
+      - id: m1
+        actor: po
+        request:
+          method: POST
+          uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/milestones/templates"
+          json: { title: "FLOW | {{item.key}} M1", description: "FLOW | first half", amount: "{{item.a}}", sequence_order: 1 }
+        expect:
+          status: 201
+        capture:
+          "ms.{{item.key}}.M1.id": data.id
+      - id: m2
+        actor: po
+        request:
+          method: POST
+          uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/milestones/templates"
+          json: { title: "FLOW | {{item.key}} M2", description: "FLOW | second half", amount: "{{item.a}}", sequence_order: 2 }
+        expect:
+          status: 201
+        capture:
+          "ms.{{item.key}}.M2.id": data.id
+      - id: activate
+        actor: po
+        request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/milestones/activate" }
+        expect:
+          status: 200
+          db:
+            - { table: program_applications, where: { id: "{{ref:app.[item.key].id}}" }, has: { funding_setup_status: completed } }
+            - { table: program_milestones, where: { id: "{{ref:ms.[item.key].M1.id}}" }, has: { is_template: 0, fund_release_status: approved } }
+
+  - id: S7.9b
+    title: "All five awardees have an active plan; the total awarded is 3,850,000"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}", status: awarded, funding_setup_status: completed }, count: 5 }

@@ -3,6 +3,7 @@
 namespace App\Service\AiReview;
 
 use App\Models\Programs\Ai\ApplicationAiFinding;
+use App\Models\Programs\Program;
 use App\Models\Programs\Rounds\ProgramRound;
 use App\Models\Programs\Rounds\RoundCustomQuestion;
 use Illuminate\Http\Request;
@@ -37,7 +38,7 @@ class AiRoundSettings
      * Applies the rules to the validated data (in place) and returns what changed for the audit log.
      * @throws ValidationException
      */
-    public function apply(array &$validated, ?ProgramRound $round, Request $request): array
+    public function apply(array &$validated, ?ProgramRound $round, Request $request, ?Program $program = null): array
     {
         $changes = [];
         $confirm = (bool) ($validated['confirm_ai_only'] ?? false);
@@ -52,6 +53,11 @@ class AiRoundSettings
                 throw ValidationException::withMessages(['review_method' => ['The review method cannot be changed after the round is published.']]);
             }
             $changes['review_method'] = ['from' => $current, 'to' => $new];
+            // Switching to AI review needs AI credits (commercial module); a round already on AI keeps it
+            $orgId = ($round?->program ?? $program)?->organizationId();
+            if ($new !== 'manual' && $orgId && app()->bound('commercial.ai_choice') && ($why = app('commercial.ai_choice')($orgId))) {
+                throw ValidationException::withMessages(['review_method' => [$why]]);
+            }
         }
 
         if ($new === 'ai_only') {

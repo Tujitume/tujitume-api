@@ -110,6 +110,10 @@ return [
     'mpesa' => [
         'callback_path' => '/lipr-callback/commercial',
         'stk_timeout_seconds' => 30,
+        // Real money only: the LIPR sandbox sends no prompt to the phone and approves by itself, so production refuses it.
+        // Live payments need the live LIPR_BASE_PATH, LIPR_API_KEY, LIPR_API_SECRET, LIPR_SUBSCRIPTION_KEY in .env and the
+        // live wallet in settings.platform_lipr_wallet.
+        'allow_sandbox' => (bool) env('COMMERCIAL_MPESA_ALLOW_SANDBOX', env('APP_ENV', 'production') !== 'production'),
     ],
 
     'metering_retry' => ['max_attempts' => 5],

@@ -1,0 +1,333 @@
+stage: S13M
+title: "Commercial reports, renewal draft and AI controls"
+summary: >
+  D+271, after the AI-only program. Staff read the internal reports for the whole flow (explicit dates D-10 to D+271),
+  the metering health, and draft the renewal. The customer's usage page shows credits only. The account administrator
+  changes the AI controls (hard stop, capped pay-as-you-go, auto-recharge refused) and the AI status follows the mode.
+  Ends back on administrator approval with the 142 credits put back.
+
+steps:
+  # ── Staff reports (internal) ──────────────────────────────────────────────────────────────────────────────────
+  - id: S13.4a
+    title: "Margin by customer: HFF 28 events, 382 credits, 1,505,000 invoiced; free tier flagged, cost 0"
+    doc: >
+      Invoiced = launch 370,000 + three pilot months 120,000 + five months 150,000 + the bundle 25,000. Every AI cost
+      is 0 because the fake provider reports the free tier; the note says margins on actual cost look high.
+    at: "D+271 09:00"
+    actor: admin1
+    request: { method: GET, uri: /api/v1/commercial/admin/reports/margin, query: { group_by: customer, from: "{{D-10}}", to: "{{D+271}}" } }
+    expect:
+      status: 200
+      json:
+        data.group_by: customer
+        data.from: "{{D-10}}"
+        data.to: "{{D+271}}"
+        data.rows: { count: 1 }
+        data.rows.0: { name: "Harvest Forward Foundation", events: 28, credits_charged: "382.0000", revenue_minor: 1505000, loaded_cost_micros: 0, free_tier_events: 27, free_tier_flag: true }
+        data.note: { contains: "free tiers" }
+    ui: "Staff console › Reports › Margin (by customer)"
+
+  - id: S13.4b
+    title: "Margin by program: AI-assisted 20 events / 242 credits (reviews and pages), AI-only 8 events / 140 credits"
+    actor: admin1
+    request: { method: GET, uri: /api/v1/commercial/admin/reports/margin, query: { group_by: program, from: "{{D-10}}", to: "{{D+271}}" } }
+    expect:
+      status: 200
+      json:
+        data.rows: { count: 2 }
+        data.rows.0: { name: "FLOW | Harvest Forward Fund | AI-assisted", events: 20, credits_charged: "242.0000", credit_revenue_minor: 24200 }
+        data.rows.1: { name: "FLOW | Harvest Forward Fund | AI-only", events: 8, credits_charged: "140.0000", credit_revenue_minor: 14000, free_tier_events: 7 }
+    ui: "Staff console › Reports › Margin (by program)"
+
+  - id: S13.4c
+    title: "Margin by AI action: 15 application reviews (280 credits), 13 document analyses (102 credits)"
+    actor: admin1
+    request: { method: GET, uri: /api/v1/commercial/admin/reports/margin, query: { group_by: action, from: "{{D-10}}", to: "{{D+271}}" } }
+    expect:
+      status: 200
+      json:
+        data.rows: { count: 2 }
+        data.rows.0: { key: application_review, name: "Application review", events: 15, credits_charged: "280.0000" }
+        data.rows.1: { key: document_analysis, events: 13, credits_charged: "102.0000" }
+
+  - id: S13.4d
+    title: "Usage classes: 14 customer reviews and 13 document analyses charged; the provider failure (E-6) 1 event, 0 credits"
+    actor: admin1
+    request: { method: GET, uri: /api/v1/commercial/admin/reports/usage-classes, query: { from: "{{D-10}}", to: "{{D+271}}" } }
+    expect:
+      status: 200
+      json:
+        data: { count: 3 }
+        data.0: { usage_class: customer, action_type: application_review, events: 14, credits_charged: "280.0000" }
+        data.1: { usage_class: customer, action_type: document_analysis, events: 13, credits_charged: "102.0000" }
+        data.2: { usage_class: failure, action_type: application_review, events: 1, credits_charged: "0.0000" }
+    ui: "Staff console › Reports › Usage classes"
+
+  - id: S13.4e
+    title: "Free tier: the 14 reviews ran on the provider's free tier (tokens counted, direct cost 0)"
+    actor: admin1
+    request: { method: GET, uri: /api/v1/commercial/admin/reports/free-tier, query: { from: "{{D-10}}", to: "{{D+271}}" } }
+    expect:
+      status: 200
+      json:
+        data.note: { contains: "reference (paid-equivalent) cost" }
+        data.rows: { some: { provider: groq, free_tier: true, events: 14, tokens_in: { gte: 1 }, direct_cost_micros: 0 } }
+    ui: "Staff console › Reports › Free tier"
+
+  - id: S13.4f
+    title: "Credits sold vs consumed: 675 included and 250 bundle (25,000) allotted; 382 consumed; no pay-as-you-go"
+    doc: "Included: 75 (S1 launch allotment) + 300 (first quarter) + 300 (quarter from 28 Aug, opened by the S13.0h extension; the quarter from 28 May got none: the daily task was not run on that day in this flow, and the catch-up only allots the current period). Adjustments are not allotments."
+    actor: admin1
+    request: { method: GET, uri: /api/v1/commercial/admin/reports/credits, query: { from: "{{D-10}}", to: "{{D+271}}" } }
+    expect:
+      status: 200
+      json:
+        data.allotted: { count: 2 }
+        data.allotted.0: { source: included, credits: "675.0000", price_minor: 0 }
+        data.allotted.1: { source: prepaid_bundle, credits: "250.0000", price_minor: 25000 }
+        data.consumed: "382.0000"
+        data.payg: "0.0000"
+    ui: "Staff console › Reports › Credits"
+
+  - id: S13.4g
+    title: "Metering health: enabled, metering on, enforcement enforce; no open failures, no drift"
+    actor: admin1
+    request: { method: GET, uri: /api/v1/commercial/admin/health }
+    expect:
+      status: 200
+      json:
+        data.flags: { enabled: true, metering: true, enforcement: enforce }
+        data.open_failures: 0
+        data.drift: []
+        data.last_event_at: { exists: true }
+    ui: "Staff console › Health"
+
+  - id: S13.4h
+    title: "The PO's usage page: 382 credits by program and by action, credits only (E-1: no cost, provider or margin data)"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/usage, query: { from: "{{D-10}}", to: "{{D+271}}" } }
+    expect:
+      status: 200
+      json:
+        data.period: { from: "{{D-10}}", to: "{{D+271}}" }
+        data.total_credits: "382.0000"
+        data.by_program.0: { program_title: "FLOW | Harvest Forward Fund | AI-assisted", credits: "242.0000", actions: 20 }
+        data.by_program.1: { program_title: "FLOW | Harvest Forward Fund | AI-only", credits: "140.0000", actions: 7 }
+        data.by_action: { some: { action_type: application_review, credits: "280.0000" } }
+      body_not_contains: [cost_micros, loaded_cost, direct_cost, '"factor', factor_used, margin, markup, reference_loaded, calculator_snapshot, cost_components, unit_cost, '"provider', groq, openrouter, "gpt-", policy_version, violations]
+    ui: "Billing & AI usage › Usage"
+
+  - id: S13.4i
+    title: "The PO cannot open the staff reports (401: staff sign-in only)"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/admin/reports/margin }
+    expect:
+      status: 401
+      json:
+        errors.code: unauthenticated
+
+  # ── Renewal draft ─────────────────────────────────────────────────────────────────────────────────────────────
+  - id: S13.6a
+    title: "Staff draft the renewal from how the contract went: pilot discount dropped, suggestions stored on a draft proposal"
+    actor: admin1
+    request: { method: POST, uri: "/api/v1/commercial/admin/contracts/{{ref:contract.id}}/renewal-draft" }
+    expect:
+      status: 201
+      json:
+        data.proposal_id: { exists: true }
+        data.suggestions: { some: { code: pilot_discount_removed } }
+    capture:
+      renewal.id: data.proposal_id
+    ui: "Staff console › Contracts › Draft renewal"
+
+  - id: S13.6b
+    title: "The draft proposal has no pilot price, keeps the normal 1,500 and carries the suggestions"
+    actor: admin1
+    request: { method: GET, uri: "/api/v1/commercial/admin/proposals/{{ref:renewal.id}}" }
+    expect:
+      status: 200
+      json:
+        data.status.value: draft
+        data.content.renewal_of_contract: "{{ref:contract.id}}"
+        data.content.renewal_suggestions: { some: { code: pilot_discount_removed, message: { contains: "not carried into the renewal" } } }
+        data.lines.0: { kind: subscription, normal_price_minor: 150000, pilot_price_minor: null, pilot_price_expires_at: null }
+        data.lines: { each: { kind: { in: [subscription, included_credits, prepaid_bundle_option, payg_rate] } } }
+        data.credit_terms: { included_credits_per_period: "300.0000", usage_period: quarterly }
+      db:
+        - { table: commercial_proposals, where: { id: "{{ref:renewal.id}}" }, has: { status: draft, discount_expiry_date: null, pilot_start: { starts_with: "2028-05-28" } } }
+    ui: "Staff console › Proposals › Renewal draft"
+
+  - id: S13.6c
+    title: "The allowance advice compares a quarter with a quarter: 38.2 a month is 115 a quarter (of the 300 included)"
+    finding: F-1303
+    actor: admin1
+    request: { method: GET, uri: "/api/v1/commercial/admin/proposals/{{ref:renewal.id}}" }
+    expect:
+      status: 200
+      json:
+        data.content.renewal_suggestions: { some: { code: lower_allowance, value: "115.0000" } }
+
+  # ── AI controls (account administrator) ───────────────────────────────────────────────────────────────────────
+  - id: NEG-27a
+    title: "NEG-27: a team editor and a team viewer cannot change the AI controls (403 not_account_admin)"
+    each: [{ key: po_editor }, { key: po_viewer }]
+    actor: "{{item.key}}"
+    request: { method: PATCH, uri: /api/v1/commercial/org/controls, json: { control_mode: hard_stop } }
+    expect:
+      status: 403
+      json:
+        errors.code: not_account_admin
+      db:
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { control_mode: admin_approval } }
+
+  - id: S13.7a
+    title: "The PO switches to hard stop"
+    actor: po
+    request: { method: PATCH, uri: /api/v1/commercial/org/controls, json: { control_mode: hard_stop } }
+    expect:
+      status: 200
+      json:
+        data.contract.control_mode: { value: hard_stop, label: "Hard stop" }
+        data.contract.available_controls: [hard_stop, admin_approval, capped_payg]
+        data.contract.monthly_cap: null
+        data.ai_paused.paused: false
+      db:
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { control_mode: hard_stop, monthly_cap_minor: null } }
+    ui: "Billing & AI usage › Controls"
+
+  - id: S13.7b
+    title: "Staff take the remaining 142 credits off (FLOW test set-up for the gate check)"
+    actor: admin1
+    request:
+      method: POST
+      uri: "/api/v1/commercial/admin/contracts/{{ref:contract.id}}/credits/adjust"
+      json: { source: adjustment, credits: "-142", reason: "FLOW | S13M set-up: no credits left to check the AI gate per control mode" }
+    expect:
+      status: 201
+      db:
+        - { table: commercial_balances, where: { contract_id: "{{ref:contract.id}}" }, has: { available: 0 } }
+
+  - id: S13.7c
+    title: "Hard stop, no credits: AI is paused (credits used up); no approval request is offered"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/ai-status }
+    expect:
+      status: 200
+      json:
+        data.paused: true
+        data.reason: credits_exhausted
+        data.message: { contains: "Add credits in Billing & AI usage" }
+        data.open_continuation_request_id: null
+    ui: "Billing & AI usage › AI status banner"
+
+  - id: NEG-27b
+    title: "NEG-27: capped pay-as-you-go without a cap → 422 cap_required (mode unchanged)"
+    actor: po
+    request: { method: PATCH, uri: /api/v1/commercial/org/controls, json: { control_mode: capped_payg } }
+    expect:
+      status: 422
+      json:
+        errors.code: cap_required
+      db:
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { control_mode: hard_stop } }
+
+  - id: S13.7d
+    title: "Capped pay-as-you-go with a 500.00 monthly cap: AI runs again (the next review fits the cap)"
+    actor: po
+    request: { method: PATCH, uri: /api/v1/commercial/org/controls, json: { control_mode: capped_payg, monthly_cap_minor: 50000 } }
+    expect:
+      status: 200
+      json:
+        data.contract.control_mode.value: capped_payg
+        data.contract.monthly_cap: { amount_minor: 50000, currency: USD }
+        data.ai_paused.paused: false
+      db:
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { control_mode: capped_payg, monthly_cap_minor: 50000 } }
+
+  - id: S13.7e
+    title: "Capped pay-as-you-go: the AI status is not paused (no credits, but within the cap)"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/ai-status }
+    expect:
+      status: 200
+      json:
+        data.paused: false
+        data.reason: null
+
+  - id: S13.7f
+    title: "The PO lowers the cap to 10.00, less than one review (20 credits at 1.125)"
+    actor: po
+    request: { method: PATCH, uri: /api/v1/commercial/org/controls, json: { control_mode: capped_payg, monthly_cap_minor: 1000 } }
+    expect:
+      status: 200
+      json:
+        data.contract.monthly_cap.amount_minor: 1000
+        data.ai_paused: { paused: true, reason: monthly_cap_reached }
+
+  - id: S13.7g
+    title: "Cap reached: AI is paused with the spending-cap message"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/ai-status }
+    expect:
+      status: 200
+      json:
+        data.paused: true
+        data.reason: monthly_cap_reached
+        data.message: { contains: "spending cap is reached" }
+
+  - id: NEG-27c
+    title: "NEG-27: auto-recharge → 422 auto_recharge_unavailable (mode unchanged)"
+    actor: po
+    request: { method: PATCH, uri: /api/v1/commercial/org/controls, json: { control_mode: auto_recharge } }
+    expect:
+      status: 422
+      json:
+        errors.code: auto_recharge_unavailable
+      db:
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { control_mode: capped_payg } }
+
+  - id: S13.7h
+    title: "The PO goes back to administrator approval: the cap is cleared; each change is in the audit log"
+    actor: po
+    request: { method: PATCH, uri: /api/v1/commercial/org/controls, json: { control_mode: admin_approval } }
+    expect:
+      status: 200
+      json:
+        data.contract.control_mode.value: admin_approval
+        data.contract.monthly_cap: null
+      db:
+        - { table: commercial_contracts, where: { id: "{{ref:contract.id}}" }, has: { control_mode: admin_approval, monthly_cap_minor: null } }
+        - { table: commercial_audit_logs, where: { action: contract.controls_changed, subject_id: "{{ref:contract.id}}", actor_type: user }, count: 4 }
+
+  - id: S13.7i
+    title: "Administrator approval, no credits: AI is paused waiting for an approval"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/ai-status }
+    expect:
+      status: 200
+      json:
+        data.paused: true
+        data.reason: pending_approval
+        data.message: { contains: "An administrator can approve more credits" }
+        data.can_manage: true
+
+  - id: S13.7j
+    title: "Staff put the 142 credits back (FLOW clean-up): AI runs again"
+    actor: admin1
+    request:
+      method: POST
+      uri: "/api/v1/commercial/admin/contracts/{{ref:contract.id}}/credits/adjust"
+      json: { source: goodwill, credits: "142", reason: "FLOW | S13M clean-up: restore the credits taken off in S13.7b" }
+    expect:
+      status: 201
+      db:
+        - { table: commercial_balances, where: { contract_id: "{{ref:contract.id}}" }, has: { available: 142 } }
+
+  - id: S13.7k
+    title: "With credits back the AI status is clear"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/ai-status }
+    expect:
+      status: 200
+      json:
+        data.paused: false

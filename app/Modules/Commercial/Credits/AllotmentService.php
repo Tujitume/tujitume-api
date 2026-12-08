@@ -49,9 +49,10 @@ class AllotmentService
         $key = "included:c{$contract->id}:{$p['key']}";
         if ($existing = Allotment::where('idempotency_key', $key)->first()) return $existing;
 
-        // Until the first invoice is paid: a share of the credits for a few days, once (not after the full credits were given)
+        // Until the first invoice is paid: a share of the credits for a few days, once (not after the full credits were given).
+        // A customer who chose to pay first gets nothing until it is paid.
         if ($contract->awaitsFirstPayment()) {
-            if (Allotment::where('contract_id', $contract->id)->where('idempotency_key', 'like', "included:c{$contract->id}:%")->exists()) return null;
+            if (! $contract->startsWithTrial() || Allotment::where('contract_id', $contract->id)->where('idempotency_key', 'like', "included:c{$contract->id}:%")->exists()) return null;
             $expires = now()->addDays((int) config('commercial.starter.days', 7))->endOfDay()->min($this->expiry($contract, $p));
 
             return $this->ledger->allot($contract, 'included', $credits->multiply(Dec::div((int) config('commercial.starter.share_pct', 25), 100)), now(), $expires,

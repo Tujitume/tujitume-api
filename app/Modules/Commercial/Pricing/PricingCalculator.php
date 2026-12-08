@@ -198,7 +198,7 @@ class PricingCalculator
             $ref = $overrides[$a->key] ?? $a->reference_loaded_cost_micros;
             $lines[$a->key] = [
                 'action_type' => $a->key, 'label' => $a->label, 'unit' => $a->unit, 'is_billable' => $a->is_billable,
-                'reference_loaded_cost_micros' => $ref !== null ? (int) $ref : null,
+                'reference_loaded_cost_micros' => $ref !== null ? (int) $ref : null, 'standard_cost_micros' => $a->reference_loaded_cost_micros,
                 'credits_per_unit' => $ref !== null ? self::creditsPerUnit((int) $ref, $prepaid, $creditValue) : null,
                 'factor_used' => Dec::fixed($prepaid, 4),
             ];

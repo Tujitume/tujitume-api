@@ -1,0 +1,510 @@
+stage: S4
+title: Round 1 decisions and Round 2 submissions
+summary: >
+  D+38: Round 1 has closed. The PO reviews the ten applications, verifies and rejects documents, accepts APP-001..007,
+  rejects APP-008, APP-010 and the knocked-out APP-009, finalizes Round 1 after its review period (D+61) and publishes
+  Round 2 (opens D+70). On D+71 the seven applicants answer the Round 2 questions and submit both documents; each
+  submission starts an AI-assisted review (checked in S5).
+
+steps:
+  - id: S4.0
+    title: The hourly program-status job closes the program after the Round 1 deadline
+    at: "D+38 08:00"
+    do: artisan
+    command: update:program-status
+    expect:
+      out:
+        exit_code: 0
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { status: closed } }
+
+  - id: NEG-10b
+    title: "NEG-10: applying after the deadline → 422"
+    actor: guest
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      json: { contact_person_name: "Late Applicant", contact_person_email: late.applicant@flow.test, total_amount_requested: 1000 }
+    expect:
+      status: 422
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}" }, count: 10 }
+
+  - id: S4.1
+    title: The PO lists the ten Round 1 applications with their match scores
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/applications" }
+    expect:
+      status: 200
+      json:
+        applications: { count: 10 }
+        applications[id={{ref:app.APP-001.id}}].match_score: 90
+        applications[id={{ref:app.APP-002.id}}].match_score: 85
+        applications[id={{ref:app.APP-003.id}}].match_score: 60
+        applications[id={{ref:app.APP-004.id}}].match_score: 50
+        applications[id={{ref:app.APP-005.id}}].match_score: 70
+        applications[id={{ref:app.APP-006.id}}].match_score: 55
+        applications[id={{ref:app.APP-007.id}}].match_score: 85
+        applications[id={{ref:app.APP-008.id}}].match_score: 15
+        applications[id={{ref:app.APP-009.id}}].match_score: 0
+        applications[id={{ref:app.APP-010.id}}].match_score: 75
+    ui: "Program › Round 1 › Applications"
+
+  - id: S4.1b
+    title: The knockout filter finds the knocked-out APP-009 (S4.5)
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/applications", query: { filters: { knockout: [failed] } } }
+    expect:
+      status: 200
+      json:
+        data.items: { count: 1 }
+        data.items.0.id: "{{ref:app.APP-009.id}}"
+        data.items.0.knockout_status.value: failed
+
+  - id: S4.1c
+    title: The PO sees the full match-score breakdown and a working document link
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}" }
+    expect:
+      status: 200
+      json:
+        pitch.score_breakdown: { count: 7 }
+        pitch.score_breakdown[question_id={{ref:question.R1.counties.id}}].earned_points: 10
+        round_data.documents.uploaded.0.file_path_url: { regex: '~signature=~' }
+    capture:
+      doc.APP-001.pitch_deck.id: { db: { table: round_required_documents, where: { application_id: "{{ref:app.APP-001.id}}", document_type: "Pitch deck" }, column: id } }
+      doc.APP-002.pitch_deck.id: { db: { table: round_required_documents, where: { application_id: "{{ref:app.APP-002.id}}", document_type: "Pitch deck" }, column: id } }
+    ui: "Program › Application detail"
+
+  - id: S4.2
+    title: The PO verifies APP-001's pitch deck
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/documents/{{ref:doc.APP-001.pitch_deck.id}}/verify", json: { verification_notes: "Clear and complete." } }
+    expect:
+      status: 200
+      json:
+        data.verification_status: verified
+      db:
+        - { table: round_required_documents, where: { id: "{{ref:doc.APP-001.pitch_deck.id}}" }, has: { verification_status: verified, verified_by: "{{actor:po.id}}" } }
+
+  - id: S4.2b
+    title: The PO rejects APP-002's pitch deck with a note; the applicant is told
+    finding: F-401
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/documents/{{ref:doc.APP-002.pitch_deck.id}}/reject", json: { verification_notes: "Financial slide is unreadable." } }
+    expect:
+      status: 200
+      json:
+        data.verification_status: rejected
+      db:
+        - { table: round_required_documents, where: { id: "{{ref:doc.APP-002.pitch_deck.id}}" }, has: { verification_status: rejected, verification_notes: "Financial slide is unreadable." } }
+      mail:
+        - { to: applicant02@flow.test }
+
+  - id: S4.2c
+    title: "Rejecting a document without a note → 422"
+    finding: F-401
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/documents/{{ref:doc.APP-001.pitch_deck.id}}/reject", json: {} }
+    expect:
+      status: 422
+      db:
+        - { table: round_required_documents, where: { id: "{{ref:doc.APP-001.pitch_deck.id}}" }, has: { verification_status: verified } }
+
+  - id: PERM-4.1
+    title: "PERM: an editor cannot accept applications (only the program creator can)"
+    actor: po_editor
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/accept" }
+    expect:
+      status: 403
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { status: pending } }
+
+  - id: NEG-11b
+    title: "NEG-11: an applicant cannot accept their own application (403)"
+    actor: applicant01
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/accept" }
+    expect:
+      status: 403
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { status: pending } }
+
+  - id: S4.3
+    title: The PO accepts {{item.key}} into Round 2
+    each: data:applicants
+    where: { r1: accepted }
+    actor: po
+    at: "D+38 10:00"
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/accept" }
+    expect:
+      status: 200
+      json:
+        success: true
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.[item.key].id}}" }, has: { status: approved, current_round_id: "{{ref:round.R2.id}}", round_status: draft } }
+        - { table: application_round_history, where: { application_id: "{{ref:app.[item.key].id}}", round_id: "{{ref:round.R1.id}}" }, has: { outcome: advanced, exited_at: { exists: true } } }
+        - { table: application_round_history, where: { application_id: "{{ref:app.[item.key].id}}", round_id: "{{ref:round.R2.id}}" }, has: { outcome: in_progress } }
+      mail:
+        - { to: "{{data:accounts.[item.account].email}}", subject: "Semi-Final Panel Review" }
+    ui: "Program › Application › Accept"
+
+  - id: S4.3b
+    title: An accepted application starts Round 2 clean (knockout pending, no average, not eligible yet)
+    finding: F-402
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { knockout_status: pending, average_score: null, is_eligible_to_advance: 0 } }
+
+  - id: S4.3c
+    title: "Today: the knockout status stays `passed` from Round 1"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { knockout_status: passed } }
+
+  - id: S4.4
+    title: "E-3: APP-010's match score (75) did not accept it; the PO rejects APP-008 (\"insufficient traction\")"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-008.id}}/reject", json: { notes: "insufficient traction" } }
+    expect:
+      status: 200
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-010.id}}" }, has: { status: pending } }
+        - { table: program_applications, where: { id: "{{ref:app.APP-008.id}}" }, has: { status: rejected, round_status: not_selected } }
+        - { table: application_round_history, where: { application_id: "{{ref:app.APP-008.id}}", round_id: "{{ref:round.R1.id}}" }, has: { outcome: not_selected, outcome_notes: "insufficient traction" } }
+      mail:
+        - { to: applicant08@flow.test, subject: "An update on your application" }
+    ui: "Program › Application › Reject"
+
+  - id: S4.4b
+    title: The PO rejects APP-010 from the application page ("revenue below program minimum"); the reason is stored
+    finding: F-403
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-010.id}}/reject", json: { reason: "revenue below program minimum" } }
+    expect:
+      status: 200
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-010.id}}" }, has: { status: rejected, round_status: not_selected } }
+        - { table: application_round_history, where: { application_id: "{{ref:app.APP-010.id}}", round_id: "{{ref:round.R1.id}}" }, has: { outcome_notes: "revenue below program minimum" } }
+
+  - id: S4.4c
+    title: "Today: the UI's `reason` is ignored; the note reads 'Manually rejected'"
+    do: assert
+    expect:
+      db:
+        - { table: application_round_history, where: { application_id: "{{ref:app.APP-010.id}}", round_id: "{{ref:round.R1.id}}" }, has: { outcome_notes: "Manually rejected" } }
+
+  - id: S4.5
+    title: The PO rejects the knocked-out APP-009 (a failed knockout is not rejected automatically)
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-009.id}}/reject", json: { notes: "Knocked out: not registered in Kenya." } }
+    expect:
+      status: 200
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-009.id}}" }, has: { status: rejected, knockout_status: failed } }
+
+  - id: NEG-11a
+    title: "NEG-11: accepting an application that is not pending → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-008.id}}/accept" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "Can only accept pending applications" }
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-008.id}}" }, has: { status: rejected } }
+
+  - id: NEG-11c
+    title: "NEG-11: accepting when Round 2 does not exist → 422"
+    status: NOT-APPLICABLE
+    reason: "Round 2 exists in this flow (code: 422 'Round 2 not found', ProgramApplicationController@accept)."
+
+  - id: NEG-15c
+    title: "NEG-15: Round 1 cannot be finalized before its review period ends (D+60)"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/finalize" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "after the review period ends" }
+
+  - id: S4.5r
+    title: "D+60, 30 days before the pilot price ends (D+90): the daily task reminds the account administrator"
+    at: "D+60 09:00"
+    do: artisan
+    command: "commercial:task discount-reminders"
+    expect:
+      out:
+        exit_code: 0
+        output: { contains: "discount-reminders: 1" }
+      db:
+        - { table: commercial_alerts_sent, where: { contract_id: "{{ref:contract.id}}", alert: discount_30 }, count: 1 }
+      mail:
+        - { to: po@hff.test, subject: "Your pilot price ends on {{D+90}}", text: "USD 1,500.00 per month", count: 1 }
+    ui: "Email › Your pilot price ends on …"
+
+  - id: S4.5r2
+    title: "Running the reminder task again the same day sends nothing (once per reminder)"
+    do: artisan
+    command: "commercial:task discount-reminders"
+    expect:
+      out:
+        output: { contains: "discount-reminders: 0" }
+      mail_count: 0
+
+  - id: S4.6
+    title: After the review period the PO finalizes Round 1 (7 advanced, 3 not selected)
+    actor: po
+    at: "D+61 09:00"
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/finalize" }
+    expect:
+      status: 200
+      json:
+        data.advanced: 7
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { status: finalized } }
+    ui: "Program › Round 1 › Finalize"
+
+  - id: S4.7a
+    title: The PO confirms the Round 2 configuration step {{item.value}}
+    each: [setup, questions, reviewers, scoring, notifications]
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/configuration-steps", json: { step: "{{item.value}}" } }
+    expect:
+      status: 200
+
+  - id: S4.7
+    title: The PO publishes Round 2 (opens D+70)
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/publish" }
+    expect:
+      status: 200
+      json:
+        data.opens_now: false
+        data.open_date: "{{D+70|dmy}}"
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R2.id}}" }, has: { status: published } }
+    ui: "Program › Round 2 › Publish"
+
+  - id: S4.7b
+    title: After publishing, the AI review criteria are locked too
+    finding: F-404
+    actor: po
+    request: { method: PATCH, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}", json: { ai_review_config: { instructions: "Changed after publish." } } }
+    expect:
+      status: 422
+
+  - id: S4.7c
+    title: "Today the change is saved, and the partial update dropped the other AI criteria (dimensions, keywords, desired response)"
+    do: assert
+    expect:
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R2.id}}" }, has: { ai_review_config: { not_contains: business_viability } } }
+
+  - id: S4.7w
+    title: "Workaround: the PO saves the full A.3 AI criteria again"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}"
+      json:
+        ai_review_config:
+          dimensions: "{{data:program_payloads.r2_ai.dimensions}}"
+          priority_keywords: "{{data:program_payloads.r2_ai.priority_keywords}}"
+          desired_responses: [{ question_id: "{{ref:question.R2.Q-R2-01.id}}", expected: "{{data:program_payloads.r2_ai.expected_q_r2_01}}" }]
+          instructions: "{{data:program_payloads.r2_ai.instructions}}"
+    expect:
+      status: 200
+      json:
+        data.ai_review_config.instructions: "{{data:program_payloads.r2_ai.instructions}}"
+        data.ai_review_config.dimensions: { count: 5 }
+
+  - id: NEG-12a
+    title: "NEG-12: submitting Round 2 before it opens → 422"
+    actor: applicant01
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/current-round/submit", multipart: { round_documents: [{ document_type: "Pitch deck", file: "{{file:pitch_deck_APP-001}}" }] } }
+    expect:
+      status: 422
+      json:
+        message: { contains: "has not opened yet" }
+
+  # ── S4.8 Round 2 answers and submissions (D+71) ──────────────────────────────────────────────────────────────────────
+  - id: NEG-12b
+    title: "NEG-12: submitting Round 2 with no answers → 422"
+    actor: applicant03
+    at: "D+71 09:00"
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-003.id}}/current-round/submit", multipart: { round_documents: [{ document_type: "Pitch deck", file: "{{file:pitch_deck_APP-003}}" }] } }
+    expect:
+      status: 422
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-003.id}}" }, has: { round_status: draft } }
+
+  - id: NEG-12c0
+    title: "NEG-12: Round 2 answers sent inside the submission are accepted (a knockout \"No\" → 422, nothing saved)"
+    finding: F-405
+    actor: applicant05
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-005.id}}/current-round/submit"
+      multipart:
+        round_answers: [{ question_id: "{{ref:question.R2.KO-1.id}}", response: "No" }]
+    expect:
+      status: 422
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-005.id}}" }, has: { round_status: draft } }
+
+  - id: NEG-12c
+    title: "NEG-12: APP-005 answers the Round 2 knockout \"No\" (as the form saves it): knocked out"
+    actor: applicant05
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-005.id}}/rounds/{{ref:round.R2.id}}/answer"
+      json: { question_id: "{{ref:question.R2.KO-1.id}}", response: "No" }
+    expect:
+      status: 200
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-005.id}}" }, has: { knockout_status: failed } }
+
+  - id: NEG-12c2
+    title: "NEG-12: a knocked-out applicant cannot submit Round 2 → 422"
+    actor: applicant05
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-005.id}}/current-round/submit"
+      multipart: { round_documents: [{ document_type: "Pitch deck", file: "{{file:pitch_deck_APP-005}}" }] }
+    expect:
+      status: 422
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-005.id}}" }, has: { round_status: draft } }
+
+  - id: S4.8h
+    title: "APP-001 answers Round 2 question {{item.q}}"
+    each:
+      - { q: Q-R2-01, response: "{{data:answers.hero.R2.Q-R2-01}}" }
+      - { q: Q-R2-02, response: "4" }
+      - { q: Q-R2-03, response: "{{data:answers.hero.R2.Q-R2-03}}" }
+      - { q: Q-R2-04, response: "{{data:answers.hero.R2.Q-R2-04}}" }
+      - { q: Q-R2-05, response: "{{D+300}}" }
+      - { q: KO-1, response: "Yes" }
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/rounds/{{ref:round.R2.id}}/answer"
+      json: { question_id: "{{ref:question.R2.[item.q].id}}", response: "{{item.response}}" }
+    expect:
+      status: 200
+    ui: "Application › Round 2 (answers save as you go)"
+
+  - id: S4.8
+    title: APP-001 submits Round 2 with the pitch deck and business plan
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/current-round/submit"
+      multipart:
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_APP-001}}" }
+          - { document_type: "Business plan", file: "{{file:business_plan_APP-001}}" }
+    expect:
+      status: 200
+      json:
+        data.status: submitted
+        data.round_id: "{{ref:round.R2.id}}"
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { round_status: { in: [submitted, assigned, under_review] } } }
+        - { table: application_round_history, where: { application_id: "{{ref:app.APP-001.id}}", round_id: "{{ref:round.R2.id}}" }, has: { submitted_at: { exists: true } } }
+        - { table: round_required_documents, where: { application_id: "{{ref:app.APP-001.id}}", round_id: "{{ref:round.R2.id}}" }, count: 2 }
+      mail:
+        - { to: applicant01@flow.test, subject: "Thank you for applying" }
+    ui: "Application › Round 2 › Submit"
+
+  - id: S4.8b
+    title: "{{item.key}} answers and submits Round 2"
+    each: data:applicants
+    where: { r1: accepted, key: { ne: APP-001 } }
+    steps:
+      - id: answer-Q-R2-01
+        actor: "{{item.account}}"
+        request:
+          method: POST
+          uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/rounds/{{ref:round.R2.id}}/answer"
+          json: { question_id: "{{ref:question.R2.Q-R2-01.id}}", response: "{{data:answers.template.R2.Q-R2-01}}" }
+        expect:
+          status: 200
+      - id: answer-Q-R2-02
+        actor: "{{item.account}}"
+        request:
+          method: POST
+          uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/rounds/{{ref:round.R2.id}}/answer"
+          json: { question_id: "{{ref:question.R2.Q-R2-02.id}}", response: "3" }
+        expect:
+          status: 200
+      - id: answer-Q-R2-03
+        actor: "{{item.account}}"
+        request:
+          method: POST
+          uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/rounds/{{ref:round.R2.id}}/answer"
+          json: { question_id: "{{ref:question.R2.Q-R2-03.id}}", response: "{{data:answers.template.R2.Q-R2-03}}" }
+        expect:
+          status: 200
+      - id: answer-Q-R2-04
+        actor: "{{item.account}}"
+        request:
+          method: POST
+          uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/rounds/{{ref:round.R2.id}}/answer"
+          json: { question_id: "{{ref:question.R2.Q-R2-04.id}}", response: "{{data:answers.template.R2.Q-R2-04}}" }
+        expect:
+          status: 200
+      - id: answer-Q-R2-05
+        actor: "{{item.account}}"
+        request:
+          method: POST
+          uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/rounds/{{ref:round.R2.id}}/answer"
+          json: { question_id: "{{ref:question.R2.Q-R2-05.id}}", response: "{{D+400}}" }
+        expect:
+          status: 200
+      - id: answer-KO-1
+        actor: "{{item.account}}"
+        request:
+          method: POST
+          uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/rounds/{{ref:round.R2.id}}/answer"
+          json: { question_id: "{{ref:question.R2.KO-1.id}}", response: "Yes" }
+        expect:
+          status: 200
+      - id: submit
+        actor: "{{item.account}}"
+        request:
+          method: POST
+          uri: "/api/v1/programs/applications/{{ref:app.[item.key].id}}/current-round/submit"
+          multipart:
+            round_documents:
+              - { document_type: "Pitch deck", file: "{{file:pitch_deck_[item.key]}}" }
+              - { document_type: "Business plan", file: "{{file:business_plan_[item.key]}}" }
+        expect:
+          status: 200
+          json:
+            data.status: submitted
+
+  - id: S4.8c
+    title: All seven Round 2 applications are submitted
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}", current_round_id: "{{ref:round.R2.id}}" }, count: 7 }
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}", current_round_id: "{{ref:round.R2.id}}", round_status: draft }, count: 0 }
+
+  - id: S4.8d
+    title: APP-005 stays knocked out after answering the Round 2 knockout "No" (NEG-12c)
+    finding: F-406
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-005.id}}" }, has: { knockout_status: failed } }
+
+  - id: S4.8e
+    title: "Today: changing the answer to \"Yes\" while the round is open clears the knockout, and the submission went through"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-005.id}}" }, has: { knockout_status: passed, round_status: { ne: draft } } }

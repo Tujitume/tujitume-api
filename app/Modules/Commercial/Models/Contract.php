@@ -60,6 +60,12 @@ class Contract extends Model
             ->whereColumn('amount_paid_minor', '<', 'total_minor')->exists();
     }
 
+    /** Chosen by the customer when accepting: a 7-day trial with starter credits (default), or pay the first invoice first (no credits until paid). */
+    public function startsWithTrial(): bool
+    {
+        return ($this->signed_meta['first_payment'] ?? 'trial') !== 'pay_now';
+    }
+
     public function includedCreditsPerPeriod(): string
     {
         return (string) ($this->credit_terms['included_credits_per_period'] ?? '0');

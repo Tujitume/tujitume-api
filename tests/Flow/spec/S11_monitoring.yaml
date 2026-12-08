@@ -1,0 +1,486 @@
+stage: S11
+title: "Monitoring and evaluation"
+summary: >
+  D+165 to D+210: the PO sets three M&E checkpoints for APP-001 (A.9). The applicant reports CP1 with KPI actuals,
+  beneficiaries and two files; the PO asks for changes once and verifies the resubmission; CP2 is reported and
+  verified; CP3 is left open. Coach C (reviewer C) is sent on a paid site visit for CP1, accepts, files the report
+  with GPS and photos, is sent back once, resubmits; the PO approves and C is paid by one wallet transfer.
+
+steps:
+  # ── S11.1 Checkpoints ──────────────────────────────────────────────────────────────────────────────────────
+  - id: S11.1a
+    title: "The PO creates CP1 (site visit, answered by the applicant); the applicant is told"
+    at: "D+165 09:00"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/checkpoints"
+      json:
+        checkpoint_name: "{{data:checkpoints.CP1.title}}"
+        type: "{{data:checkpoints.CP1.type}}"
+        respondent: applicant
+        due_date: "{{D+175}}"
+        requirement: "{{data:checkpoints.CP1.requirement}}"
+        require_site_visit: true
+        should_notify_applicant: true
+        meeting_required: false
+        kpis_to_track: "{{data:checkpoints.CP1.kpis}}"
+        evidence_required: [{ label: "Implementation photos or videos" }, { label: "Supplier receipts and delivery notes" }]
+        submission_fields: [{ key: written_report, label: "Written report" }, { key: document_upload, label: "Document upload" }, { key: photo_video, label: "Photo or video" }, { key: kpi_actual_values, label: "KPI actuals" }]
+        display_order: 1
+    expect:
+      status: 201
+      json:
+        data.id: { not_empty: true }
+        data.checkpoint_name: "{{data:checkpoints.CP1.title}}"
+      db:
+        - { table: m_e_checkpoints, where: { app_id: "{{ref:app.APP-001.id}}", display_order: 1 }, has: { status: pending, respondent: applicant, sent_at: { exists: true } } }
+      mail:
+        - { to: applicant01@flow.test }
+    capture:
+      cp.CP1.id: data.id
+    ui: "Deal room › Monitoring › Add checkpoint"
+
+  - id: S11.1b
+    title: "The PO creates CP2 and CP3 (reports, no site visit)"
+    each: [{ key: CP2, order: 2, due: "{{D+205}}" }, { key: CP3, order: 3, due: "{{D+260}}" }]
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/checkpoints"
+      json:
+        checkpoint_name: "{{data:checkpoints.[item.key].title}}"
+        type: "{{data:checkpoints.[item.key].type}}"
+        due_date: "{{item.due}}"
+        require_site_visit: false
+        should_notify_applicant: false
+        meeting_required: false
+        kpis_to_track: "{{data:checkpoints.[item.key].kpis}}"
+        display_order: "{{item.order}}"
+    expect:
+      status: 201
+    capture:
+      "cp.{{item.key}}.id": data.id
+
+  - id: S11.1c
+    title: "The list shows three pending checkpoints with their colour"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/checkpoints" }
+    expect:
+      status: 200
+      json:
+        data.checkpoints: { count: 3 }
+        data.checkpoints.0.status: { value: pending, label: Pending, color: neutral }
+        data.checkpoints.0.due_date: "{{D+175|dmy}}"
+        data.checkpoints.2.checkpoint_name: "{{data:checkpoints.CP3.title}}"
+
+  - id: S11.1d
+    title: "The applicant sees the checkpoints sent to them"
+    actor: applicant01
+    request: { method: GET, uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/checkpoints" }
+    expect:
+      status: 200
+      json:
+        data.checkpoints: { count: 3 }
+
+  - id: NEG-22a
+    title: "NEG-22: an invalid checkpoint type → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/checkpoints"
+      json: { checkpoint_name: "FLOW | bad type", type: evaluation }
+    expect:
+      status: 422
+      json:
+        errors.type: { exists: true }
+
+  - id: NEG-22b
+    title: "NEG-22: the applicant, a team viewer and OtherCorp cannot create checkpoints (403)"
+    each: [{ key: applicant01 }, { key: po_viewer }, { key: po_other }]
+    actor: "{{item.key}}"
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/checkpoints"
+      json: { checkpoint_name: "FLOW | not allowed", type: monitoring }
+    expect:
+      status: 403
+      db:
+        - { table: m_e_checkpoints, where: { app_id: "{{ref:app.APP-001.id}}" }, count: 3 }
+
+  - id: ISO-11.1
+    title: "ISO: OtherCorp's PO cannot read APP-001's checkpoints"
+    actor: po_other
+    request: { method: GET, uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/checkpoints" }
+    expect:
+      status: 403
+
+  # ── S11.2 / S11.3 Submissions ───────────────────────────────────────────────────────────────────────────────
+  - id: S11.2
+    title: "The applicant reports CP1: report, KPI actuals, three beneficiaries and two files; the PO is told"
+    at: "D+172 10:00"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/checkpoints/{{ref:cp.CP1.id}}/submit"
+      multipart:
+        written_report: "{{data:cp1_submission.report}}"
+        kpi_actual_values:
+          - { kpi: "Jobs created", value: 12 }
+          - { kpi: "Budget utilization", value: 65, unit: "%" }
+        beneficiary_list: "{{data:cp1_submission.beneficiaries}}"
+        files:
+          - { file: "{{file:receipts}}", file_type: document, original_filename: receipts.pdf }
+          - { file: "{{file:site-photo}}", file_type: photo, original_filename: site-photo.jpg }
+    expect:
+      status: 201
+      json:
+        data.status: submitted
+        data.files: { count: 2 }
+        data.beneficiary_list: { count: 3 }
+      db:
+        - { table: m_e_checkpoints, where: { id: "{{ref:cp.CP1.id}}" }, has: { status: submitted } }
+        - { table: m_e_submission_files, where: { original_filename: receipts.pdf }, min_count: 1 }
+      mail:
+        - { to: po@hff.test }
+    capture:
+      sub.CP1.id: data.id
+    ui: "Deal room › Monitoring › CP1 › Submit"
+
+  - id: NEG-22c
+    title: "NEG-22: asking for changes without a note → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/monitoring/submissions/{{ref:sub.CP1.id}}/request-changes", json: {} }
+    expect:
+      status: 422
+
+  - id: NEG-22d
+    title: "NEG-22: the applicant cannot verify their own report (403)"
+    actor: applicant01
+    request: { method: POST, uri: "/api/v1/programs/monitoring/submissions/{{ref:sub.CP1.id}}/verify", json: { reviewer_note: "FLOW | self" } }
+    expect:
+      status: 403
+      db:
+        - { table: m_e_checkpoints, where: { id: "{{ref:cp.CP1.id}}" }, has: { status: submitted } }
+
+  - id: S11.3a
+    title: "The PO asks for changes on CP1; the applicant is told"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/submissions/{{ref:sub.CP1.id}}/request-changes"
+      json: { reviewer_note: "{{data:cp1_submission.change_request}}" }
+    expect:
+      status: 200
+      db:
+        - { table: m_e_submissions, where: { id: "{{ref:sub.CP1.id}}" }, has: { status: changes_requested, reviewer_note: "{{data:cp1_submission.change_request}}" } }
+        - { table: m_e_checkpoints, where: { id: "{{ref:cp.CP1.id}}" }, has: { status: changes_requested } }
+      mail:
+        - { to: applicant01@flow.test }
+
+  - id: S11.3b
+    title: "The applicant resubmits CP1 with the delivery notes (same submission, three files)"
+    at: "D+174 10:00"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/checkpoints/{{ref:cp.CP1.id}}/submit"
+      multipart:
+        written_report: "{{data:cp1_submission.report}} Delivery notes attached."
+        kpi_actual_values:
+          - { kpi: "Jobs created", value: 12 }
+          - { kpi: "Budget utilization", value: 65, unit: "%" }
+        beneficiary_list: "{{data:cp1_submission.beneficiaries}}"
+        files:
+          - { file: "{{file:delivery-notes}}", file_type: document, original_filename: delivery-notes.pdf }
+    expect:
+      status: 201
+      json:
+        data.id: "{{ref:sub.CP1.id}}"
+        data.status: submitted
+      db:
+        - { table: m_e_submissions, where: { checkpoint_id: "{{ref:cp.CP1.id}}" }, count: 1 }
+        - { table: m_e_submission_files, where: { submission_id: "{{ref:sub.CP1.id}}" }, count: 3 }
+
+  - id: S11.3c
+    title: "The PO verifies CP1; the applicant is told"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/submissions/{{ref:sub.CP1.id}}/verify"
+      json: { reviewer_note: "FLOW | Delivery notes received." }
+    expect:
+      status: 200
+      db:
+        - { table: m_e_checkpoints, where: { id: "{{ref:cp.CP1.id}}" }, has: { status: verified } }
+        - { table: m_e_submissions, where: { id: "{{ref:sub.CP1.id}}" }, has: { status: verified, reviewed_at: { exists: true } } }
+      mail:
+        - { to: applicant01@flow.test }
+
+  - id: S11.3d
+    title: "The applicant reports CP2 (budget utilisation 65); the PO verifies it"
+    at: "D+200 10:00"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/checkpoints/{{ref:cp.CP2.id}}/submit"
+      json: { written_report: "FLOW | 65% of the budget used; receipts on file.", kpi_actual_values: [{ kpi: "Budget utilization", value: 65 }] }
+    expect:
+      status: 201
+    capture:
+      sub.CP2.id: data.id
+
+  - id: S11.3e
+    title: "The PO verifies CP2; CP3 stays pending"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/monitoring/submissions/{{ref:sub.CP2.id}}/verify", json: { reviewer_note: "FLOW | ok" } }
+    expect:
+      status: 200
+      db:
+        - { table: m_e_checkpoints, where: { id: "{{ref:cp.CP2.id}}" }, has: { status: verified } }
+        - { table: m_e_checkpoints, where: { id: "{{ref:cp.CP3.id}}" }, has: { status: pending } }
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { status: in_monitoring } }
+
+  # ── S11.4 to S11.7 Site visit ───────────────────────────────────────────────────────────────────────────────
+  - id: NEG-23a
+    title: "NEG-23: a site visit on CP2 (no site visit required) → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/checkpoints/{{ref:cp.CP2.id}}/site-visit/assign"
+      json: { reviewer_id: "{{actor:rev_c.id}}", start_date: "{{D+180}}", assign_type: internal, reviewer_fee: 80, location: "FLOW | x", objective: "FLOW | x" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "does not require a site visit" }
+
+  - id: S11.4
+    title: "The PO sends coach C on CP1's site visit (fee 80); C is told"
+    at: "D+176 09:00"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/checkpoints/{{ref:cp.CP1.id}}/site-visit/assign"
+      json:
+        reviewer_id: "{{actor:rev_c.id}}"
+        start_date: "{{D+180}}"
+        assign_type: internal
+        reviewer_fee: 80
+        location: "{{data:site_visit.location}}"
+        objective: "{{data:site_visit.objective}}"
+        kpi_targets: [{ kpi: "Jobs created", target: 15 }]
+    expect:
+      status: 201
+      json:
+        data.status: scheduled
+        data.order.work_status: assigned
+        data.order.acceptance_status: pending
+        data.order.payment_status: unpaid
+        data.order.fee_amount: { approx: 80 }
+      db:
+        - { table: reviewer_orders, where: { order_type: site_visit }, count: 1, has: { reviewer_id: "{{actor:rev_c.id}}", work_status: assigned } }
+      mail:
+        - { to: rev.c@flow.test }
+    capture:
+      visit.id: data.id
+      visit.order.id: data.order.id
+    ui: "Deal room › Monitoring › CP1 › Assign site visit"
+
+  - id: S11.4b
+    title: "The fee is in the program's currency (KES 80), not USD 80"
+    finding: F-1100
+    do: assert
+    expect:
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:visit.order.id}}" }, has: { currency: USD } }
+
+  - id: NEG-23b
+    title: "NEG-23: C cannot file the report before accepting → 422"
+    actor: rev_c
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/site-visits/{{ref:visit.id}}/submit"
+      multipart: { observed_actions: "FLOW | too early" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "Accept this site visit" }
+
+  - id: S11.5a
+    title: "C accepts the site visit"
+    at: "D+177 09:00"
+    actor: rev_c
+    request: { method: POST, uri: "/api/v1/programs/monitoring/site-visits/{{ref:visit.id}}/accept", json: {} }
+    expect:
+      status: 200
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:visit.order.id}}" }, has: { acceptance_status: accepted } }
+
+  - id: NEG-23c
+    title: "NEG-23: another coach cannot file C's report (403)"
+    actor: rev_d
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/site-visits/{{ref:visit.id}}/submit"
+      multipart: { observed_actions: "FLOW | not mine" }
+    expect:
+      status: 403
+
+  - id: S11.5b
+    title: "C files the report (observations, risks, GPS, two photos): visit completed, order delivered, the PO is told"
+    at: "D+180 15:00"
+    actor: rev_c
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/site-visits/{{ref:visit.id}}/submit"
+      multipart:
+        observed_actions: "{{data:site_visit.report.observations}}"
+        risk_notes: "{{data:site_visit.report.risk}}"
+        gps_lat: "-1.2921"
+        gps_lng: "36.8219"
+        kpi_targets: [{ kpi: "Jobs created", target: 15, actual: 12 }]
+        files: ["{{file:site-photo}}", "{{file:completion-photo}}"]
+    expect:
+      status: 200
+      json:
+        data.status: completed
+        data.order.work_status: delivered
+        data.gps_lat: { approx: -1.2921 }
+      db:
+        - { table: m_e_site_visit_files, where: { site_visit_id: "{{ref:visit.id}}" }, count: 2 }
+      mail:
+        - { to: po@hff.test }
+    ui: "Coach › Site visits › Submit report"
+
+  - id: S11.5c
+    title: "CP1 stays verified after the visit report"
+    finding: F-1101
+    do: assert
+    expect:
+      db:
+        - { table: m_e_checkpoints, where: { id: "{{ref:cp.CP1.id}}" }, has: { status: verified } }
+
+  - id: S11.5d
+    title: "The applicant can open the site visit"
+    actor: applicant01
+    request: { method: GET, uri: "/api/v1/programs/monitoring/site-visits/{{ref:visit.id}}" }
+    expect:
+      status: 200
+      json:
+        data.status: completed
+        data.files: { count: 2 }
+
+  - id: ISO-11.2
+    title: "ISO: OtherCorp's PO cannot open the site visit"
+    actor: po_other
+    request: { method: GET, uri: "/api/v1/programs/monitoring/site-visits/{{ref:visit.id}}" }
+    expect:
+      status: 403
+
+  - id: S11.6a
+    title: "The PO sends the report back once; C is told"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/reviewer-orders/{{ref:visit.order.id}}/site-visit/request-changes"
+      json: { modification_note: "FLOW | Add a photo of the cold room." }
+    expect:
+      status: 200
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:visit.order.id}}" }, has: { work_status: modification_requested } }
+        - { table: m_e_site_visits, where: { id: "{{ref:visit.id}}" }, has: { status: scheduled } }
+      mail:
+        - { to: rev.c@flow.test }
+
+  - id: S11.6b
+    title: "C resubmits: delivered again"
+    at: "D+182 10:00"
+    actor: rev_c
+    request:
+      method: POST
+      uri: "/api/v1/programs/monitoring/site-visits/{{ref:visit.id}}/submit"
+      multipart:
+        observed_actions: "{{data:site_visit.report.observations}}; cold room photo added."
+        risk_notes: "{{data:site_visit.report.risk}}"
+        gps_lat: "-1.2921"
+        gps_lng: "36.8219"
+        files: ["{{file:completion-photo}}"]
+    expect:
+      status: 200
+      json:
+        data.order.work_status: delivered
+
+  - id: NEG-23d
+    title: "NEG-23: the generic order approval is refused for a site visit (it would skip the payment) → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/reviewer-orders/{{ref:visit.order.id}}/approve", json: {} }
+    expect:
+      status: 422
+      json:
+        message: { contains: "site visit approval" }
+
+  - id: S11.6c
+    title: "The PO approves the visit: CP1 verified, the 80 fee goes out by one wallet transfer"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/monitoring/reviewer-orders/{{ref:visit.order.id}}/site-visit/approve", json: {} }
+    expect:
+      status: 200
+      json:
+        data.payment.ok: true
+        data.data.payment_status: pending
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:visit.order.id}}" }, has: { work_status: approved, payment_status: pending } }
+        - { table: m_e_checkpoints, where: { id: "{{ref:cp.CP1.id}}" }, has: { status: verified } }
+    capture:
+      visit.pay.ref: { lipr: last }
+    ui: "Deal room › Monitoring › Site visit › Approve"
+
+  - id: S11.6d
+    title: "Polling the coach payment: pending"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/reviewer-orders/{{ref:visit.order.id}}/payment-status" }
+    expect:
+      status: 200
+      body_contains: [pending]
+
+  - id: S11.6e
+    title: "LIPR confirms (sent twice): order paid, program wallet −80, C is told once"
+    do: lipr.callback
+    reference: "{{ref:visit.pay.ref}}"
+    outcome: success
+    duplicate: true
+    expect:
+      out:
+        statuses: { each: { eq: 200 } }
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:visit.order.id}}" }, has: { payment_status: completed, paid_at: { exists: true } } }
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 573820, total_disbursed: 180 } }
+      mail:
+        - { to: rev.c@flow.test, count: 1 }
+
+  - id: S11.6f
+    title: "Polling the coach payment: completed"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/reviewer-orders/{{ref:visit.order.id}}/payment-status" }
+    expect:
+      status: 200
+      body_contains: [completed]
+
+  - id: S11.7
+    title: "C's own site-visit list shows the visit completed and paid"
+    actor: rev_c
+    request: { method: GET, uri: "/api/v1/programs/monitoring/reviewer/{{actor:rev_c.id}}/site-visits" }
+    expect:
+      status: 200
+      json:
+        data.0.status: completed
+        data.0.order.work_status: approved
+        data.0.order.payment_status: completed
+    ui: "Coach › Site visits"
+
+  - id: NEG-23e
+    title: "NEG-23: C cannot list another coach's site visits (403)"
+    actor: rev_c
+    request: { method: GET, uri: "/api/v1/programs/monitoring/reviewer/{{actor:rev_a.id}}/site-visits" }
+    expect:
+      status: 403

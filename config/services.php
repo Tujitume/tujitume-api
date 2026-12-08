@@ -87,16 +87,27 @@ return [
         'api_secret' => env('SIGHTENGINE_API_SECRET', 'AgH2RUSa3FPoq2HexU9b32XqFvQhtSpa'),
     ],
 
-   'lipr' => [
-       'base_path' => env('LIPR_BASE_PATH', 'https://api.sandbox.lipr.io'),
-       'api_key' => env('LIPR_API_KEY', 'api_test_3f30c671f57d4f2f9eaa65971f7e8f48'),
-       'api_secret' => env('LIPR_API_SECRET', 'mdsxMNy69bCOCTBHpgpaN3VZxmjuPPLKhbOJ4-i-_BcQ6Y6eig14XL9TkoflUbbI'),
-       'subscription_key' => env('LIPR_SUBSCRIPTION_KEY', 'a7e4372b-6926-405c-ac05-f25f74256f90'),
-       // ISSUE-48: callback URLs are signed with this (default: APP_KEY); set LIPR_VERIFY_CALLBACKS=false only to let
-       // transfers started before the deploy (unsigned URLs) finish, then switch it back on
-       'callback_secret' => env('LIPR_CALLBACK_SECRET'),
-       'verify_callbacks' => env('LIPR_VERIFY_CALLBACKS', true),
-   ],
+//    'lipr' => [
+//        'base_path' => env('LIPR_BASE_PATH', 'https://api.sandbox.lipr.io'),
+//        'api_key' => env('LIPR_API_KEY', 'api_test_3f30c671f57d4f2f9eaa65971f7e8f48'),
+//        'api_secret' => env('LIPR_API_SECRET', 'mdsxMNy69bCOCTBHpgpaN3VZxmjuPPLKhbOJ4-i-_BcQ6Y6eig14XL9TkoflUbbI'),
+//        'subscription_key' => env('LIPR_SUBSCRIPTION_KEY', 'a7e4372b-6926-405c-ac05-f25f74256f90'),
+//        // ISSUE-48: callback URLs are signed with this (default: APP_KEY); set LIPR_VERIFY_CALLBACKS=false only to let
+//        // transfers started before the deploy (unsigned URLs) finish, then switch it back on
+//        'callback_secret' => env('LIPR_CALLBACK_SECRET'),
+//        'verify_callbacks' => env('LIPR_VERIFY_CALLBACKS', true),
+//    ],
+
+    'lipr' => [
+        'base_path' => 'https://api.sandbox.lipr.io',
+        'api_key' => 'api_test_3f30c671f57d4f2f9eaa65971f7e8f48',
+        'api_secret' => 'mdsxMNy69bCOCTBHpgpaN3VZxmjuPPLKhbOJ4-i-_BcQ6Y6eig14XL9TkoflUbbI',
+        'subscription_key' => 'a7e4372b-6926-405c-ac05-f25f74256f90',
+        // ISSUE-48: callback URLs are signed with this (default: APP_KEY); set LIPR_VERIFY_CALLBACKS=false only to let
+        // transfers started before the deploy (unsigned URLs) finish, then switch it back on
+        'callback_secret' => env('LIPR_CALLBACK_SECRET'),
+        'verify_callbacks' => env('LIPR_VERIFY_CALLBACKS', true),
+    ],
 
     // sandbox version
     // 'lipr' => [

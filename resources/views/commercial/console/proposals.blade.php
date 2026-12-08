@@ -35,7 +35,7 @@
         view.innerHTML = `<a href="#/proposals">‹ Proposals</a>
         <div class="cc-card cc-next ${['sent', 'superseded'].includes(st) ? 'cc-wait' : ''} mt-2"><div class="d-flex justify-content-between flex-wrap"><div><h4 class="mb-1">${esc(p.number)} v${p.version} · <a href="#/leads/${p.lead_id}">${esc(p.org_name)}</a></h4><div>${esc(said)}</div><div class="cc-sub">Valid until ${esc(day(p.valid_until))}</div></div><div>${badge(p.status)}</div></div>
             <div class="d-flex flex-wrap mt-3" style="gap:.5rem">${buttons.join('')}</div>
-            ${st === 'sent' ? `<details class="cc-sec mt-3"><summary>They accepted another way (email, signed PDF)?</summary><form id="ac" class="cc-grid mt-2">${field('name', 'Who accepted', p.contact.name || '', { attrs: 'required' })}${field('title', 'Their role', p.contact.role || '')}${field('email', 'Their email', p.contact.email || '', { type: 'email' })}<div><button class="btn btn-sm btn-success mt-3">Record the acceptance</button></div></form></details>` : ''}</div>
+            ${st === 'sent' ? `<details class="cc-sec mt-3"><summary>They accepted another way (email, signed PDF)?</summary><form id="ac" class="cc-grid mt-2">${field('name', 'Who accepted', p.contact.name || '', { attrs: 'required' })}${field('title', 'Their role', p.contact.role || '')}${field('email', 'Their email', p.contact.email || '', { type: 'email' })}${select('first_payment', 'How they start', [['trial', 'Trial: part of the credits until the first invoice is paid'], ['pay_now', 'Pay the first invoice first, credits after']], 'trial')}<div><button class="btn btn-sm btn-success mt-3">Record the acceptance</button></div></form></details>` : ''}</div>
         <div class="row"><div class="col-lg-7"><div class="cc-card"><h5>What the customer reads</h5>${previewHtml(p.customer_preview)}</div></div>
         <div class="col-lg-5">
             ${violations.length ? `<div class="cc-card"><h5>Price checks</h5>${violations.map((v) => `<div class="small mb-1">${sev(v.severity)} ${esc(v.message)}</div>`).join('')}</div>` : ''}
@@ -53,7 +53,7 @@
             pdf: () => openFile('/proposals/' + id + '/pdf'),
             copy: async () => { try { await navigator.clipboard.writeText(p.share_url); flash('Link copied.'); } catch (e) { prompt('Copy this link:', p.share_url); } },
         });
-        onSubmit('ac', async (d, f, b) => { if (await press(b, () => post('/proposals/' + id + '/accept', { name: d.name, title: d.title || null, email: d.email || null }))) go(location.hash); });
+        onSubmit('ac', async (d, f, b) => { if (await press(b, () => post('/proposals/' + id + '/accept', { name: d.name, title: d.title || null, email: d.email || null, first_payment: d.first_payment || 'trial' }))) go(location.hash); });
     }
 
     // ── With a second approver only ───────────────────────────────────────────

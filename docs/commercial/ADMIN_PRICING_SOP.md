@@ -60,6 +60,7 @@ Everything is filled in: setup fee, subscription, AI credits, dates and extra li
 1. Look at the boxes at the top: first invoice, price every month, margins.
 2. Change any price. Everything is calculated again by itself. **Use it** puts the recommended price back.
 3. Optional: a **pilot price** for the first months, with an end date. It goes back to the normal price by itself.
+   Optional: **AI cost of one review for this customer**. Blank uses the standard from Pricing settings. Set it higher when they send many or long documents per application (USD 0.70 → 1.4 credits a review). Credits, price and margin update by themselves, and their contract keeps this rate.
 4. Integrations, custom work and anything the customer pays *every month* on top (weekend support, for example) are **extra lines** with their own price. They are never hidden in the subscription.
 5. Red, "Fix before sending": must be fixed. Yellow, "Below the standard": allowed. Write a reason if you like; it is kept on record.
 6. Press **Save and send to the customer**. (**Save draft** keeps it for later.)
@@ -70,6 +71,8 @@ The customer gets an email with a link to the proposal. To see exactly what they
 
 They press *Accept* on the page. You get an email. The contract is prepared by itself with everything that was agreed.
 
+When accepting they choose how to start: **a 7-day trial** (the usual: 25% of the credits until the first invoice is paid) or **pay the first invoice now** (no credits until it is paid, then all of them). The contract page shows their choice before you launch.
+
 | If… | Do this on the proposal page |
 |---|---|
 | they lost the email | **Send it again**, or **Copy the customer's link** |
@@ -79,7 +82,9 @@ They press *Accept* on the page. You get an email. The contract is prepared by i
 
 ## 5. Launch
 
-Open the contract from **To do** and press **Launch**. The customer gets the first invoice (setup fee, extra lines, and the first month, quarter or year), due in 7 days, and 25% of their AI credits for those 7 days. Paying the invoice gives the rest of the credits; not paying it pauses AI until it is paid (`COMMERCIAL_ENFORCEMENT=enforce`). The page shows the amount before you press.
+Open the contract from **To do** and press **Launch**. The customer gets the first invoice (setup fee, extra lines, and the first month, quarter or year), due in 7 days, and 25% of their AI credits for those 7 days. Paying the invoice gives the rest of the credits; not paying it pauses AI until it is paid (`COMMERCIAL_ENFORCEMENT=enforce`). If they chose to pay first, they get no credits at launch: they pay the invoice in "Billing & AI usage" and all the credits are added then. The page shows the amount before you press.
+
+Without AI credits (AI paused) the customer cannot switch a round to AI-assisted or AI-only review; rounds already on AI keep it.
 
 Something is missing? It is listed under "Before you can launch". Most often the customer has not opened their account yet: press **Send the link again** there.
 

@@ -1,0 +1,592 @@
+stage: S3
+title: Applicants apply to Round 1
+summary: >
+  The ten applicants (A.5) register, browse the program, preview their match score and apply with the Round 1 answers,
+  the knockout answers and a pitch deck. The program's minimum match score (60) refuses four of them at submission (F-301);
+  the PO lifts the minimum so the design's ten applications exist, then sets it back. Checks that applicants never see
+  the scoring set-up (E-2) or each other's data.
+
+steps:
+  - id: S3.0r
+    title: Applicant {{item.key}} creates an account (business owner)
+    each: data:applicants
+    actor: guest
+    at: "D+6 09:00"
+    request:
+      method: POST
+      uri: /api/v1/register
+      json:
+        user_type_id: 1
+        first_name: "{{data:accounts.[item.account].first_name}}"
+        last_name: "{{data:accounts.[item.account].last_name}}"
+        email: "{{data:accounts.[item.account].email}}"
+        phone: "{{data:accounts.[item.account].phone}}"
+        password: "{{data:password}}"
+    expect:
+      status: 201
+      json:
+        token: { not_empty: true }
+      db:
+        - { table: users, where: { email: "{{data:accounts.[item.account].email}}" }, has: { user_type_id: 1 } }
+    ui: "Frontend /register (business owner)"
+
+  - id: NEG-4e
+    title: "NEG-4: an applicant cannot create a program (403)"
+    actor: applicant01
+    request:
+      method: POST
+      uri: /api/v1/programs/create-program
+      json: { $merge: ["{{data:program_payloads.create}}", { program_industry_id: "{{ref:industry.id}}", program_title: "FLOW | applicant program" }] }
+    expect:
+      status: 403
+      db:
+        - { table: programs, where: { program_title: "FLOW | applicant program" }, count: 0 }
+
+  - id: NEG-10a
+    title: "NEG-10: applying before the start date → 422"
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      json: { contact_person_name: "Amina Wanjiru", contact_person_email: applicant01@flow.test, total_amount_requested: 950000 }
+    expect:
+      status: 422
+      json:
+        message: "Applications have not opened yet."
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}" }, count: 0 }
+
+  - id: S3.0
+    title: The hourly program-status job runs after the opening (published → open; the PO is told)
+    at: "D+8 08:00"
+    do: artisan
+    command: update:program-status
+    expect:
+      out:
+        exit_code: 0
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { status: open } }
+
+  - id: S3.1
+    title: An applicant finds the program in the listing, accepting applications
+    actor: applicant01
+    request: { method: GET, uri: /api/v1/programs/public-programs }
+    expect:
+      status: 200
+      json:
+        data.items[id={{ref:program.id}}].accepting_applications: true
+        data.items[id={{ref:program.id}}].status.value: open
+    ui: "Programs › Discover"
+
+  - id: S3.1b
+    title: The application form shows the Round 1 questions without match points, target answers or knockout answers
+    actor: applicant01
+    request: { method: GET, uri: "/api/v1/programs/{{ref:program.id}}/sme/applications" }
+    expect:
+      status: 200
+      json:
+        application_round.id: "{{ref:round.R1.id}}"
+        application_round.questions: { count: 13 }
+        application_round.knockout_questions: { count: 2 }
+      lacks_keys: [match_points, match_answers, knockout_fail_value]
+    ui: "Programs › Apply (form)"
+
+  - id: S2.3
+    title: The applicant preview has `application_fields` (info and application fields) with no scoring set-up
+    finding: F-204
+    actor: applicant01
+    request: { method: GET, uri: "/api/v1/programs/get_program/{{ref:program.id}}" }
+    expect:
+      status: 200
+      json:
+        data.application_fields: { exists: true }
+
+  - id: S3.1c
+    title: "E-2: the program as applicants read it has no scoring weights, knockout answers or program wallet"
+    finding: F-002
+    actor: applicant01
+    request: { method: GET, uri: "/api/v1/programs/get_program/{{ref:program.id}}" }
+    expect:
+      status: 200
+      lacks_keys: [weight, disqualify_if, knockout_fail_value, match_points, match_answers, wallet, balance]
+
+  - id: S3.2
+    title: The applicant saves a Round 1 draft with the pitch deck before submitting
+    finding: F-300
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications/draft"
+      multipart: { startup_name: "GreenLeaf Agritech Ltd", round_documents: [{ document_type: "Pitch deck", file: "{{file:pitch_deck_APP-001}}" }] }
+    expect:
+      status: [200, 201]
+
+  - id: S3.3
+    title: The applicant previews the match score (90) and sees only matched / partial / not matched per question
+    actor: applicant01
+    request:
+      method: POST
+      uri: "/api/v1/programs/match-score/{{ref:program.id}}"
+      json:
+        round_answers:
+          - { question_id: "{{ref:question.R1.counties.id}}", response: [Nairobi, Kiambu, Nakuru] }
+          - { question_id: "{{ref:question.R1.business_age.id}}", response: "4" }
+          - { question_id: "{{ref:question.R1.registered.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.certificate.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.value_chain.id}}", response: Agritech }
+          - { question_id: "{{ref:question.R1.employees.id}}", response: "12" }
+          - { question_id: "{{ref:question.R1.smallholders.id}}", response: "yes" }
+    expect:
+      status: 200
+      json:
+        data.match_score: 90
+        data.below_threshold: false
+        data.breakdown_for_applicant: { count: 7 }
+        data.breakdown_for_applicant.*.status: { each: { in: [matched, partial, not matched] } }
+        data.breakdown_for_applicant[question_id={{ref:question.R1.counties.id}}].status: partial
+      lacks_keys: [match_points, earned_points, match_answers, weight]
+    ui: "Programs › Apply › Match score preview"
+
+  # ── NEG-10 that leave nothing behind ────────────────────────────────────────────────────────────────────────────────
+  - id: NEG-10f
+    title: "NEG-10: missing required answers → 422 listing the questions"
+    actor: applicant02
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      json:
+        contact_person_name: "Joseph Otieno"
+        contact_person_email: applicant02@flow.test
+        total_amount_requested: 800000
+        round_answers: [{ question_id: "{{ref:question.R1.Q-R1-01.id}}", response: "Only one answer" }]
+    expect:
+      status: 422
+      json:
+        errors.round_answers: { exists: true }
+      body_contains: ["Missing question IDs"]
+
+  - id: NEG-10h
+    title: "NEG-10: a pitch deck of the wrong type → 422"
+    actor: applicant02
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      multipart: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, pitch_deck_file: "{{file:xss.txt}}" }
+    expect:
+      status: 422
+      json:
+        errors.pitch_deck_file: { exists: true }
+
+  - id: NEG-10h2
+    title: "NEG-10: a file that only pretends to be a PDF → 422"
+    actor: applicant02
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      multipart: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, pitch_deck_file: "{{file:fake-exe}}" }
+    expect:
+      status: 422
+      json:
+        errors.pitch_deck_file: { exists: true }
+
+  - id: NEG-10h3
+    title: "NEG-10: a pitch deck above 20 MB → 422"
+    actor: applicant02
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      multipart: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, pitch_deck_file: "{{file:oversized}}" }
+    expect:
+      status: 422
+      json:
+        errors.pitch_deck_file: { exists: true }
+
+  - id: NEG-10i
+    title: "NEG-10: naming a business the applicant does not own → 422"
+    actor: applicant02
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      json: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, business_id: 999999 }
+    expect:
+      status: 422
+      json:
+        errors.business_id: { exists: true }
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}" }, count: 0 }
+
+  # ── S3.4 The hero applies ──────────────────────────────────────────────────────────────────────────────────────────
+  - id: S3.4
+    title: APP-001 applies (answers, knockouts, certificate, pitch deck) and also sends a forged match_score 100
+    actor: applicant01
+    at: "D+8 10:00"
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      multipart:
+        startup_name: "{{data:applicants.APP-001.business}}"
+        contact_person_name: "Amina Wanjiru"
+        contact_person_email: applicant01@flow.test
+        sector: Agritech
+        headquarters_location: Nakuru
+        stage: Growth
+        total_amount_requested: "{{data:applicants.APP-001.requested}}"
+        match_score: 100
+        status: awarded
+        round_answers:
+          - { question_id: "{{ref:question.R1.Q-R1-01.id}}", response: "{{data:answers.hero.R1.Q-R1-01}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-02.id}}", response: "{{data:answers.hero.R1.Q-R1-02}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-03.id}}", response: "{{data:answers.hero.R1.Q-R1-03|json}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-04.id}}", response: "{{data:answers.hero.R1.Q-R1-04}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-05.id}}", response: "{{data:answers.hero.R1.Q-R1-05}}" }
+          - { question_id: "{{ref:question.R1.counties.id}}", response: "{{data:applicants.APP-001.counties|json}}" }
+          - { question_id: "{{ref:question.R1.business_age.id}}", response: "{{data:applicants.APP-001.business_age}}" }
+          - { question_id: "{{ref:question.R1.registered.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.certificate.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.certificate_file.id}}", file: "{{file:registration_certificate}}" }
+          - { question_id: "{{ref:question.R1.value_chain.id}}", response: "{{data:applicants.APP-001.value_chain}}" }
+          - { question_id: "{{ref:question.R1.employees.id}}", response: "{{data:applicants.APP-001.employees}}" }
+          - { question_id: "{{ref:question.R1.smallholders.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.KO-1.id}}", response: "Yes" }
+          - { question_id: "{{ref:question.R1.KO-2.id}}", response: "Yes" }
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_APP-001}}" }
+    expect:
+      status: 201
+      json:
+        data.status: pending
+        data.round_status: submitted
+        data.current_round_id: "{{ref:round.R1.id}}"
+        data.match_score: 90
+        data.knockout_status: passed
+        uid: { starts_with: APP- }
+      db:
+        - { table: program_applications, where: { user_id: "{{actor:applicant01.id}}" }, count: 1, has: { match_score: 90, status: pending, score_breakdown: { exists: true } } }
+        - { table: application_round_history, where: { round_id: "{{ref:round.R1.id}}" }, count: 1, has: { outcome: in_progress, submitted_at: { exists: true } } }
+        - { table: round_required_documents, where: { document_type: "Pitch deck" }, count: 1 }
+      mail:
+        - { to: applicant01@flow.test, subject: "Thank you for applying to FLOW | Harvest Forward Fund" }
+        - { to: po@hff.test, subject: "New Program Pitch" }
+    capture:
+      app.APP-001.id: data.id
+      app.APP-001.uid: uid
+    ui: "Programs › Apply › Submit"
+
+  - id: S3.2b
+    title: The pitch deck link works for the applicant
+    actor: applicant01
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}" }
+    expect:
+      status: 200
+      json:
+        round_data.documents.uploaded: { count: 1 }
+        round_data.documents.uploaded.0.file_path_url: { regex: '~signature=~' }
+    capture:
+      file.APP-001.pitch_deck.url: round_data.documents.uploaded.0.file_path_url
+
+  - id: S3.2c
+    title: The signed link downloads the file
+    actor: guest
+    request: { method: GET, uri: "{{ref:file.APP-001.pitch_deck.url}}" }
+    expect:
+      status: 200
+
+  - id: S3.2d
+    title: 46 minutes later the same link has expired
+    actor: guest
+    advance: +46m
+    request: { method: GET, uri: "{{ref:file.APP-001.pitch_deck.url}}" }
+    expect:
+      status: 403
+
+  # ── S3.5 The others apply ───────────────────────────────────────────────────────────────────────────────────────────
+  - id: S3.5
+    title: "{{item.key}} applies (expected match score {{item.match}})"
+    each: data:applicants
+    where: { match: { gte: 60 }, key: { ne: APP-001 } }
+    at: "D+8 11:00"
+    steps: &apply_steps
+      - id: apply
+        actor: "{{item.account}}"
+        request:
+          method: POST
+          uri: "/api/v1/programs/{{ref:program.id}}/applications"
+          multipart:
+            startup_name: "{{item.business}}"
+            contact_person_name: "{{data:accounts.[item.account].first_name}} {{data:accounts.[item.account].last_name}}"
+            contact_person_email: "{{data:accounts.[item.account].email}}"
+            sector: "{{item.value_chain}}"
+            stage: "{{data:answers.template.R1.Q-R1-02}}"
+            total_amount_requested: "{{item.requested}}"
+            round_answers:
+              - { question_id: "{{ref:question.R1.Q-R1-01.id}}", response: "{{data:answers.template.R1.Q-R1-01}}" }
+              - { question_id: "{{ref:question.R1.Q-R1-02.id}}", response: "{{data:answers.template.R1.Q-R1-02}}" }
+              - { question_id: "{{ref:question.R1.Q-R1-03.id}}", response: "{{data:answers.template.R1.Q-R1-03|json}}" }
+              - { question_id: "{{ref:question.R1.Q-R1-04.id}}", response: "{{data:answers.template.R1.Q-R1-04}}" }
+              - { question_id: "{{ref:question.R1.counties.id}}", response: "{{item.counties|json}}" }
+              - { question_id: "{{ref:question.R1.business_age.id}}", response: "{{item.business_age}}" }
+              - { question_id: "{{ref:question.R1.registered.id}}", response: "{{item.registered|yesno}}" }
+              - { question_id: "{{ref:question.R1.certificate.id}}", response: "{{item.certificate|yesno}}" }
+              - { question_id: "{{ref:question.R1.value_chain.id}}", response: "{{item.value_chain}}" }
+              - { question_id: "{{ref:question.R1.employees.id}}", response: "{{item.employees}}" }
+              - { question_id: "{{ref:question.R1.smallholders.id}}", response: "{{item.smallholders|yesno}}" }
+              - { question_id: "{{ref:question.R1.KO-1.id}}", response: "{{item.knockout_registered}}" }
+              - { question_id: "{{ref:question.R1.KO-2.id}}", response: "Yes" }
+            round_documents:
+              - { document_type: "Pitch deck", file: "{{file:pitch_deck_[item.key]}}" }
+        expect:
+          status: 201
+          json:
+            data.status: pending
+            data.match_score: "{{item.match}}"
+          mail:
+            - { to: "{{data:accounts.[item.account].email}}", subject: "Thank you for applying" }
+        capture:
+          "app.{{item.key}}.id": data.id
+
+  - id: S3.5L
+    title: APP-004 (match 50, below the minimum of 60) can still apply; the minimum is advisory (E-3)
+    finding: F-301
+    actor: applicant04
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      json:
+        contact_person_name: "Peter Odhiambo"
+        contact_person_email: applicant04@flow.test
+        total_amount_requested: 1000000
+        round_answers:
+          - { question_id: "{{ref:question.R1.Q-R1-01.id}}", response: "{{data:answers.template.R1.Q-R1-01}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-02.id}}", response: "{{data:answers.template.R1.Q-R1-02}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-03.id}}", response: "{{data:answers.template.R1.Q-R1-03|json}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-04.id}}", response: "{{data:answers.template.R1.Q-R1-04}}" }
+          - { question_id: "{{ref:question.R1.counties.id}}", response: '["Kisumu"]' }
+          - { question_id: "{{ref:question.R1.business_age.id}}", response: "6" }
+          - { question_id: "{{ref:question.R1.registered.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.certificate.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.value_chain.id}}", response: Aquaculture }
+          - { question_id: "{{ref:question.R1.employees.id}}", response: "15" }
+          - { question_id: "{{ref:question.R1.smallholders.id}}", response: "no" }
+          - { question_id: "{{ref:question.R1.KO-1.id}}", response: "Yes" }
+          - { question_id: "{{ref:question.R1.KO-2.id}}", response: "Yes" }
+    expect:
+      status: 201
+
+  - id: S3.5La
+    title: "Today: 422 'Your match score of 50% is below this program's minimum of 60%'; nothing is stored"
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { user_id: "{{actor:applicant04.id}}" }, count: 0 }
+
+  - id: S3.5w
+    title: "Workaround: the PO removes the minimum match score so the four lower-scoring applicants can apply"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/programs/{{ref:program.id}}", json: { match_score_limit: null } }
+    expect:
+      status: 200
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { match_score_limit: null } }
+
+  - id: S3.5b
+    title: "{{item.key}} applies (expected match score {{item.match}})"
+    each: data:applicants
+    where: { match: { lt: 60 } }
+    steps: *apply_steps
+
+  - id: S3.5w2
+    title: "Workaround: the PO sets the minimum back to 60 (A.3)"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/programs/{{ref:program.id}}", json: { match_score_limit: 60 } }
+    expect:
+      status: 200
+      db:
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { match_score_limit: 60 } }
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}" }, count: 10 }
+
+  - id: S3.5c
+    title: APP-009 answered "No" to "registered in Kenya?" and is knocked out (still pending, not auto-rejected)
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-009.id}}" }, has: { knockout_status: failed, status: pending, match_score: 0 } }
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}", knockout_status: passed }, count: 9 }
+
+  # ── S3.6 Applicant views and isolation ──────────────────────────────────────────────────────────────────────────────
+  - id: S3.6
+    title: The applicant's own applications list shows one application with a status badge
+    actor: applicant01
+    request: { method: GET, uri: /api/v1/programs/my-applications }
+    expect:
+      status: 200
+      json:
+        pitches: { count: 1 }
+        pitches.0.id: "{{ref:app.APP-001.id}}"
+        pitches.0.status.value: pending
+        pitches.0.status.color: info
+      body_not_contains: [applicant02@flow.test, "Maziwa Fresh"]
+    ui: "Dashboard › My applications"
+
+  - id: S3.6b
+    title: "E-2: the applicant's application JSON has no scoring set-up"
+    finding: F-002
+    actor: applicant01
+    request: { method: GET, uri: /api/v1/programs/my-applications }
+    expect:
+      status: 200
+      lacks_keys: [weight, disqualify_if, knockout_fail_value, match_points, match_answers, score_breakdown]
+
+  - id: NEG-10j
+    title: "NEG-10: an applicant cannot read another applicant's application (403)"
+    actor: applicant02
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}" }
+    expect:
+      status: 403
+      body_not_contains: ["GreenLeaf", "cold-chain"]
+
+  - id: ISO-3.1
+    title: "ISO: an applicant's round history does not include other applicants' answers or documents"
+    finding: F-302
+    actor: applicant01
+    request: { method: GET, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/rounds-history" }
+    expect:
+      status: 200
+      body_not_contains: ["Smallholder farmers lose income after harvest", "pitch_deck_APP-002", "rev.a@hff.test"]
+
+  - id: ISO-3.2
+    title: "ISO: OtherCorp cannot list HFF's applications (403)"
+    actor: po_other
+    request: { method: GET, uri: "/api/v1/programs/{{ref:program.id}}/applications" }
+    expect:
+      status: 403
+      body_not_contains: [applicant01@flow.test]
+
+  # ── NEG-10 cases the code accepts today; W-09 removes what they created (there is no withdraw API) ──────────────────
+  - id: NEG-10d
+    title: "NEG-10: applying a second time to the same program → 409"
+    finding: F-303
+    actor: applicant02
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      multipart:
+        startup_name: "{{data:applicants.APP-002.business}}"
+        contact_person_name: "Joseph Otieno"
+        contact_person_email: applicant02@flow.test
+        sector: Dairy
+        stage: "{{data:answers.template.R1.Q-R1-02}}"
+        total_amount_requested: 800000
+        round_answers:
+          - { question_id: "{{ref:question.R1.Q-R1-01.id}}", response: "{{data:answers.template.R1.Q-R1-01}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-02.id}}", response: "{{data:answers.template.R1.Q-R1-02}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-03.id}}", response: "{{data:answers.template.R1.Q-R1-03|json}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-04.id}}", response: "{{data:answers.template.R1.Q-R1-04}}" }
+          - { question_id: "{{ref:question.R1.counties.id}}", response: '["Nakuru"]' }
+          - { question_id: "{{ref:question.R1.business_age.id}}", response: "7" }
+          - { question_id: "{{ref:question.R1.registered.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.certificate.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.value_chain.id}}", response: Dairy }
+          - { question_id: "{{ref:question.R1.employees.id}}", response: "25" }
+          - { question_id: "{{ref:question.R1.smallholders.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.KO-1.id}}", response: "Yes" }
+          - { question_id: "{{ref:question.R1.KO-2.id}}", response: "Yes" }
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_APP-002}}" }
+    expect:
+      status: 409
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}", user_id: "{{actor:applicant02.id}}" }, count: 1 }
+
+  - id: NEG-10e
+    title: "NEG-10: an organization user (OtherCorp's PO) applying → 403"
+    finding: F-304
+    actor: po_other
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      multipart:
+        startup_name: "OtherCorp Impact Ltd"
+        contact_person_name: "Imani Kariuki"
+        contact_person_email: po@othercorp.test
+        sector: Dairy
+        stage: "{{data:answers.template.R1.Q-R1-02}}"
+        total_amount_requested: 800000
+        round_answers:
+          - { question_id: "{{ref:question.R1.Q-R1-01.id}}", response: "{{data:answers.template.R1.Q-R1-01}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-02.id}}", response: "{{data:answers.template.R1.Q-R1-02}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-03.id}}", response: "{{data:answers.template.R1.Q-R1-03|json}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-04.id}}", response: "{{data:answers.template.R1.Q-R1-04}}" }
+          - { question_id: "{{ref:question.R1.counties.id}}", response: '["Nakuru"]' }
+          - { question_id: "{{ref:question.R1.business_age.id}}", response: "7" }
+          - { question_id: "{{ref:question.R1.registered.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.certificate.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.value_chain.id}}", response: Dairy }
+          - { question_id: "{{ref:question.R1.employees.id}}", response: "25" }
+          - { question_id: "{{ref:question.R1.smallholders.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.KO-1.id}}", response: "Yes" }
+          - { question_id: "{{ref:question.R1.KO-2.id}}", response: "Yes" }
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_APP-002}}" }
+    expect:
+      status: 403
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}", user_id: "{{actor:po_other.id}}" }, count: 0 }
+
+  - id: NEG-10g
+    title: "NEG-10: an answer that is not one of the options (\"Mining\", the other answers as APP-002) → 422 naming it"
+    finding: F-305
+    request:
+      method: POST
+      uri: "/api/v1/programs/{{ref:program.id}}/applications"
+      no_auth: true
+      multipart:
+        startup_name: "FLOW | Guest Mining Co"
+        contact_person_name: "Flow Guest"
+        contact_person_email: guest.mining@flow.test
+        sector: Dairy
+        stage: "{{data:answers.template.R1.Q-R1-02}}"
+        total_amount_requested: 500000
+        round_answers:
+          - { question_id: "{{ref:question.R1.Q-R1-01.id}}", response: "{{data:answers.template.R1.Q-R1-01}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-02.id}}", response: "{{data:answers.template.R1.Q-R1-02}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-03.id}}", response: "{{data:answers.template.R1.Q-R1-03|json}}" }
+          - { question_id: "{{ref:question.R1.Q-R1-04.id}}", response: "{{data:answers.template.R1.Q-R1-04}}" }
+          - { question_id: "{{ref:question.R1.counties.id}}", response: '["Nakuru", "Mining"]' }
+          - { question_id: "{{ref:question.R1.business_age.id}}", response: "7" }
+          - { question_id: "{{ref:question.R1.registered.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.certificate.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.value_chain.id}}", response: Dairy }
+          - { question_id: "{{ref:question.R1.employees.id}}", response: "25" }
+          - { question_id: "{{ref:question.R1.smallholders.id}}", response: "yes" }
+          - { question_id: "{{ref:question.R1.KO-1.id}}", response: "Yes" }
+          - { question_id: "{{ref:question.R1.KO-2.id}}", response: "Yes" }
+        round_documents:
+          - { document_type: "Pitch deck", file: "{{file:pitch_deck_APP-002}}" }
+    expect:
+      status: 422
+      body_contains: [Mining]
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}", contact_person_email: guest.mining@flow.test }, count: 0 }
+
+  - id: S3.6w
+    title: "Workaround W-09: the applications NEG-10d, NEG-10e and NEG-10g should not have created are removed"
+    do: php
+    call: Tests\Flow\Hooks\ProgramSetup::removeExtraApplications
+    args: { program_id: "{{ref:program.id}}" }
+    expect:
+      db:
+        - { table: program_applications, where: { program_id: "{{ref:program.id}}" }, count: 10 }
+
+  - id: S3.7
+    title: The PO sees ten applications with the A.5 match scores
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/{{ref:program.id}}/applications" }
+    expect:
+      status: 200
+      json:
+        pitches: { count: 10 }
+        pitches[id={{ref:app.APP-001.id}}].match_score: 90
+        pitches[id={{ref:app.APP-010.id}}].match_score: 75
+        pitches[id={{ref:app.APP-004.id}}].below_threshold: true
+        pitches[id={{ref:app.APP-001.id}}].score_breakdown: { count: 7 }
+    ui: "Program › Applications"

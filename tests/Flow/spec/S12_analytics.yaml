@@ -1,0 +1,206 @@
+stage: S12
+title: "Analytics and closing monitoring"
+summary: >
+  D+262: CP3 (due D+260) is overdue with no report. The PO reads APP-001's monitoring overview and impact analytics,
+  the program analytics, the wallet ledger and the dashboard figures, and checks them against S9 to S11. The PO then
+  closes monitoring, which completes APP-001 (the step F-1000 waits for).
+
+steps:
+  - id: S12.1a
+    title: "Overview: reports 66.7%, verified 66.7%, funding coverage 100%"
+    at: "D+262 09:00"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/analytics/overview" }
+    expect:
+      status: 200
+      json:
+        data.top_stats.submission_completion: { approx: 66.7 }
+        data.top_stats.success_completion: { approx: 66.7 }
+        data.top_stats.funding_coverage: { approx: 100 }
+        data.top_stats.approved_advances: 1
+        data.flagged_items: { some: { title: "Overdue checkpoints", description: { starts_with: "1 checkpoint(s)" } } }
+        data.evaluation_summary.on_hand_districts: 1
+    ui: "Deal room › Monitoring › Analytics"
+
+  - id: S12.1b
+    title: "Overview: milestone progress 100% (all three milestones finished)"
+    finding: F-1200
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/analytics/overview" }
+    expect:
+      status: 200
+      json:
+        data.top_stats.average_it_progress: { approx: 100 }
+
+  - id: S12.1c
+    title: "Overview: no \"deadline approaching\" warning for a checkpoint that is already overdue"
+    finding: F-1201
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/analytics/overview" }
+    expect:
+      status: 200
+      json:
+        data.flagged_items: { each: { title: { not_in: ["Deadline recommendation", "Budget variance"] } } }
+
+  - id: S12.1d
+    title: "Impact: checkpoint report with colours, portfolio awarded 950,000 and released 950,000, jobs created 12"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/analytics/impact" }
+    expect:
+      status: 200
+      json:
+        data.checkpoint_report: { count: 3 }
+        data.checkpoint_report.0.status: { value: verified, label: Verified, color: success }
+        data.checkpoint_report.0.site_visit.status: completed
+        data.checkpoint_report.2.status: { value: pending, label: Pending, color: neutral }
+        data.checkpoint_report.2.submitted_at: null
+        data.portfolio_summary.total_awarded: { approx: 950000 }
+        data.portfolio_summary.released_to_date: { approx: 950000 }
+        data.portfolio_summary.milestones_total: 3
+        data.impact_summary.jobs_created: 12
+        data.operational_summary: { approved: 2, rejected: 0, not_selected: 1, programed: 3 }
+        data.summary_stats.impact_target_achievement: { approx: 66.7 }
+
+  - id: S12.1e
+    title: "Impact: the KPI chart shows the reported values (jobs created 12, budget utilisation 65)"
+    finding: F-1202
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/analytics/impact" }
+    expect:
+      status: 200
+      json:
+        data.kpi_achievement: { some: { kpi: "Jobs created", actual: 12 } }
+
+  - id: S12.1f
+    title: "Today: the KPI chart averages each KPI over every checkpoint that tracks it (jobs created 6.0)"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/analytics/impact" }
+    expect:
+      status: 200
+      json:
+        data.kpi_achievement: { some: { kpi: "Jobs created", actual: 6 } }
+
+  - id: S12.1g
+    title: "The applicant can read their own analytics; a team editor (not the creator) and OtherCorp cannot"
+    each: [{ key: applicant01, status: 200 }, { key: po_editor, status: 403 }, { key: po_other, status: 403 }]
+    actor: "{{item.key}}"
+    request: { method: GET, uri: "/api/v1/programs/monitoring/applications/{{ref:app.APP-001.id}}/analytics/overview" }
+    expect:
+      status: "{{item.status}}"
+
+  - id: S12.2a
+    title: "Program analytics: 5 awarded businesses, 3,850,000 awarded; one checkpoint overdue; one site visit done"
+    actor: po
+    request: { method: GET, uri: /api/v1/programs/analytics, query: { program_id: "{{ref:program.id}}", period: all_time } }
+    expect:
+      status: 200
+      json:
+        data.summary.awarded: 5
+        data.operations.monitoring.checkpoints.overdue: 1
+        data.operations.monitoring.site_visits.completed: 1
+
+  - id: S12.2b
+    title: "Program analytics: the awarded amount includes APP-001 (in monitoring)"
+    finding: F-1203
+    actor: po
+    request: { method: GET, uri: /api/v1/programs/analytics, query: { program_id: "{{ref:program.id}}", period: all_time } }
+    expect:
+      status: 200
+      json:
+        data.summary.awarded_amount: { approx: 3850000 }
+
+  - id: ISO-12.1
+    title: "ISO: OtherCorp's PO cannot read HFF's program analytics"
+    actor: po_other
+    request: { method: GET, uri: /api/v1/programs/analytics, query: { program_id: "{{ref:program.id}}" } }
+    expect:
+      status: 403
+
+  - id: S12.2c
+    title: "Wallet ledger lists the coach's site-visit fee as paid"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/{{ref:program.id}}/overview/wallet" }
+    expect:
+      status: 200
+      json:
+        data.items: { some: { label: "Site visit", amount: 80, status: completed } }
+        data.wallet.total_disbursed: { approx: 180 }
+
+  - id: S12.2d
+    title: "Applications overview shows APP-001 in monitoring (amber)"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/{{ref:program.id}}/overview/applications" }
+    expect:
+      status: 200
+      json:
+        data.items: { some: { id: "{{ref:app.APP-001.id}}", status: { value: in_monitoring, color: warning } } }
+
+  - id: S12.2e
+    title: "Dashboard figures: disbursed = the program wallet's total (180)"
+    actor: po
+    request: { method: GET, uri: /api/v1/programs/dashboard-stats }
+    expect:
+      status: 200
+      json:
+        data.funding.disbursed: { approx: 180 }
+        data.applications.awarded: 5
+
+  # ── Closing monitoring ───────────────────────────────────────────────────────────────────────────────────
+  - id: NEG-24a
+    title: "NEG-24: the applicant and a team viewer cannot close monitoring (403)"
+    each: [{ key: applicant01 }, { key: po_viewer }]
+    actor: "{{item.key}}"
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/close-monitoring", json: {} }
+    expect:
+      status: 403
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { status: in_monitoring, monitoring_closed_at: null } }
+
+  - id: NEG-24b
+    title: "NEG-24: closing APP-002's monitoring while its milestones are open → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-002.id}}/close-monitoring", json: {} }
+    expect:
+      status: 422
+      json:
+        message: { contains: "Every milestone must be paid" }
+
+  - id: S12.3
+    title: "The PO closes APP-001's monitoring (CP3 still open): APP-001 completed; the applicant and the team are told"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/close-monitoring"
+      json: { note: "FLOW | impact evaluation waived" }
+    expect:
+      status: 200
+      json:
+        message: { contains: "1 checkpoint(s) not verified" }
+        data.status: completed
+        data.open_checkpoints: 1
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { status: completed, completed_at: { exists: true }, monitoring_closed_at: { exists: true } } }
+        - { table: m_e_checkpoints, where: { id: "{{ref:cp.CP3.id}}" }, has: { status: pending } }
+      mail:
+        - { to: applicant01@flow.test, subject: "Your program is complete" }
+        - { to: po@hff.test }
+    ui: "Deal room › Monitoring › Close monitoring"
+
+  - id: NEG-24c
+    title: "NEG-24: closing it again → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/applications/{{ref:app.APP-001.id}}/close-monitoring", json: {} }
+    expect:
+      status: 422
+      json:
+        message: { contains: "already completed" }
+
+  - id: S12.3b
+    title: "After closing, the program analytics count APP-001's 950,000 as awarded"
+    actor: po
+    request: { method: GET, uri: /api/v1/programs/analytics, query: { program_id: "{{ref:program.id}}", period: all_time } }
+    expect:
+      status: 200
+      json:
+        data.summary.awarded: 5
+        data.summary.awarded_amount: { approx: 3850000 }

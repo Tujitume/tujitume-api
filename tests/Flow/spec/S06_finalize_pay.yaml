@@ -1,0 +1,323 @@
+stage: S6
+title: "Finalize Round 2, winners, Business Coach payments"
+summary: >
+  D+131, the day after the Round 2 review period: the PO checks the finalize preview and finalizes. Threshold 65,
+  cap 5: APP-001, 002, 004, 007 and 003 are awarded; APP-006 (6th above the threshold) and APP-005 (below it) are
+  not selected. The stage checks statuses, history rows, notifications and E-4 (awarded amount at finalize), the
+  NEG-15 cases, then pays the coaches: A and B are internal (no fee), C (external, 100) is paid over LIPR after
+  setting up payouts, with a failed transfer, a retry, a duplicate callback and the leg-2 route (NEG-16).
+
+steps:
+  # ── S6.1 Finalize ────────────────────────────────────────────────────────────────────────────────────────────
+  - id: S6.0
+    title: "D+130 (last review day): finalizing is still refused"
+    at: "D+130 17:00"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/finalize" }
+    expect:
+      status: 422
+      json:
+        message: { contains: "only be finalized after the review period ends" }
+
+  - id: S6.0b
+    title: "D+131: the finalize preview shows the five awardees, the two not selected and the coach pay"
+    at: "D+131 09:00"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/finalize-preview" }
+    expect:
+      status: 200
+      json:
+        data.can_finalize: true
+        data.is_final_round: true
+        data.rule: { contains: "65" }
+        data.advanced: { count: 5 }
+        data.advanced.*.id: { each: { in: ["{{ref:app.APP-001.id}}", "{{ref:app.APP-002.id}}", "{{ref:app.APP-004.id}}", "{{ref:app.APP-007.id}}", "{{ref:app.APP-003.id}}"] } }
+        data.blockers: { empty: true }
+        data.reviewer_pay.reviewers: { min_count: 3 }
+    ui: "Program › Round 2 › Finalize (preview)"
+
+  - id: NEG-15a
+    title: "NEG-15: a team viewer cannot finalize (403)"
+    actor: po_viewer
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/finalize" }
+    expect:
+      status: 403
+
+  - id: ISO-6.1
+    title: "ISO: OtherCorp's PO cannot finalize HFF's round"
+    actor: po_other
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/finalize" }
+    expect:
+      status: [402, 403, 404]
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R2.id}}" }, has: { status: { ne: finalized } } }
+
+  - id: S6.1
+    title: "The PO finalizes Round 2: 5 awarded, 2 not selected"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/finalize" }
+    expect:
+      status: 200
+      json:
+        data.advanced: 5
+        data.not_selected: 2
+      db:
+        - { table: program_rounds, where: { id: "{{ref:round.R2.id}}" }, has: { status: finalized } }
+        - { table: programs, where: { id: "{{ref:program.id}}" }, has: { status: awarded } }
+    ui: "Program › Round 2 › Finalize"
+
+  - id: S6.1b
+    title: "{{item.key}} is awarded (status awarded, round status advanced, history outcome awarded)"
+    each: data:applicants
+    where: { key: { in: [APP-001, APP-002, APP-004, APP-007, APP-003] } }
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.[item.key].id}}" }, has: { status: awarded, round_status: advanced } }
+        - { table: application_round_history, where: { application_id: "{{ref:app.[item.key].id}}", round_id: "{{ref:round.R2.id}}" }, has: { outcome: awarded, exited_at: { exists: true } } }
+      mail:
+        - { any: true, to: "{{actor:[item.account].email}}", subject: { contains_ci: "award" } }
+
+  - id: S6.1c
+    title: "{{item.key}} is not selected (APP-006 by the cap, APP-005 by the threshold) and told"
+    each: data:applicants
+    where: { key: { in: [APP-006, APP-005] } }
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.[item.key].id}}" }, has: { status: rejected, round_status: not_selected } }
+        - { table: application_round_history, where: { application_id: "{{ref:app.[item.key].id}}", round_id: "{{ref:round.R2.id}}" }, has: { outcome: not_selected } }
+      mail:
+        - { any: true, to: "{{actor:[item.account].email}}", subject: { contains_ci: update } }
+
+  - id: S6.1d
+    title: "The history says why: APP-006 was cut by the cap of 5, APP-005 was below 65"
+    finding: F-601
+    do: assert
+    expect:
+      db:
+        - { table: application_round_history, where: { application_id: "{{ref:app.APP-006.id}}", round_id: "{{ref:round.R2.id}}" }, has: { outcome_notes: { contains_ci: cap } } }
+
+  - id: S6.1e
+    title: "Winners get awarded_at at finalize"
+    finding: F-600
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { awarded_at: { exists: true } } }
+
+  - id: E-4
+    title: "E-4 (Q-AWARDEDAMT): awarded_amount at finalize equals the award (not 0)"
+    finding: F-600
+    do: assert
+    expect:
+      db:
+        - { table: program_applications, where: { id: "{{ref:app.APP-001.id}}" }, has: { awarded_amount: { gt: 0 } } }
+
+  - id: S6.1f
+    title: "The team is told once: awardees selected, funding setup ready"
+    finding: F-602
+    do: assert
+    expect:
+      mail:
+        - { any: true, to: po@hff.test, subject: "Program Awardees Selected", count: 1 }
+
+  - id: S6.1g
+    title: "The not-selected list shows APP-006 and APP-005"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/applications/not_selected" }
+    expect:
+      status: 200
+      json:
+        total: 2
+
+  - id: NEG-15b
+    title: "NEG-15: finalizing again → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/finalize" }
+    expect:
+      status: 422
+      json:
+        message: "Round already finalized"
+
+  - id: NEG-15c
+    title: "NEG-15 (Q-ROUND1FIN): Round 1 was finalized in S4.6; finalizing it again → 422"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R1.id}}/finalize" }
+    expect:
+      status: 422
+      json:
+        message: "Round already finalized"
+
+  - id: NEG-15d
+    title: "NEG-15: scores can no longer change after finalize (422)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/applications/{{ref:app.APP-006.id}}/scores"
+      json: { criterion_scores: [{ criterion: "Business Viability", score: 99 }] }
+    expect:
+      status: 422
+
+  # ── S6.2 Business Coach payments ─────────────────────────────────────────────────────────────────────────────
+  - id: S6.2a
+    title: "The PO approves the coaches' delivered work ({{item.key}})"
+    each: [{ key: rev_a }, { key: rev_b }, { key: rev_c }]
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/reviewer-orders/{{ref:order.[item.key].id}}/approve" }
+    expect:
+      status: 200
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.[item.key].id}}" }, has: { work_status: approved, approved_at: { exists: true } } }
+      mail:
+        - { to: "{{actor:[item.key].email}}", subject: { contains_ci: approved } }
+    ui: "Program › Round 2 › Orders › Approve"
+
+  - id: S6.2b
+    title: "Internal coaches A and B are not paid (fee 0); the design pays A, B and C"
+    finding: F-210
+    do: assert
+    expect:
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_a.id}}" }, has: { fee_amount: { gt: 0 } } }
+
+  - id: NEG-16a
+    title: "NEG-16: paying C, who has no payout wallet yet → 422"
+    finding: F-603
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewer-payments" }
+    expect:
+      status: 422
+
+  - id: NEG-16a2
+    title: "Today: 200 with the problem listed; C is asked to set up payouts; nothing is sent"
+    do: assert
+    expect:
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_c.id}}" }, has: { payment_status: unpaid } }
+      mail:
+        - { any: true, to: rev.c@flow.test, subject: "Set up payouts to receive your payment", count: 1 }
+
+  - id: S6.2c
+    title: Coach C sets up an M-Pesa (LIPR) payout wallet
+    actor: rev_c
+    request: { method: POST, uri: /api/v1/lipr-onboard }
+    expect:
+      status: 200
+      db:
+        - { table: users, where: { email: rev.c@flow.test }, has: { lipr_wallet: { not_empty: true } } }
+    ui: "Settings › Payouts"
+
+  - id: S6.2d
+    title: "The PO sends C's payment: one LIPR wallet transfer of 100 from the organization account"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewer-payments" }
+    expect:
+      status: 200
+      json:
+        message: { contains: "1 reviewer payment was sent over LIPR" }
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_c.id}}" }, has: { payment_status: pending } }
+      mail:
+        - { to: rev.c@flow.test, subject: { contains_ci: payment } }
+    capture:
+      pay.revc.ref1: { lipr: last }
+    ui: "Program › Round 2 › Orders › Pay"
+
+  - id: S6.2e
+    title: "Polling while the transfer runs: pending"
+    actor: rev_c
+    request: { method: GET, uri: "/api/v1/programs/reviewer-orders/{{ref:order.rev_c.id}}/payment-status" }
+    expect:
+      status: 200
+      json:
+        payment_status: pending
+
+  - id: NEG-16b
+    title: "NEG-16: LIPR reports the transfer failed → order failed, the PO is told, nothing is debited"
+    do: lipr.callback
+    reference: "{{ref:pay.revc.ref1}}"
+    outcome: failed
+    expect:
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_c.id}}" }, has: { payment_status: failed } }
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 1000000 } }
+      mail:
+        - { to: po@hff.test, subject: "Business Coach Payment Failed" }
+
+  - id: NEG-16c
+    title: "NEG-16: the PO retries; a new transfer is sent"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewer-payments" }
+    expect:
+      status: 200
+      json:
+        message: { contains: "1 reviewer payment was sent over LIPR" }
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_c.id}}" }, has: { payment_status: pending } }
+    capture:
+      pay.revc.ref2: { lipr: last }
+
+  - id: S6.2f
+    title: "LIPR confirms the transfer: order completed, wallet debited 100, transactions written, C told"
+    do: lipr.callback
+    reference: "{{ref:pay.revc.ref2}}"
+    outcome: success
+    expect:
+      db:
+        - { table: reviewer_orders, where: { id: "{{ref:order.rev_c.id}}" }, has: { payment_status: completed, paid_at: { exists: true } } }
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 999900, total_disbursed: 100 } }
+        - { table: transactions, where: { type: reviewer_payment_sent }, count: 1 }
+        - { table: transactions, where: { type: reviewer_payment_received, user_id: "{{actor:rev_c.id}}" }, count: 1 }
+      mail:
+        - { to: rev.c@flow.test, subject: "Payment Received Successfully" }
+
+  - id: S6.2g
+    title: "Polling after the callback: completed"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/reviewer-orders/{{ref:order.rev_c.id}}/payment-status" }
+    expect:
+      status: 200
+      json:
+        payment_status: completed
+        message: "Payment completed successfully."
+
+  - id: NEG-16d
+    title: "NEG-16: a duplicate success callback moves no money twice"
+    do: lipr.callback
+    reference: "{{ref:pay.revc.ref2}}"
+    outcome: success
+    expect:
+      out:
+        statuses: [200]
+      db:
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 999900, total_disbursed: 100 } }
+        - { table: transactions, where: { type: reviewer_payment_sent }, count: 1 }
+
+  - id: NEG-16e
+    title: "NEG-16: paying again after completion sends nothing"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/reviewer-payments" }
+    expect:
+      status: 200
+      json:
+        message: { contains: "Nothing is ready to pay" }
+
+  - id: S6.2h
+    title: "Design: the payment goes PO STK (254700000001) → leg 1 → W2W → leg 2, polling shows leg1_processing"
+    do: php
+    call: Tests\Flow\Hooks\Payments::signedCallback
+    args: { path: /lipr-callback/reviewer-payment-leg2 }
+    capture:
+      leg2.uri: { out: uri }
+
+  - id: S6.2i
+    title: "The leg-2 callback route answers a signed callback"
+    finding: F-604
+    actor: guest
+    request:
+      method: POST
+      uri: "{{ref:leg2.uri}}"
+      json: { requestId: "flow-leg2", metadata: { listingId: "{{ref:order.rev_c.id}}" }, transaction: { reference: FLOWLEG2, id: FLOWLEG2TX, transactionStatus: Successful, amount: 100 } }
+    expect:
+      status: 200

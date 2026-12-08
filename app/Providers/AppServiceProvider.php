@@ -21,7 +21,10 @@ class AppServiceProvider extends ServiceProvider
         // One extractor per process: it collects the notes (truncation, missing OCR) for the review being built
         $this->app->singleton(\App\Service\AiReview\DocumentExtractor::class);
 
-        //
+        // Flow test sandbox (dev/QA only, off unless FLOW_TEST_MODE=true): tests/Flow is autoload-dev and refuses production
+        if (config('flow_test.enabled') && class_exists(\Tests\Flow\FlowTestServiceProvider::class)) {
+            $this->app->register(\Tests\Flow\FlowTestServiceProvider::class);
+        }
     }
 
     /**

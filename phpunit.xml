@@ -11,6 +11,8 @@
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
             <exclude>./tests/Feature/ReviewerPaymentTest.php</exclude>
+            <!-- Program flow suite: run it with phpunit.flow.xml (its own sandbox database and settings) -->
+            <exclude>./tests/Feature/ProgramFlow</exclude>
         </testsuite>
     </testsuites>
     <source>

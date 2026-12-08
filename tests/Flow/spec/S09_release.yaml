@@ -1,0 +1,408 @@
+stage: S9
+title: "Fund release and disbursement"
+summary: >
+  D+150: NEG-20 refusals first (no escrow, no applicant wallet, a team member). The PO releases APP-001's M1 from
+  escrow to supplier S1 (paybill); LIPR's payout callback settles it, the supplier confirms receipt by link. M2 (S2,
+  till) fails once and is retried. APP-002's M1 is paid from the program wallet straight to the applicant's M-Pesa
+  wallet (fee charged to the program), with the insufficient-balance and inactive-supplier refusals, and that
+  completed disbursement is reversed (S9.4).
+
+steps:
+  # ── NEG-20 refusals ─────────────────────────────────────────────────────────────────────────────────────────
+  - id: NEG-20a
+    title: "NEG-20: releasing from escrow when the escrow was never funded (APP-002) → 422"
+    at: "D+150 09:00"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-002.M1.id}}/release-funds"
+      json: { type: pay_from_escrow }
+    expect:
+      status: 422
+      json:
+        message: { contains: "not yet in escrow" }
+
+  - id: NEG-20f
+    title: "NEG-20: paying a milestone to an applicant who has no M-Pesa wallet → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-002.M1.id}}/release-funds"
+      json: { type: pay_from_wallet }
+    expect:
+      status: 422
+      json:
+        message: { contains: "no M-Pesa (LIPR) wallet" }
+
+  - id: NEG-20c
+    title: "NEG-20: a team editor (not the program creator) cannot release funds (403)"
+    actor: po_editor
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/release-funds"
+      json: { type: pay_from_escrow }
+    expect:
+      status: 403
+
+  - id: ISO-9.1
+    title: "ISO: OtherCorp's PO cannot release HFF's milestone"
+    actor: po_other
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/release-funds"
+      json: { type: pay_from_escrow }
+    expect:
+      status: 403
+
+  # ── S9.1 / S9.2 M1 to supplier S1 ───────────────────────────────────────────────────────────────────────────
+  - id: S9.1
+    title: "The PO releases M1 (380,000) from escrow to supplier S1"
+    finding: F-903
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/release-funds"
+      json: { type: pay_from_escrow }
+    expect:
+      status: 200
+
+  - id: S9.1w
+    title: "Workaround (F-903, SQLite only): the escrow payment status is stored the way MySQL compares it"
+    do: php
+    call: Tests\Flow\Hooks\Payments::matchEscrowStatusLikeMysql
+    args: { reference: "{{ref:escrow.ref}}" }
+
+  - id: S9.1b
+    title: "M1 release: processing, one disbursement of 380,000 in progress; supplier S1, the applicant and the PO are told"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/release-funds"
+      json: { type: pay_from_escrow }
+    expect:
+      status: 200
+      json:
+        data.reference: { not_empty: true }
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { fund_release_status: processing, status: disbursing } }
+        - { table: disbursements, where: { milestone_id: "{{ref:ms.APP-001.M1.id}}" }, count: 1, has: { status: processing, amount: 380000, recipient_type: supplier, fee_amount: 0 } }
+        - { table: transactions, where: { reference_id: "{{ref:escrow.ref}}" }, count: 0 }
+      mail:
+        - { to: supplier1@flow.test, subject: "Your Payment Is on the Way" }
+        - { to: applicant01@flow.test }
+        - { to: po@hff.test }
+    capture:
+      release.M1.ref: data.reference
+      disb.M1.id: { db: { table: disbursements, where: { milestone_id: "{{ref:ms.APP-001.M1.id}}" }, column: id } }
+    ui: "Deal room › Milestone 1 › Release funds"
+
+  - id: S9.1c
+    title: "The payout went to S1's paybill 400200, account GL-001, for 380,000"
+    do: assert
+    expect:
+      db:
+        - { table: disbursements, where: { id: "{{ref:disb.M1.id}}" }, has: { payment_reference: "{{ref:release.M1.ref}}" } }
+
+  - id: S9.1d
+    title: "Polling while the payout runs: disbursing"
+    finding: F-802
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/lipr/disbursement-status
+      json: { milestone_id: "{{ref:ms.APP-001.M1.id}}", referenceId: "{{ref:release.M1.ref}}" }
+    expect:
+      status: 200
+      json:
+        status: disbursing
+
+  - id: S9.2
+    title: "LIPR confirms the paybill payout: M1 released, disbursement completed"
+    finding: F-900
+    do: lipr.callback
+    reference: "{{ref:release.M1.ref}}"
+    outcome: success
+    expect:
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { fund_release_status: released, fund_released: 1 } }
+
+  - id: S9.2w-1
+    title: "Workaround (F-900): the payout result is sent to the milestone callback the mobile and wallet payouts use"
+    do: php
+    call: Tests\Flow\Hooks\Payments::signedCallback
+    args: { path: /lipr-callback/transfer-to-supplier }
+    capture:
+      cb.supplier.uri: { out: uri }
+
+  - id: S9.2w
+    title: "M1 released: milestone completed, disbursement completed; the applicant and the team are told"
+    actor: guest
+    request:
+      method: POST
+      uri: "{{ref:cb.supplier.uri}}"
+      json: { requestId: "flow-m1", metadata: { listingId: "{{ref:ms.APP-001.M1.id}}" }, transaction: { reference: "{{ref:release.M1.ref}}", id: FLOWM1TX, transactionStatus: Successful, amount: 380000 } }
+    expect:
+      status: 200
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { fund_release_status: released, fund_released: 1, status: completed } }
+        - { table: disbursements, where: { id: "{{ref:disb.M1.id}}" }, has: { status: completed, disbursed_at: { exists: true } } }
+      mail:
+        - { to: applicant01@flow.test }
+        - { to: po@hff.test }
+
+  - id: S9.2b
+    title: "The program wallet shows the release: reserved down and disbursed up by 380,000"
+    finding: F-904
+    do: assert
+    expect:
+      db:
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { total_disbursed: 380100 } }
+
+  - id: S9.2c
+    title: "Supplier S1 gets an email with a link to confirm receipt"
+    finding: F-901
+    do: assert
+    expect:
+      mail:
+        - { any: true, to: supplier1@flow.test, link: supplier-confirm }
+
+  - id: S9.2d
+    title: "Polling after the release: completed"
+    actor: po
+    request:
+      method: POST
+      uri: /api/v1/lipr/disbursement-status
+      json: { milestone_id: "{{ref:ms.APP-001.M1.id}}", referenceId: "{{ref:release.M1.ref}}" }
+    expect:
+      status: 200
+      json:
+        status: completed
+
+  - id: S9.2e
+    title: "M2 opens for its own MPRV (its funds stay locked until the MPRV is approved)"
+    finding: F-801
+    do: assert
+    expect:
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M2.id}}" }, has: { fund_release_status: locked } }
+
+  # ── S9.3 Supplier confirmation ──────────────────────────────────────────────────────────────────────────────
+  - id: S9.3-1
+    title: "The confirm link's token (built as the email builds it)"
+    do: php
+    call: Tests\Flow\Hooks\Payments::supplierConfirmToken
+    args: { id: "{{ref:disb.M1.id}}" }
+    capture:
+      confirm.M1.token: { out: token }
+
+  - id: S9.3
+    title: "Supplier S1 confirms receipt; the PO is told"
+    actor: guest
+    request: { method: GET, uri: "/api/v1/program/disbursements/{{ref:disb.M1.id}}/supplier-confirm?token={{ref:confirm.M1.token}}" }
+    expect:
+      status: 200
+      json:
+        message: { contains: "Receipt confirmed" }
+      db:
+        - { table: disbursements, where: { id: "{{ref:disb.M1.id}}" }, has: { supplier_confirmed: 1 } }
+    ui: "Email › Confirm receipt (public page)"
+
+  - id: S9.3b
+    title: "Opening the link again is harmless"
+    actor: guest
+    request: { method: GET, uri: "/api/v1/program/disbursements/{{ref:disb.M1.id}}/supplier-confirm?token={{ref:confirm.M1.token}}" }
+    expect:
+      status: 200
+      json:
+        message: "Already confirmed"
+
+  - id: S9.3c
+    title: "A wrong token → 403"
+    actor: guest
+    request: { method: GET, uri: "/api/v1/program/disbursements/{{ref:disb.M1.id}}/supplier-confirm?token=0000" }
+    expect:
+      status: 403
+
+  # ── S9.4 M2: failure, retry ────────────────────────────────────────────────────────────────────────────────
+  - id: NEG-20b
+    title: "NEG-20: M3 is not approved for release yet → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M3.id}}/release-funds"
+      json: { type: pay_from_escrow }
+    expect:
+      status: 422
+      json:
+        message: { contains: "not ready for fund release" }
+
+  - id: S9.4a
+    title: "The PO releases M2 (285,000) from escrow to supplier S2 (till)"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/release-funds"
+      json: { type: pay_from_escrow }
+    expect:
+      status: 200
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M2.id}}" }, has: { fund_release_status: processing } }
+    capture:
+      release.M2.ref1: data.reference
+
+  - id: S9.4b
+    title: "The till payout fails: M2 goes back to approved, the disbursement fails, the team is told"
+    actor: guest
+    request:
+      method: POST
+      uri: "{{ref:cb.supplier.uri}}"
+      json: { requestId: "flow-m2-a", metadata: { listingId: "{{ref:ms.APP-001.M2.id}}" }, transaction: { reference: "{{ref:release.M2.ref1}}", id: FLOWM2TXA, transactionStatus: Failed, amount: 285000 } }
+    expect:
+      status: 200
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M2.id}}" }, has: { fund_release_status: approved, status: approved } }
+        - { table: disbursements, where: { milestone_id: "{{ref:ms.APP-001.M2.id}}", status: failed }, count: 1 }
+      mail:
+        - { to: po@hff.test }
+
+  - id: NEG-20e-1
+    title: "NEG-20 set-up: supplier S2 is deactivated"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/supplier-directory/{{ref:supplier.S2.id}}/deactivate" }
+    expect: { status: 200 }
+
+  - id: NEG-20e
+    title: "NEG-20: releasing M2 to a deactivated supplier → 422; nothing new is created"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/release-funds"
+      json: { type: pay_from_escrow }
+    expect:
+      status: 422
+      json:
+        message: { contains: "not active" }
+      db:
+        - { table: disbursements, where: { milestone_id: "{{ref:ms.APP-001.M2.id}}" }, count: 1 }
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M2.id}}" }, has: { fund_release_status: approved } }
+
+  - id: NEG-20e-2
+    title: "NEG-20: supplier S2 is activated again"
+    actor: po
+    request: { method: POST, uri: "/api/v1/programs/supplier-directory/{{ref:supplier.S2.id}}/activate" }
+    expect: { status: 200 }
+
+  - id: S9.4c
+    title: "The PO retries M2; this time the payout succeeds"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M2.id}}/release-funds"
+      json: { type: pay_from_escrow }
+    expect:
+      status: 200
+    capture:
+      release.M2.ref2: data.reference
+
+  - id: S9.5
+    title: "LIPR confirms M2 twice (duplicate): released once, one completed disbursement"
+    each: [{ n: 1 }, { n: 2 }]
+    actor: guest
+    request:
+      method: POST
+      uri: "{{ref:cb.supplier.uri}}"
+      json: { requestId: "flow-m2-b", metadata: { listingId: "{{ref:ms.APP-001.M2.id}}" }, transaction: { reference: "{{ref:release.M2.ref2}}", id: FLOWM2TXB, transactionStatus: Successful, amount: 285000 } }
+    expect:
+      status: 200
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M2.id}}" }, has: { fund_release_status: released } }
+        - { table: disbursements, where: { milestone_id: "{{ref:ms.APP-001.M2.id}}", status: completed }, count: 1 }
+        - { table: disbursements, where: { milestone_id: "{{ref:ms.APP-001.M2.id}}" }, count: 2 }
+        - { table: lipr_payments, where: { reference_id: "{{ref:release.M2.ref2}}" }, count: 1 }
+
+  # ── APP-002 M1: from the program wallet to the applicant (direct_to_applicant) ──────────────────────────────
+  - id: S9.6a
+    title: "APP-002's applicant sets up an M-Pesa (LIPR) wallet"
+    actor: applicant02
+    request: { method: POST, uri: /api/v1/lipr-onboard }
+    expect:
+      status: 200
+      db:
+        - { table: users, where: { email: applicant02@flow.test }, has: { lipr_wallet: { not_empty: true } } }
+
+  - id: NEG-20d-1
+    title: "NEG-20 set-up: the program wallet is drained"
+    do: php
+    call: Tests\Flow\Hooks\ReviewSetup::setProgramWalletBalance
+    args: { program_id: "{{ref:program.id}}", balance: 1000 }
+    capture:
+      wallet.program.before9: { out: previous }
+
+  - id: NEG-20d
+    title: "NEG-20: the program wallet cannot cover the release plus the fee → 422"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-002.M1.id}}/release-funds"
+      json: { type: pay_from_wallet }
+    expect:
+      status: 422
+      json:
+        message: { contains: "does not cover this release" }
+
+  - id: NEG-20d-2
+    title: "NEG-20: the wallet is refilled"
+    do: php
+    call: Tests\Flow\Hooks\ReviewSetup::setProgramWalletBalance
+    args: { program_id: "{{ref:program.id}}", balance: "{{ref:wallet.program.before9}}" }
+
+  - id: S9.6b
+    title: "The PO pays APP-002's M1 (400,000) from the program wallet to the applicant; the program pays the 6.5% fee"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/milestones/{{ref:ms.APP-002.M1.id}}/release-funds"
+      json: { type: pay_from_wallet }
+    expect:
+      status: 200
+      db:
+        - { table: disbursements, where: { milestone_id: "{{ref:ms.APP-002.M1.id}}" }, count: 1, has: { recipient_type: business_owner, amount: 400000, fee_amount: 26000, status: processing } }
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 573900, total_disbursed: 400100 } }
+    capture:
+      release.APP002.ref: { lipr: last }
+      disb.APP002.M1.id: { db: { table: disbursements, where: { milestone_id: "{{ref:ms.APP-002.M1.id}}" }, column: id } }
+
+  - id: S9.6c
+    title: "LIPR confirms the wallet transfer: APP-002's M1 released, M2 opens"
+    do: lipr.callback
+    reference: "{{ref:release.APP002.ref}}"
+    outcome: success
+    expect:
+      db:
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-002.M1.id}}" }, has: { fund_release_status: released, fund_released: 1 } }
+        - { table: program_milestones, where: { id: "{{ref:ms.APP-002.M2.id}}" }, has: { fund_release_status: approved } }
+        - { table: disbursements, where: { id: "{{ref:disb.APP002.M1.id}}" }, has: { status: completed } }
+
+  # ── S9.4 reversal ──────────────────────────────────────────────────────────────────────────────────────────
+  - id: S9.4d
+    title: "The PO reverses APP-002's completed M1 disbursement; the applicant and the team are told"
+    actor: po
+    request:
+      method: PATCH
+      uri: "/api/v1/programs/disbursements/{{ref:disb.APP002.M1.id}}/reverse"
+      json: { reversal_reason: "FLOW | paid to the wrong wallet" }
+    expect:
+      status: 200
+      db:
+        - { table: disbursements, where: { id: "{{ref:disb.APP002.M1.id}}" }, has: { status: reversed, failure_reason: { contains: "REVERSED" } } }
+      mail:
+        - { to: applicant02@flow.test }
+        - { to: po@hff.test }
+
+  - id: S9.4e
+    title: "The reversal restores the program wallet: balance back to 999,900, disbursed back to 100"
+    finding: F-902
+    do: assert
+    expect:
+      db:
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 999900, total_disbursed: 100 } }

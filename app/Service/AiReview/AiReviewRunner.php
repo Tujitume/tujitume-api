@@ -93,7 +93,9 @@ class AiReviewRunner
 
                 return ['release' => max(30, $e->wait + random_int(0, 20))];
             }
-            // No provider will become usable by itself: keep the deterministic report and flag it
+            // No provider will become usable by itself: keep the deterministic report and flag it.
+            // The AI gave nothing (no consent, no provider, switched off, rejected key…), so no credits are charged.
+            $this->metered['ai_called'] = false;
             $review->update([
                 'status' => ApplicationAiReview::STATUS_NEEDS_ATTENTION,
                 'error' => $e->authError ? 'The AI provider rejected its credentials.' : match ($e->reason) {

@@ -1,0 +1,27 @@
+# Tujitume program lifecycle flow: the single source of truth for flow:run, the Pest flow suites, FLOW_TEST_PLAN.md
+# (flow:plan) and the Postman collection (flow:postman). One file per stage, run in this order.
+# Step keys: id, title, actor, at (move the clock to a flow date first), advance, request {method, uri, json|multipart|form,
+# query, headers, no_auth, token}, do (clock.set | clock.advance | artisan | lipr.callback | php | login | config |
+# mail.clear | snapshot | assert), expect {status, json, json_absent, lacks_keys, body_contains, body_not_contains, headers,
+# out, db, mail, mail_count, no_mail_to}, capture {name: json.path | {value|out|header|lipr|db}}, each/where/steps (loops),
+# ui (screen for the manual/browser test), finding (known issue id in docs/qa/FINDINGS.md), status NOT-APPLICABLE + reason,
+# variants (only for these review methods), keep_rate_limits.
+dataset: dataset.yaml
+stages:
+  - S00_setup.yaml
+  - S01_commercial.yaml
+  - S02_program_setup.yaml
+  - S03_apply.yaml
+  - S04_round1_decisions.yaml
+  - S05_round2_review.yaml
+  - S06_finalize_pay.yaml
+  - S07_funding_setup.yaml
+  - S08_escrow_mprv.yaml
+  - S09_release.yaml
+  - S10_completion.yaml
+  - S11_monitoring.yaml
+  - S12_analytics.yaml
+  - S13_ai_only_credits.yaml
+  - S13_commercial.yaml
+  - S13_assignment_variants.yaml
+  - S14_cross_cutting.yaml
