@@ -214,6 +214,7 @@ class DemoWorldTest extends TestCase
 
     public function test_once_a_demo_ends_it_can_do_nothing_even_before_the_cleanup_runs(): void
     {
+        config(['commercial.enabled' => true]); // the request page after a demo ends is a commercial route (off by default, as in CI)
         [$owner, $org, $request] = $this->demo();
         $owner->forceFill(['password' => bcrypt('DemoPass2026')])->save();
         $token = $owner->createToken('main')->plainTextToken;
