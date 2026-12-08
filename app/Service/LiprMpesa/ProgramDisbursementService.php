@@ -82,13 +82,15 @@ class ProgramDisbursementService
                 $walletAccount,
                 $supplier->mpesa_paybill_number,
                 $supplier->mpesa_paybill_account,
-                $amountKes
+                $amountKes,
+                $milestoneId
             ),
 
             'mpesa_till' => $this->lipr->toTill(
                 $walletAccount,
                 $supplier->mpesa_till_number,
-                $amountKes
+                $amountKes,
+                $milestoneId
             ),
 
             'bank_transfer' => $this->lipr->toBankTransfer(

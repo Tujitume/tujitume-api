@@ -39,15 +39,15 @@ past a logged bug; each one is named in the spec (`…w` steps) and points to it
 
 | Id | Step | Finding | What the workaround does |
 |---|---|---|---|
-| W-01 | S2.9e – S2.9o | F-214 | the program wallet is funded through the organization wallet transfer, because a direct deposit never credits it. |
+| W-01 | — | F-214 | **Retired (F-214 fixed, 8 Dec 2026).** The direct deposit now credits (S2.9c); the flow still adds the rest (999,000) through the organization wallet, which is the main design path. |
 | W-02 | S5.1w | F-500 | coaches' acceptances are reopened (`ReviewSetup::reopenAcceptance`) and they accept again after the Round 2 applications arrive, because distribution only runs on accept. |
 | W-03 | NEG-13, NEG-20d | — | the program wallet balance is set low and restored (`ReviewSetup::setProgramWalletBalance`) to test "not enough funds"; there is no withdraw endpoint. |
 | W-04 | S7.3b2 | F-701 | the till supplier S2 is given an account reference, which the code requires. |
-| W-05 | S9.2w | F-900 | the paybill payout result is posted to `/lipr-callback/transfer-to-supplier` with the milestone id (the callback mobile and wallet payouts use). |
+| W-05 | — | F-900 | **Retired (F-900 fixed, 8 Dec 2026).** Paybill and till payouts now carry the milestone callback; S9.2w was removed. |
 | W-06 | S9.1w | F-903 | SQLite only: the escrow payment status is stored in the case MySQL would match. No effect on MySQL. |
 | W-07 | S6.2c, S10.3a | F-603 | coach C and applicant APP-001 set up their M-Pesa payout wallet with `POST /api/v1/lipr-onboard` before being paid. |
 | W-08 | S12.3 | F-1000 | the PO closes APP-001's monitoring so the application reaches "completed". |
-| W-09 | S3.6w, ISO-14dw | F-303, F-304, F-305, F-1407 | applications NEG-10d, NEG-10e, NEG-10g and ISO-14d should not have created are deleted again (`ProgramSetup::removeExtraApplications`); there is no withdraw API, and the program must keep the ten A.5 applicants. |
+| W-09 | S3.6w, ISO-14dw | F-303, F-304, F-305 | applications NEG-10d, NEG-10e and NEG-10g should not have created are deleted again (F-1407 is fixed: ISO-14d creates none) (`ProgramSetup::removeExtraApplications`); there is no withdraw API, and the program must keep the ten A.5 applicants. |
 
 ## Expected values
 

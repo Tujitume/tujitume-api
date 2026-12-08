@@ -161,7 +161,7 @@ steps:
     request:
       method: POST
       uri: /api/v1/organization-invitations/accept
-      json: { token: "{{ref:invite.po.token}}", password: "{{data:password}}", password_confirmation: "{{data:password}}" }
+      json: { token: "{{ref:invite.po.token}}", password: "{{data:password}}", password_confirmation: "{{data:password}}", accept_terms: true }
     expect:
       status: 200
       json:
@@ -172,13 +172,23 @@ steps:
     ui: "Frontend › Choose a password"
 
   - id: S1.10c
-    title: The program owner signs in (token)
-    actor: po
-    do: login
+    title: "The program owner signs in: until the first invoice is paid the account opens only its request (request-only key, no token)"
+    actor: guest
+    request:
+      method: POST
+      uri: /api/v1/login
+      json: { email: po@hff.test, password: "{{data:password}}", browserLoginCheck: true }
     expect:
-      out:
-        token: { not_empty: true }
-    ui: "Frontend /login"
+      status: 200
+      json:
+        code: request_only
+        auth: false
+        request_type: proposal
+        proposal_access_token: { not_empty: true }
+        token: { exists: false }
+    capture:
+      po.request_key: proposal_access_token
+    ui: "Frontend /login → /request/proposal"
 
   - id: S1.1d
     title: The program owner completes the private proposal request (lead moves to `scoping`, auto scope v1, no-price auto-reply)
@@ -186,7 +196,8 @@ steps:
     at: "D-8 10:10"
     request:
       method: POST
-      uri: /api/v1/commercial/org/requests/proposal
+      uri: /api/v1/public/commercial/expired-demo/requests/proposal
+      token: "{{ref:po.request_key}}"
       json: { answers: "{{data:commercial_payloads.proposal_answers}}", acknowledged: true }
     expect:
       status: 201
@@ -204,7 +215,8 @@ steps:
     actor: po
     request:
       method: POST
-      uri: /api/v1/commercial/org/requests/proposal
+      uri: /api/v1/public/commercial/expired-demo/requests/proposal
+      token: "{{ref:po.request_key}}"
       json: { answers: "{{data:commercial_payloads.proposal_answers}}" }
     expect:
       status: [409, 422]
@@ -453,14 +465,6 @@ steps:
       status: 403
       json: { errors.code: forbidden }
 
-  - id: PERM-C2
-    title: "PERM: a program owner's token does not open the staff API (401)"
-    actor: po
-    request: { method: GET, uri: /api/v1/commercial/admin/leads }
-    expect:
-      status: 401
-      body_not_contains: ["Harvest Forward Foundation"]
-
   - id: S1.6b
     title: admin2 approves the proposal (approval recorded, concession time-limited)
     actor: admin2
@@ -594,28 +598,11 @@ steps:
         data.first_invoice_minor: 370000
     ui: "Staff console › Contracts › contract"
 
-  - id: S1.10
-    title: The program owner's account has the organization and its workspace "hff"
-    finding: F-106
-    actor: po
-    at: "D-3 09:00"
-    do: assert
-    expect:
-      db:
-        - { table: workspaces, where: { organization_id: "{{ref:org.id}}" }, has: { slug: hff } }
-
-  - id: S1.10d
-    title: "(today) The workspace slug is made from the organization name: harvest-forward-foundation"
-    actor: po
-    do: assert
-    expect:
-      db:
-        - { table: workspaces, where: { organization_id: "{{ref:org.id}}" }, has: { slug: harvest-forward-foundation } }
-
   - id: S1.11
     title: admin1 launches the contract (active; first invoice USD 3,700 issued and emailed; 300 credits)
     finding: F-107
     actor: admin1
+    at: "D-3 09:00"
     request: { method: POST, uri: "/api/v1/commercial/admin/contracts/{{ref:contract.id}}/launch" }
     expect:
       status: 200
@@ -626,6 +613,7 @@ steps:
       mail:
         - { to: po@hff.test, subject: "from Tujitume" }
     capture:
+      invoice.first.pay_token: { mail: { to: po@hff.test, link: /invoice/ }, regex: '~/invoice/([A-Za-z0-9]+)~' }
       invoice.first.id: { db: { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: first }, column: id } }
     ui: "Staff console › Contracts › Launch"
 
@@ -639,14 +627,14 @@ steps:
         - { table: commercial_invoices, where: { id: "{{ref:invoice.first.id}}" }, has: { due_date: { starts_with: "{{D+4}}" } } }
 
   - id: S1.11b
-    title: The program owner sees the issued invoice (USD 3,700) in billing
-    actor: po
-    request: { method: GET, uri: /api/v1/commercial/org/invoices }
+    title: The program owner opens the emailed invoice link and sees the first invoice (USD 3,700); no sign-in is needed
+    actor: guest
+    request: { method: GET, uri: "/api/v1/public/commercial/invoices/{{ref:invoice.first.pay_token}}" }
     expect:
       status: 200
       body_contains: ["3,700.00"]
       body_not_contains: [cost_micros, loaded_cost, margin, markup, calculator_snapshot, policy_version]
-    ui: "Frontend › Billing › Invoices"
+    ui: "Frontend /invoice/… (emailed link)"
 
   - id: S1.11c
     title: admin1 records the bank payment of the first invoice (paid; the rest of the period's credits added)
@@ -662,6 +650,50 @@ steps:
       mail:
         - { to: po@hff.test, subject: "Payment received" }
     ui: "Staff console › Invoices › Record payment"
+
+  - id: S1.11d
+    title: The first invoice is paid, so the program owner signs in to the dashboard (token)
+    actor: po
+    do: login
+    expect:
+      out:
+        token: { not_empty: true }
+    ui: "Frontend /login"
+
+  - id: S1.11e
+    title: The program owner sees the first invoice (USD 3,700) in billing
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/org/invoices }
+    expect:
+      status: 200
+      body_contains: ["3,700.00"]
+      body_not_contains: [cost_micros, loaded_cost, margin, markup, calculator_snapshot, policy_version]
+    ui: "Frontend › Billing › Invoices"
+
+  - id: PERM-C2
+    title: "PERM: a program owner's token does not open the staff API (401)"
+    actor: po
+    request: { method: GET, uri: /api/v1/commercial/admin/leads }
+    expect:
+      status: 401
+      body_not_contains: ["Harvest Forward Foundation"]
+
+  - id: S1.10
+    title: The program owner's account has the organization and its workspace "hff"
+    finding: F-106
+    actor: po
+    do: assert
+    expect:
+      db:
+        - { table: workspaces, where: { organization_id: "{{ref:org.id}}" }, has: { slug: hff } }
+
+  - id: S1.10d
+    title: "(today) Once the first invoice is paid the workspace address is made from the organization name: harvest-forward-foundation"
+    actor: po
+    do: assert
+    expect:
+      db:
+        - { table: workspaces, where: { organization_id: "{{ref:org.id}}" }, has: { slug: harvest-forward-foundation } }
 
   - id: S1.12
     title: "The program owner's billing shows 300 credits available and nothing used"

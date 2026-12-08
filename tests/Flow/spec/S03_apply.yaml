@@ -22,6 +22,7 @@ steps:
         email: "{{data:accounts.[item.account].email}}"
         phone: "{{data:accounts.[item.account].phone}}"
         password: "{{data:password}}"
+        accept_terms: true
     expect:
       status: 201
       json:
@@ -48,7 +49,7 @@ steps:
     request:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
-      json: { contact_person_name: "Amina Wanjiru", contact_person_email: applicant01@flow.test, total_amount_requested: 950000 }
+      json: { contact_person_name: "Amina Wanjiru", contact_person_email: applicant01@flow.test, total_amount_requested: 950000, accept_application_terms: true }
     expect:
       status: 422
       json:
@@ -155,6 +156,7 @@ steps:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
       json:
+        accept_application_terms: true
         contact_person_name: "Joseph Otieno"
         contact_person_email: applicant02@flow.test
         total_amount_requested: 800000
@@ -171,7 +173,7 @@ steps:
     request:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
-      multipart: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, pitch_deck_file: "{{file:xss.txt}}" }
+      multipart: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, pitch_deck_file: "{{file:xss.txt}}", accept_application_terms: "1" }
     expect:
       status: 422
       json:
@@ -183,7 +185,7 @@ steps:
     request:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
-      multipart: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, pitch_deck_file: "{{file:fake-exe}}" }
+      multipart: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, pitch_deck_file: "{{file:fake-exe}}", accept_application_terms: "1" }
     expect:
       status: 422
       json:
@@ -195,7 +197,7 @@ steps:
     request:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
-      multipart: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, pitch_deck_file: "{{file:oversized}}" }
+      multipart: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, pitch_deck_file: "{{file:oversized}}", accept_application_terms: "1" }
     expect:
       status: 422
       json:
@@ -207,7 +209,7 @@ steps:
     request:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
-      json: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, business_id: 999999 }
+      json: { contact_person_name: "Joseph Otieno", contact_person_email: applicant02@flow.test, total_amount_requested: 800000, business_id: 999999, accept_application_terms: true }
     expect:
       status: 422
       json:
@@ -224,6 +226,7 @@ steps:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
       multipart:
+        accept_application_terms: "1"
         startup_name: "{{data:applicants.APP-001.business}}"
         contact_person_name: "Amina Wanjiru"
         contact_person_email: applicant01@flow.test
@@ -312,6 +315,7 @@ steps:
           method: POST
           uri: "/api/v1/programs/{{ref:program.id}}/applications"
           multipart:
+            accept_application_terms: "1"
             startup_name: "{{item.business}}"
             contact_person_name: "{{data:accounts.[item.account].first_name}} {{data:accounts.[item.account].last_name}}"
             contact_person_email: "{{data:accounts.[item.account].email}}"
@@ -352,6 +356,7 @@ steps:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
       json:
+        accept_application_terms: true
         contact_person_name: "Peter Odhiambo"
         contact_person_email: applicant04@flow.test
         total_amount_requested: 1000000
@@ -470,6 +475,7 @@ steps:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
       multipart:
+        accept_application_terms: "1"
         startup_name: "{{data:applicants.APP-002.business}}"
         contact_person_name: "Joseph Otieno"
         contact_person_email: applicant02@flow.test
@@ -505,6 +511,7 @@ steps:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
       multipart:
+        accept_application_terms: "1"
         startup_name: "OtherCorp Impact Ltd"
         contact_person_name: "Imani Kariuki"
         contact_person_email: po@othercorp.test
@@ -540,6 +547,7 @@ steps:
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
       no_auth: true
       multipart:
+        accept_application_terms: "1"
         startup_name: "FLOW | Guest Mining Co"
         contact_person_name: "Flow Guest"
         contact_person_email: guest.mining@flow.test

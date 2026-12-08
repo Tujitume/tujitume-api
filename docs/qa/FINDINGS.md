@@ -18,12 +18,12 @@ Categories: **BUG** (the code is wrong), **SECURITY** (a BUG with a security imp
 
 | Id | Severity | Level | Category | Title | Stage | Steps |
 |---|---|---|---|---|---|---|
-| F-001 | Critical | S1 blocker | SECURITY | Any signed-in user can hide or show any program | Program setup (S2) | ISO-2.5 (KNOWN), ISO-2.5a shows the effect, ISO-2.5w puts it back; also found by the TenantIsolationTest sweep. |
-| F-214 | Critical | S1 blocker | BUG | Paying into the program wallet directly never credits it | Program setup (S2) | S2.9 – S2.9c (KNOWN), S2.9d; the flow funds the program wallet through the organization wallet (S2.9e – S2.9o). |
-| F-900 | Critical | S1 blocker | BUG | Paybill and till payouts never release the milestone | Fund release (S9) | S9.2 (KNOWN), workaround S9.2w. |
-| F-1402 | Critical | S1 blocker | SECURITY | Any signed-in user can read every application of any round | Cross-cutting checks (S14, flow:verify) | TenantIsolationTest sweep; ISO-14a (KNOWN). |
-| F-1404 | Critical | S1 blocker | SECURITY | Supplier bank and M-Pesa details of any milestone are readable by anyone signed in | Cross-cutting checks (S14, flow:verify) | TenantIsolationTest sweep; ISO-14c (KNOWN). |
-| F-1407 | Critical | S1 blocker | SECURITY | Any signed-in user can add generated applications to any program, in production too | Cross-cutting checks (S14, flow:verify) | ISO-14d, PERM-14a (KNOWN); cleaned up by ISO-14dw (W-09). |
+| F-001 | Critical | S1 blocker | SECURITY | Any signed-in user can hide or show any program | Program setup (S2) | ISO-2.5 (now passes: 403), ISO-2.5a / ISO-2.5b (the PO still hides and shows it); also found by the TenantIsolationTest sweep. |
+| F-214 | Critical | S1 blocker | BUG | Paying into the program wallet directly never credits it | Program setup (S2) | S2.9 – S2.9d (now pass: credited once); the organization wallet then adds 999,000 (S2.9e – S2.9o) so the program still holds 1,000,000. |
+| F-900 | Critical | S1 blocker | BUG | Paybill and till payouts never release the milestone | Fund release (S9) | S9.2 (now passes; workaround S9.2w removed). |
+| F-1402 | Critical | S1 blocker | SECURITY | Any signed-in user can read every application of any round | Cross-cutting checks (S14, flow:verify) | TenantIsolationTest sweep; ISO-14a (now passes: 403). |
+| F-1404 | Critical | S1 blocker | SECURITY | Supplier bank and M-Pesa details of any milestone are readable by anyone signed in | Cross-cutting checks (S14, flow:verify) | TenantIsolationTest sweep; ISO-14c (now passes: 403), ISO-14c2 (the applicant: no payment details), ISO-14c3 (the PO: with them). |
+| F-1407 | Critical | S1 blocker | SECURITY | Any signed-in user can add generated applications to any program, in production too | Cross-cutting checks (S14, flow:verify) | ISO-14d, PERM-14a (now pass: 403); ISO-14dw (W-09) finds nothing to clean up. |
 | F-211 | High | S2 major | BUG | Assigning the same external reviewer twice gives a server error | Program setup (S2) | NEG-8d (KNOWN). |
 | F-212 | High | S2 major | BUG | A reviewer cannot decline an assignment (500), and the data is left half-changed | Program setup (S2) | S2.8c (KNOWN), S2.8c-a. |
 | F-302 | High | S2 major | SECURITY | An applicant's round history shows other applicants' answers and documents | Applicants apply (S3) | ISO-3.1 (KNOWN). |
@@ -108,9 +108,9 @@ Categories: **BUG** (the code is wrong), **SECURITY** (a BUG with a security imp
 
 ## Cross-check with the flow spec
 
-- Findings: 87; spec steps marked with a finding: 94.
+- Findings: 87; spec steps marked with a finding: 87.
 - Finding ids used in the spec but not written up: none.
-- Findings no spec step points to (seen by code reading or covered by a note): F-109, F-215, F-1001, F-1304, F-1400, F-1401, F-1405, F-1406.
+- Findings no spec step points to (seen by code reading or covered by a note): F-001, F-109, F-214, F-215, F-900, F-1001, F-1304, F-1400, F-1401, F-1402, F-1404, F-1405, F-1406, F-1407.
 
 ---
 
@@ -200,7 +200,8 @@ Categories: **BUG** (the code is wrong), **SECURITY** (a BUG with a security imp
 ## Program setup (S2)
 
 ### F-001 · Critical · SECURITY · Any signed-in user can hide or show any program
-- **Step:** ISO-2.5 (KNOWN), ISO-2.5a shows the effect, ISO-2.5w puts it back; also found by the TenantIsolationTest sweep.
+- **Step:** ISO-2.5 (now passes: 403), ISO-2.5a / ISO-2.5b (the PO still hides and shows it); also found by the TenantIsolationTest sweep.
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). `ProgramController::visibility` checks `ProgramAccess::owns` (owner and the organization's program team); a Viewer is still refused by the role check. Still a GET (the frontend does not call it); making it a POST is left for later. Test: `tests/Feature/Programs/CriticalFixesTest.php`.
 - **Steps to reproduce:** sign in as a user of another organization (OtherCorp); `GET /api/v1/programs/visibility/{id}` with HFF's program id.
 - **Expected:** 403; only the program's owner (or an editor of its organization) can change visibility.
 - **Actual:** 200 `Visibility Changed.`; the program is hidden from the public listing. The handler toggles `visible` with no ownership check, and it is a GET, so a link or image tag can trigger it (`app/Http/Controllers/Program/ProgramController.php:782-808`; `ProgramMiddleware` only checks roles inside the caller's own organization).
@@ -312,7 +313,8 @@ Categories: **BUG** (the code is wrong), **SECURITY** (a BUG with a security imp
 - **Suggested fix:** send it when Round 1 is published.
 
 ### F-214 · Critical · BUG · Paying into the program wallet directly never credits it
-- **Step:** S2.9 – S2.9c (KNOWN), S2.9d; the flow funds the program wallet through the organization wallet (S2.9e – S2.9o).
+- **Step:** S2.9 – S2.9d (now pass: credited once); the organization wallet then adds 999,000 (S2.9e – S2.9o) so the program still holds 1,000,000.
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). `deposit()` records the payment as pending for that wallet (purpose `program_wallet_deposit:{id}`); `deposit_status` accepts LIPR's `Successful` (any case), credits once under a lock, keeps a frozen or closed wallet's status, answers `{success, status: pending|completed|failed}`, refuses a reference made for something else (422) and is for the program owner only (as `deposit`). Test: `CriticalFixesTest.php`.
 - **Steps to reproduce:** `POST /api/v1/programs/wallets/{wallet}/deposit` (STK), let M-Pesa confirm, then `POST …/deposit-status {reference_id}`.
 - **Expected:** balance + amount, wallet `active`; failed payment → failed; duplicate callback idempotent.
 - **Actual:** the callback stores LIPR's `transactionStatus` (`Successful`), but `deposit_status` credits only `processed` (other values throw, giving a 500); on `processed` it sets `$wallet->staus` (typo), which fails on save and rolls back; `failed` is compared case-sensitively; the response wrapper drops `status`, so the client only sees `{"message":"Request completed."}` (`app/Http/Controllers/Program/ProgramWalletController.php:167-240`, line 211). The M-Pesa payment is taken and never credited.
@@ -575,7 +577,8 @@ Categories: **BUG** (the code is wrong), **SECURITY** (a BUG with a security imp
 ## Fund release (S9)
 
 ### F-900 · Critical · BUG · Paybill and till payouts never release the milestone
-- **Step:** S9.2 (KNOWN), workaround S9.2w.
+- **Step:** S9.2 (now passes; workaround S9.2w removed).
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). `LiprPaymentService::toPaybill/toTill` take the milestone id; milestone payouts (`ProgramDisbursementService`) send it with the `/lipr-callback/transfer-to-supplier` result URL, as mobile and wallet payouts do. Withdrawals keep the generic callback. Test: `CriticalFixesTest.php`.
 - **Expected:** when LIPR confirms the payout to S1's paybill, M1 is `released`, its disbursement `completed`.
 - **Actual:** paybill/till payouts are started without the milestone callback and without `metadata.listingId`; LIPR's answer goes to the generic `/lipr-callback`, which does not touch the milestone. M1 stays `processing` / `disbursing` and the disbursement stays `processing` for ever. Mobile and wallet payouts use `/lipr-callback/transfer-to-supplier` (`routes/api.php:30`) and work.
 - **Workaround in the flow:** S9.2w posts the same result to `/lipr-callback/transfer-to-supplier` with the listingId (see DECISIONS.md).
@@ -758,7 +761,8 @@ Categories: **BUG** (the code is wrong), **SECURITY** (a BUG with a security imp
 - **Suggested fix:** save the reference id in the callback's update (and the first leg's reference when it is sent).
 
 ### F-1402 · Critical · SECURITY · Any signed-in user can read every application of any round
-- **Step:** TenantIsolationTest sweep; ISO-14a (KNOWN).
+- **Step:** TenantIsolationTest sweep; ISO-14a (now passes: 403).
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). the three lists check `ProgramAccess::owns` (standard 403 otherwise). Test: `CriticalFixesTest.php`.
 - **Steps to reproduce:** sign in as `po@othercorp.test` (another organization) and call
   `GET /api/v1/programs/rounds/{HFF round 2}/applications/active` (also `/advanced`, `/not_selected`).
 - **Expected:** 403 (only the program's own team).
@@ -770,7 +774,8 @@ Categories: **BUG** (the code is wrong), **SECURITY** (a BUG with a security imp
   routes.
 
 ### F-1404 · Critical · SECURITY · Supplier bank and M-Pesa details of any milestone are readable by anyone signed in
-- **Step:** TenantIsolationTest sweep; ISO-14c (KNOWN).
+- **Step:** TenantIsolationTest sweep; ISO-14c (now passes: 403), ISO-14c2 (the applicant: no payment details), ISO-14c3 (the PO: with them).
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). `ProgramSupplierController::index` calls `authorizeMilestone` (the application's people) and hides the paybill, till, M-Pesa, wallet and bank fields from everyone but the program team. Test: `CriticalFixesTest.php`.
 - **Steps to reproduce:** as `po@othercorp.test`, `GET /api/v1/programs/milestones/{HFF milestone}/suppliers`.
 - **Expected:** 403 (only the program team and the applicant).
 - **Actual:** 200 with the milestone's suppliers and their full directory record: legal name, contact, phone, email,
@@ -804,7 +809,8 @@ Categories: **BUG** (the code is wrong), **SECURITY** (a BUG with a security imp
 - **Suggested fix:** let `ValidationException` and `ModelNotFoundException` pass through (`catch` them first and rethrow).
 
 ### F-1407 · Critical · SECURITY · Any signed-in user can add generated applications to any program, in production too
-- **Step:** ISO-14d, PERM-14a (KNOWN); cleaned up by ISO-14dw (W-09).
+- **Step:** ISO-14d, PERM-14a (now pass: 403); ISO-14dw (W-09) finds nothing to clean up.
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). the generator works only while Test Mode is on (Admin › Test Mode, and `TEST_MODE_ALLOWED` on the server) and only for the program's own team; it applies through the real apply path with accounts of the tester's own mailbox (plus addressing), never real applicants' accounts, and stores files on S3 like real uploads. Test: `tests/Feature/Programs/TestDataGeneratorTest.php`.
 - **Steps to reproduce:** as `po@othercorp.test`, `POST /api/v1/programs/test-data/generate-applications`
   `{round_id: <HFF round 1>, num_applications: 1}`.
 - **Expected:** 403, and the endpoint absent from production.

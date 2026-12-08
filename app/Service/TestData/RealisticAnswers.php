@@ -56,6 +56,9 @@ class RealisticAnswers
         ],
     ];
 
+    /** Test Mode retries a refused application with only good answers (no weak ones on purpose) */
+    public bool $alwaysGood = false;
+
     public function __construct(private int $index = 0)
     {
     }
@@ -67,7 +70,7 @@ class RealisticAnswers
         $text = (string) $q->question_text;
         $kind = ScoreGuard::kind($text);
         $slug = Str::slug($businessName) ?: 'business';
-        $good = mt_rand(1, 100) <= 85; // most answers are fine
+        $good = $this->alwaysGood || mt_rand(1, 100) <= 85; // most answers are fine
 
         // What the question is about, from its words, beats its type: an "Email" question can be a short-answer type
         if ($type === 'email' || $kind === 'email') return $this->plain($this->email($text, $slug, $personName, $good));

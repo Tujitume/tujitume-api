@@ -27,6 +27,13 @@ final class RouteMatrix
         'GET api/v1/public/commercial/intake-config' => 'public request-a-proposal form settings',
         'GET api/v1/public/commercial/proposals/{token}' => 'proposal shared by a 32+ character token',
         'POST api/v1/public/commercial/proposals/{token}/accept' => 'proposal acceptance by share token, throttled',
+        'GET api/v1/public/commercial/invoices/{token}' => 'emailed invoice link: 48-character pay token (shorter is 404), issued / overdue / paid invoices only, throttled',
+        'POST api/v1/public/commercial/invoices/{token}/mpesa' => 'pay the emailed invoice with M-Pesa: pay token, one pending STK per invoice per 2 minutes, throttled 6/min',
+        'POST api/v1/public/commercial/invoices/{token}/account' => 'account link after the first invoice is paid: pay token, paid first invoice only (else 409), throttled',
+        'GET api/v1/public/commercial/expired-demo/requests/{type}' => 'request form for a request-only or ended-demo account: needs its encrypted, expiring request key (else 401), throttled',
+        'PUT api/v1/public/commercial/expired-demo/requests/{type}/draft' => 'request draft: same encrypted, expiring request key (else 401), throttled',
+        'DELETE api/v1/public/commercial/expired-demo/requests/{type}/draft' => 'request draft cleared: same encrypted, expiring request key (else 401), throttled',
+        'POST api/v1/public/commercial/expired-demo/requests/{type}' => 'request sent: same encrypted, expiring request key (else 401), throttled',
         'GET api/v1/public/programs/{publicId}' => 'public program preview by public id',
         'GET program-preview/{publicId}' => 'public program preview page (link previews)',
     ];

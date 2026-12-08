@@ -45,6 +45,12 @@
 								</a>
 							</li>
 
+							<li class="{{ Request::is('admin/test-mode*') ? 'active' : '' }}">
+								<a href="{{ route('admin.test_mode.index') }}"><i class="fe fe-check-verified"></i> <span>Test Mode</span>
+									@if(\App\Service\TestMode\TestMode::enabled())<span class="badge badge-pill badge-warning ml-1" title="Test Mode is on">ON</span>@endif
+								</a>
+							</li>
+
 							<li  class="{{ Request::is('admin/listings-active') ? 'active' : '' }}">
 								<a href="{{ url('admin/listings-active') }}"><i style="font-size: 18px;" class="fa fa-list fa-1x"></i> <span>Active Businesses</span></a>
 							</li>

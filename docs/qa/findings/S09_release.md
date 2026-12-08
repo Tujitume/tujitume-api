@@ -1,7 +1,8 @@
 ## Fund release (S9)
 
 ### F-900 · Critical · BUG · Paybill and till payouts never release the milestone
-- **Step:** S9.2 (KNOWN), workaround S9.2w.
+- **Step:** S9.2 (now passes; workaround S9.2w removed).
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). `LiprPaymentService::toPaybill/toTill` take the milestone id; milestone payouts (`ProgramDisbursementService`) send it with the `/lipr-callback/transfer-to-supplier` result URL, as mobile and wallet payouts do. Withdrawals keep the generic callback. Test: `CriticalFixesTest.php`.
 - **Expected:** when LIPR confirms the payout to S1's paybill, M1 is `released`, its disbursement `completed`.
 - **Actual:** paybill/till payouts are started without the milestone callback and without `metadata.listingId`; LIPR's answer goes to the generic `/lipr-callback`, which does not touch the milestone. M1 stays `processing` / `disbursing` and the disbursement stays `processing` for ever. Mobile and wallet payouts use `/lipr-callback/transfer-to-supplier` (`routes/api.php:30`) and work.
 - **Workaround in the flow:** S9.2w posts the same result to `/lipr-callback/transfer-to-supplier` with the listingId (see DECISIONS.md).

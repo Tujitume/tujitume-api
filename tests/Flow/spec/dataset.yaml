@@ -412,4 +412,4 @@ program_payloads:
     - { key: rev_a, body: { order_type: round_review, reviewer_type: internal, max_apps_assigned: 3, expertise_tags: [agriculture, finance], reviewer_fee: 100, fee_currency: usd, reviewer_payment_basis: flat_round_fee, minimum_apps_to_get_paid: 1 } }
     - { key: rev_b, body: { order_type: round_review, reviewer_type: internal, max_apps_assigned: 3, expertise_tags: [agritech, operations], reviewer_fee: 100, fee_currency: usd, reviewer_payment_basis: flat_round_fee, minimum_apps_to_get_paid: 1 } }
     - { key: rev_c, body: { order_type: round_review, reviewer_type: external, max_apps_assigned: 2, expertise_tags: [aquaculture, impact], reviewer_fee: 100, fee_currency: usd, reviewer_payment_basis: flat_round_fee, minimum_apps_to_get_paid: 1 } }
-  wallet: { org_deposit: 1000000, transfer: 1000000, failed_deposit: 2500, direct_deposit: 1000 }
+  wallet: { org_deposit: 1000000, transfer: 999000, failed_deposit: 2500, direct_deposit: 1000 }

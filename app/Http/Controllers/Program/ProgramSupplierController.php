@@ -9,6 +9,7 @@ use App\Models\Programs\MilestoneBudgetItem;
 use App\Models\Programs\MilestoneSupplier;
 use App\Models\Programs\SupplierDirectory;
 use App\Service\Misc\ErrorLogService;
+use App\Service\Program\ProgramAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -16,16 +17,34 @@ use Illuminate\Validation\ValidationException;
 
 class ProgramSupplierController extends Controller
 {
+    /** Where a supplier is paid: shown to the program team only. */
+    private const PAYMENT_FIELDS = [
+        'lipr_wallet', 'lipr_mobile_number', 'mpesa_paybill_number', 'mpesa_paybill_account', 'mpesa_till_number',
+        'mpesa_account_reference', 'bank_name', 'bank_account_number', 'bank_branch', 'bank_swift_code',
+    ];
+
     /**
      * Display a listing of the resource.
      */
     public function index(ProgramMilestone $milestone)
     {
-        $userId = auth()->id();
+        // F-1404: only the milestone's own people (it used to be anyone signed in), and the suppliers' payment
+        // details only for the program team that pays them
+        $access = new ProgramAccess();
+        $access->authorizeMilestone(auth()->user(), $milestone);
+        $program = $milestone->application?->program;
+        $team = $program && $access->ownsProgram(auth()->user(), $program);
 
         try {
             $suppliers = MilestoneSupplier::with('supplierDirectory')
             ->where('milestone_id', $milestone->id)->get();
+
+            if (! $team) {
+                $suppliers->each(function (MilestoneSupplier $link) {
+                    $link->makeHidden(self::PAYMENT_FIELDS);
+                    $link->supplierDirectory?->makeHidden(self::PAYMENT_FIELDS);
+                });
+            }
 
             return response()->json(['suppliers' => $suppliers], 200);
 

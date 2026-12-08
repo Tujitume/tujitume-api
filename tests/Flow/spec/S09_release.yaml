@@ -116,39 +116,28 @@ steps:
       json:
         status: disbursing
 
+  # F-900 (fixed): paybill and till payouts are started with the milestone callback and the milestone id, as the mobile
+  # and wallet payouts are, so LIPR's own confirmation releases the milestone (it used to need workaround W-05).
   - id: S9.2
-    title: "LIPR confirms the paybill payout: M1 released, disbursement completed"
-    finding: F-900
+    title: "LIPR confirms the paybill payout: M1 released (milestone completed), disbursement completed; the applicant and the team are told"
     do: lipr.callback
     reference: "{{ref:release.M1.ref}}"
     outcome: success
     expect:
-      db:
-        - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { fund_release_status: released, fund_released: 1 } }
-
-  - id: S9.2w-1
-    title: "Workaround (F-900): the payout result is sent to the milestone callback the mobile and wallet payouts use"
-    do: php
-    call: Tests\Flow\Hooks\Payments::signedCallback
-    args: { path: /lipr-callback/transfer-to-supplier }
-    capture:
-      cb.supplier.uri: { out: uri }
-
-  - id: S9.2w
-    title: "M1 released: milestone completed, disbursement completed; the applicant and the team are told"
-    actor: guest
-    request:
-      method: POST
-      uri: "{{ref:cb.supplier.uri}}"
-      json: { requestId: "flow-m1", metadata: { listingId: "{{ref:ms.APP-001.M1.id}}" }, transaction: { reference: "{{ref:release.M1.ref}}", id: FLOWM1TX, transactionStatus: Successful, amount: 380000 } }
-    expect:
-      status: 200
       db:
         - { table: program_milestones, where: { id: "{{ref:ms.APP-001.M1.id}}" }, has: { fund_release_status: released, fund_released: 1, status: completed } }
         - { table: disbursements, where: { id: "{{ref:disb.M1.id}}" }, has: { status: completed, disbursed_at: { exists: true } } }
       mail:
         - { to: applicant01@flow.test }
         - { to: po@hff.test }
+
+  - id: S9.2s
+    title: "Set-up: the signed milestone callback URI (the till failure and the duplicate confirmation below are posted to it)"
+    do: php
+    call: Tests\Flow\Hooks\Payments::signedCallback
+    args: { path: /lipr-callback/transfer-to-supplier }
+    capture:
+      cb.supplier.uri: { out: uri }
 
   - id: S9.2b
     title: "The program wallet shows the release: reserved down and disbursed up by 380,000"

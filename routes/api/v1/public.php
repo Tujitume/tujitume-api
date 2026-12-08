@@ -35,6 +35,8 @@ use App\Http\Controllers\Service\ServiceMilestoneController;
 // program supplier confirm
 Route::get('program/disbursements/{disbursement}/supplier-confirm', [ProgramDisbursementController::class, 'supplierConfirm']);
 
+// Test Mode (Admin › Test Mode): on or off, so the app shows its bar and fills forms
+Route::get('/test-mode', [\App\Http\Controllers\TestMode\TestModeController::class, 'status'])->middleware('throttle:public');
 // How a browser opens the real-time connection (public values only), so the frontend needs no .env for it
 Route::get('/config/realtime', [RealtimeConfigController::class, 'show']);
 Route::get('/locations/{query}', [SearchController::class, 'locations']);

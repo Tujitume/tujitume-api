@@ -24,11 +24,6 @@ final class TenantSweep
 
     /** Holes and crashes already logged in docs/qa/findings/S14_cross_cutting.md. Remove a line once its finding is fixed. */
     public const KNOWN = [
-        'GET api/v1/programs/rounds/{round}/applications/active' => 'F-1402',
-        'GET api/v1/programs/rounds/{round}/applications/advanced' => 'F-1402',
-        'GET api/v1/programs/rounds/{round}/applications/not_selected' => 'F-1402',
-        'GET api/v1/programs/visibility/{program_id}' => 'F-001',
-        'GET api/v1/programs/milestones/{milestone}/suppliers' => 'F-1404',
         // empty methods that answer 200 and do nothing, or methods that do not exist / bind the wrong parameter (500)
         'GET api/v1/programs/milestones/{milestone}/disbursements' => 'F-1405',
         'POST api/v1/programs/milestones/{milestone}/disbursements' => 'F-1405',

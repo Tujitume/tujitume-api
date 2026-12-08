@@ -35,8 +35,7 @@ steps:
 
   # ── Tenant holes found by the route sweep (TenantIsolationTest) ────────────────────────────────────────────────────
   - id: ISO-14a
-    title: "ISO: OtherCorp cannot list the applications of HFF's Round 2 (active / not selected)"
-    finding: F-1402
+    title: "ISO: OtherCorp cannot list the applications of HFF's Round 2 (active / not selected / advanced; F-1402, fixed)"
     each: [active, not_selected, advanced]
     actor: po_other
     request: { method: GET, uri: "/api/v1/programs/rounds/{{ref:round.R2.id}}/applications/{{item.value}}" }
@@ -45,17 +44,32 @@ steps:
       body_not_contains: [applicant01@flow.test, applicant08@flow.test, "GreenLeaf"]
 
   - id: ISO-14c
-    title: "ISO: OtherCorp cannot read the suppliers (and their bank / M-Pesa details) of an HFF milestone"
-    finding: F-1404
+    title: "ISO: OtherCorp cannot read the suppliers (and their bank / M-Pesa details) of an HFF milestone (F-1404, fixed)"
     actor: po_other
     request: { method: GET, uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/suppliers" }
     expect:
       status: 403
       body_not_contains: [mpesa_paybill_number, bank_account_number, "400200"]
 
+  - id: ISO-14c2
+    title: "The applicant sees M1's suppliers, without where they are paid"
+    actor: applicant01
+    request: { method: GET, uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/suppliers" }
+    expect:
+      status: 200
+      body_contains: [legal_name]
+      body_not_contains: [mpesa_paybill_number, bank_account_number, "400200"]
+
+  - id: ISO-14c3
+    title: "The PO sees M1's suppliers with their payment details"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/milestones/{{ref:ms.APP-001.M1.id}}/suppliers" }
+    expect:
+      status: 200
+      body_contains: [mpesa_paybill_number, "400200"]
+
   - id: ISO-14d
-    title: "ISO: OtherCorp cannot generate applications into HFF's program"
-    finding: F-1407
+    title: "ISO: OtherCorp cannot generate applications into HFF's program (F-1407, fixed: Test Mode only, the program's own team only)"
     actor: po_other
     request:
       method: POST
@@ -77,7 +91,6 @@ steps:
 
   - id: PERM-14a
     title: "PERM: an applicant cannot generate applications either"
-    finding: F-1407
     actor: applicant02
     request:
       method: POST

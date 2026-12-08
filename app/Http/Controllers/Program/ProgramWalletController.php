@@ -6,11 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\Finance\LiprPayment;
 use App\Models\Programs\ProgramWallet;
 use App\Service\Balance\BalanceService;
+use App\Service\Balance\CurrencyConverter;
 use App\Service\LiprMpesa\LiprAuthService;
 use App\Service\Misc\ErrorLogService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
 class ProgramWalletController extends Controller
@@ -151,6 +153,8 @@ class ProgramWalletController extends Controller
             if( $response && $response['success'] == false ){
                 return response()->json(['message' => $response['errors'] ], $response['status_code']);
             }
+            // F-214: tie the payment to this wallet so its status check can credit it (and only it)
+            $this->recordDepositIntent($response, $wallet, (float) $amount, (int) $user->id);
             return response()->json(['data' => $response ?? 'Api Error.'], 200);
 
         }
@@ -164,71 +168,88 @@ class ProgramWalletController extends Controller
     }
 
 
+    /**
+     * POST programs/wallets/{wallet}/deposit-status {reference_id}: once M-Pesa confirms a deposit started for this
+     * wallet, the money is added (once). Answers {success, status: pending|completed|failed}.
+     *
+     * F-214: it used to credit only a status LIPR never sends ('processed'; the callback stores 'Successful'), then
+     * failed on a misspelt column, compared 'failed' case-sensitively and lost `status` in the response wrapper, so a
+     * paid deposit was never credited. Any reference could also be credited to any wallet.
+     */
     public function deposit_status(Request $request, ProgramWallet $wallet)
     {
-        if (!Auth::check()) {
+        $user = Auth::user();
+        if (! $user) {
             return response()->json(['message' => 'Unauthorized!'], 401);
         }
-        $user = Auth::user();
-        $amountUsd = null;
+        // The same person who may start the deposit (deposit())
+        if ((int) $wallet->program?->user_id !== (int) $user->id) {
+            return response()->json(['message' => 'Unauthorized.'], 403);
+        }
 
         try {
-            $request->validate([
-                'reference_id' => 'required',
-                //'payment_reference' => 'nullable'|'in:lipr,stripe',
-            ]);
+            $data = $request->validate(['reference_id' => 'required|string|max:255']);
 
-            $payment = LiprPayment::where('reference_id', $request->reference_id)
-                ->lockForUpdate()->first();
-
-            if (!$payment) {
-                return response()->json([ 'status' => 'pending', 'updated_at' => now() ],200);
-            }
-
-            if ($payment->status === "failed") {
-                return response()->json([
-                    'status' => 'failed', 'updated_at' => now(),
-                    'message' =>  'Customer rejected payment or did not pay',
-                ],200);
-            }
-
-            DB::transaction(function () use ($request, $user, &$amountUsd, &$payment, $wallet)
-            {
-
-                if ($payment->status === 'completed') {
-                    throw new \Exception('Payment already completed.', 409);
+            $result = DB::transaction(function () use ($data, $user, $wallet) {
+                $payment = LiprPayment::where('reference_id', $data['reference_id'])->lockForUpdate()->first();
+                if (! $payment) {
+                    return ['status' => 'pending'];
+                }
+                if ($payment->purpose !== self::depositPurpose($wallet)) {
+                    return ['status' => 'not_found'];
                 }
 
-                if ($payment->status !== 'processed') {
-                    throw new \Exception('Payment not ready for crediting.', 422);
+                $status = strtolower((string) $payment->status);
+                if (in_array($status, ['failed', 'cancelled', 'canceled', 'rejected', 'declined'], true)) {
+                    return ['status' => 'failed'];
                 }
-                $amountKes = $payment->amount;
-                $amountUsd = $payment->amount_usd;
+                if ($status === 'completed') {
+                    return ['status' => 'completed'];
+                }
+                if (! in_array($status, ['successful', 'success', 'processed'], true)) {
+                    return ['status' => 'pending'];
+                }
 
-                //D B Update $
-                $wallet->total_deposited += $amountKes;
-                $wallet->balance += $amountKes;
-                $wallet->staus = 'active';
-                $wallet->save();
+                $locked = ProgramWallet::whereKey($wallet->id)->lockForUpdate()->first();
+                $amountKes = (float) $payment->amount;
+                $locked->total_deposited += $amountKes;
+                $locked->balance += $amountKes;
+                // A new wallet becomes usable; a frozen (under audit) or closed one keeps its status
+                if ($locked->status === 'inactive') {
+                    $locked->status = 'active';
+                }
+                $locked->save();
 
-                $payment->update([ 'status' => 'completed' ]);
+                $payment->update(['status' => 'completed']);
+                $this->transaction->create($user->id, 'deposit', 'lipr', $amountKes, $data['reference_id']);
 
-                //Transaction
-                $this->transaction->create(
-                    $user->id,'deposit','lipr', $amountKes, $request->reference_id
-                );
+                return ['status' => 'completed', 'credited' => true, 'amount_usd' => $payment->amount_usd];
             });
 
-            //NotificationService
-            $this->programNotification->send('wallet.deposited', [$wallet->program->user], [
-                'amount' => $amountUsd, 'program_title' => $wallet->program->program_title,
-                'new_balance' => $wallet->balance, 'program_id' => $wallet->program_id,
-            ]);
+            if ($result['status'] === 'not_found') {
+                return response()->json(['success' => false, 'message' => 'This payment is not a deposit to this program wallet.'], 422);
+            }
 
+            $wallet->refresh();
+            if (! empty($result['credited'])) {
+                $this->programNotification->send('wallet.deposited', [$wallet->program->user], [
+                    'amount' => $result['amount_usd'], 'program_title' => $wallet->program->program_title,
+                    'new_balance' => $wallet->balance, 'program_id' => $wallet->program_id,
+                ]);
+            }
+
+            // `success` keeps `status` through the program routes' response wrapper (the page polls for it)
             return response()->json([
-                'status' => 'processed',
+                'success' => true,
+                'status' => $result['status'],
+                'message' => match ($result['status']) {
+                    'completed' => 'The deposit is in the program wallet.',
+                    'failed' => 'Customer rejected payment or did not pay',
+                    default => 'Waiting for M-Pesa to confirm the payment.',
+                },
+                'data' => ['balance' => (float) $wallet->balance, 'status' => $wallet->status],
                 'updated_at' => now(),
-            ],200);
+            ], 200);
         }
         catch (ValidationException $ve) {
             return response()->json(['message' => $ve->getMessage()], 422);
@@ -236,6 +257,45 @@ class ProgramWalletController extends Controller
         catch (\Exception $e) {
             ErrorLogService::report($e, ['input' => request()->except(['password', 'token']),]);
             return response()->json(['message' => 'Something went wrong, please try again later.'], 500);
+        }
+    }
+
+    /** The LIPR payment purpose that ties a deposit to one program wallet. */
+    private static function depositPurpose(ProgramWallet $wallet): string
+    {
+        return 'program_wallet_deposit:'.$wallet->id;
+    }
+
+    /**
+     * Records the deposit as pending for this wallet when LIPR accepts it, so only this wallet's status check can
+     * credit it. The callback later fills in LIPR's result and keeps the purpose (MpesaCallbackController).
+     */
+    private function recordDepositIntent($response, ProgramWallet $wallet, float $amountKes, int $userId): void
+    {
+        $reference = is_array($response) ? ($response['data'][0]['reference'] ?? $response['data']['reference'] ?? null) : null;
+        if (! is_scalar($reference) || (string) $reference === '') {
+            return;
+        }
+
+        try {
+            $payment = LiprPayment::firstOrNew(['reference_id' => (string) $reference]);
+            // A row another flow wrote for this reference stays that flow's
+            if ($payment->exists && ! in_array((string) $payment->purpose, ['', 'transfer'], true)) {
+                return;
+            }
+            $payment->user_id = $payment->user_id ?: $userId;
+            $payment->purpose = self::depositPurpose($wallet);
+            if (! $payment->exists) {
+                $kesToUsd = (float) app(CurrencyConverter::class)->KesToUsd();
+                $payment->status = 'pending';
+                // LIPR's transaction id arrives with the callback (the column is unique)
+                $payment->transaction_id = 'PENDING-'.$reference;
+                $payment->amount = $amountKes;
+                $payment->amount_usd = round($amountKes * $kesToUsd, 2);
+            }
+            $payment->save();
+        } catch (\Throwable $e) {
+            Log::warning('Could not record the program wallet deposit: '.$e->getMessage());
         }
     }
 

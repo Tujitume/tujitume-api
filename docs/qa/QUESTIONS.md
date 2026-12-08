@@ -17,7 +17,7 @@ also findings (docs/qa/FINDINGS.md).
 | Q-UNCONTRACTED | Organizations without a contract | AI is allowed and metered in shadow (event recorded with no contract, 0 credits) (NEG-3, S14). | allowed + shadow metering | no |
 | Q-AIR1 | Does AI run on Round 1? | only if Round 1's review method is AI; the dataset keeps Round 1 manual. | no AI on Round 1 | no |
 | Q-PROGDONE | What marks a program `completed`? | nothing sets it; applications become `completed` after monitoring (F-1000, F-1001). | N/A step S10.4 | yes: F-1001 |
-| Q-E2E-TOOL | Existing end-to-end tool, or add Playwright? | the frontend has none (no Playwright, Cypress or `data-testid`). | Playwright skeleton in `tujitume-frontend/e2e/`, not installed | yes: approve installing Playwright and adding `data-testid` |
+| Q-E2E-TOOL | Existing end-to-end tool, or add Playwright? | the frontend has none (no Playwright or Cypress; no `data-testid`, but the screens carry `data-qa` attributes tests can use). | Playwright skeleton in `tujitume-frontend/e2e/`, not installed | yes: approve installing Playwright |
 | Q-SNAPSHOT | mysqldump available, database size acceptable? | SQLite file snapshots are used (D-01); MySQL snapshots use mysqldump when configured. | SQLite | no |
 | Q-STAGING | Is there a safe shared environment? | not used. | local only (D-02) | no |
 | Q-FRONTEND-LOC | Frontend location | `d:\Projects\Tujitume Split\tujitume-frontend` (React 19, Vite); API address in `src/config/env.js`; token in `localStorage.ACCESS_TOKEN` (URL-encoded). | — | no |

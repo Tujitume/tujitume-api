@@ -87,14 +87,16 @@ snapshot restore 0.2 s (0.9 s including the command start). Pest flow suite (`ph
 
 ## 6. Frontend
 
-The frontend (`tujitume-frontend`, React 19 + Vite) has no end-to-end tool and no `data-testid` attributes. The
-approach, agreed before adding any dependency:
+The frontend (`tujitume-frontend`, React 19 + Vite) has no end-to-end tool. It has no `data-testid` attributes, but its
+screens already carry `data-qa` attributes (about 3,400), and form fields add `data-qa-state` and `data-qa-valid`, so
+tests can select them without product changes (Playwright: `testIdAttribute: 'data-qa'`). The approach, agreed before
+adding any dependency:
 
 1. Manual checklist per stage (`docs/qa/UI_MANUAL_CHECKLIST.md`), starting from the stage snapshot.
 2. A Playwright skeleton in `tujitume-frontend/e2e/` (not installed): signs in through the API, stores the token where
    the app keeps it (`localStorage.ACCESS_TOKEN`, URL-encoded), starts each spec from a snapshot, fails on console
-   errors and unexpected 4xx/5xx. Installing Playwright and adding `data-testid` attributes are product changes and
-   need the team's approval.
+   errors and unexpected 4xx/5xx. Installing Playwright is a dependency change and needs the team's approval; the
+   `data-qa` attributes are already there.
 
 ## 7. Daily use
 

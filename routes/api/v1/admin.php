@@ -96,6 +96,13 @@ Route::prefix('admin')->group(function () { //->name('admin.')
             Route::post('/amari/users/{user}/limit', 'saveUserLimit')->whereNumber('user')->name('admin.amari.user.limit');
         });
 
+        // Test Mode: switch, default mailbox of generated applicants, AI review cost by application size
+        Route::controller(\App\Http\Controllers\Admin\TestModeAdminController::class)->group(function () {
+            Route::get('/test-mode', 'index')->name('admin.test_mode.index');
+            Route::post('/test-mode/switch', 'switch')->name('admin.test_mode.switch');
+            Route::post('/test-mode/settings', 'saveSettings')->name('admin.test_mode.settings');
+        });
+
         // Error logs
         Route::get('/error-logs', [AdminController::class, 'errorLogs'])->name('error_logs');
 

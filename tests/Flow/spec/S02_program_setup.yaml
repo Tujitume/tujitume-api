@@ -11,31 +11,65 @@ summary: >
 steps:
   # ── Accounts: a second organization for the isolation checks, then the PO's team ────────────────────────────────────
   - id: S2.0o
-    title: A second organization (OtherCorp) asks for a proposal on the website, so the isolation checks have another tenant
-    actor: guest
+    title: "A second organization (OtherCorp) for the isolation checks: staff send it a one-time sign-up link (a request account has no dashboard until its first invoice is paid)"
+    actor: admin1
     at: "D+0 09:00"
     request:
       method: POST
-      uri: /api/v1/contact/request-demo
-      ip: 10.9.2.1
-      json: { name: "Imani Kariuki", org: "OtherCorp Impact Ltd", email: po@othercorp.test, request_type: proposal, timezone: Africa/Nairobi }
+      uri: /admin/demo-requests/invites
+      form: { email: po@othercorp.test, name: "Imani Kariuki" }
+      accept: text/html
     expect:
-      status: 201
-      json: { link_sent: true }
+      status: 302
+      mail:
+        - { to: po@othercorp.test }
     capture:
-      invite.po_other.token: { mail: { to: po@othercorp.test, link: organization-invitations }, regex: '~token=([A-Za-z0-9]+)~' }
-      org.other.id: { db: { table: organizations, where: { name: "OtherCorp Impact Ltd" }, column: id } }
-    ui: "Website › Request a proposal"
+      invite.po_other.token: { mail: { to: po@othercorp.test, link: auth/create/program }, regex: "~invite=([A-Za-z0-9]+)~" }
+      industry.other.id: { db: { table: program_industries, where: { name: "Development Programs" }, column: id } }
+    ui: "Staff console › Demo requests › Invite by email"
 
   - id: S2.0o2
-    title: The OtherCorp owner sets a password
+    title: The OtherCorp owner creates the organization account from the link (no plan or contract yet)
     actor: guest
     request:
       method: POST
-      uri: /api/v1/organization-invitations/accept
-      json: { token: "{{ref:invite.po_other.token}}", password: "{{data:password}}", password_confirmation: "{{data:password}}" }
+      uri: /api/v1/register
+      json:
+        user_type_id: 4
+        invite_token: "{{ref:invite.po_other.token}}"
+        first_name: "{{data:accounts.po_other.first_name}}"
+        last_name: "{{data:accounts.po_other.last_name}}"
+        email: po@othercorp.test
+        password: "{{data:password}}"
+        org_name: "OtherCorp Impact Ltd"
+        org_display_name: OtherCorp
+        org_legal_name: "OtherCorp Impact Ltd"
+        organization_type: ngo
+        year_established: 2018
+        org_email: info@othercorp.test
+        org_phone: "+254700200100"
+        org_website: "https://othercorp.test"
+        description: "Supports women-led dairy cooperatives in Central Kenya."
+        program_industry_id: "{{ref:industry.other.id}}"
+        focus_sectors: [Dairy]
+        operating_countries: [KE]
+        target_regions: [Central]
+        country: KE
+        region: Central
+        city: Nyeri
+        financial_year_start_month: 1
+        workspace_slug: othercorp
+        accept_terms: true
     expect:
-      status: 200
+      status: 201
+      json:
+        token: { not_empty: true }
+      db:
+        - { table: organizations, where: { name: "OtherCorp Impact Ltd" }, count: 1 }
+        - { table: workspaces, where: { slug: othercorp }, count: 1 }
+    capture:
+      org.other.id: { db: { table: organizations, where: { name: "OtherCorp Impact Ltd" }, column: id } }
+    ui: "Frontend /auth/create/program?invite=…"
 
   - id: S2.0o3
     title: The OtherCorp owner signs in
@@ -83,6 +117,7 @@ steps:
             phone: "{{item.phone}}"
             password: "{{data:password}}"
             password_confirmation: "{{data:password}}"
+            accept_terms: true
         expect:
           status: 200
           db:
@@ -130,6 +165,7 @@ steps:
             phone: "{{item.phone}}"
             password: "{{data:password}}"
             password_confirmation: "{{data:password}}"
+            accept_terms: true
         expect:
           status: 200
       - id: login
@@ -963,9 +999,9 @@ steps:
       out:
         status: 200
 
+  # F-214 (fixed): the status check credits a confirmed deposit once, and only to the wallet it was started for
   - id: S2.9c
-    title: The deposit status shows it processed; the wallet balance rose and the wallet is active (design path)
-    finding: F-214
+    title: The deposit status shows it completed; the wallet balance rose and the wallet is active
     actor: po
     request:
       method: POST
@@ -973,15 +1009,26 @@ steps:
       json: { reference_id: "{{ref:deposit.direct.ref}}" }
     expect:
       status: 200
+      json:
+        success: true
+        status: completed
       db:
-        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 1000, status: active } }
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 1000, total_deposited: 1000, status: active } }
+        - { table: lipr_payments, where: { reference_id: "{{ref:deposit.direct.ref}}" }, has: { status: completed } }
 
   - id: S2.9d
-    title: "Today: the program wallet path never credits; the wallet is unchanged"
-    do: assert
+    title: "Checking the status again credits nothing more"
+    actor: po
+    request:
+      method: POST
+      uri: "/api/v1/programs/wallets/{{ref:program.wallet.id}}/deposit-status"
+      json: { reference_id: "{{ref:deposit.direct.ref}}" }
     expect:
+      status: 200
+      json:
+        status: completed
       db:
-        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 0, total_deposited: 0, status: inactive } }
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 1000, total_deposited: 1000 } }
 
   - id: S2.9e
     title: A platform admin approves HFF's organization KYC (back-office; the organization wallet needs it)
@@ -1103,7 +1150,7 @@ steps:
     expect:
       status: 403
       db:
-        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 0 } }
+        - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 1000 } }
 
   - id: ISO-2.4
     title: "ISO: OtherCorp cannot read HFF's program wallet (403)"
@@ -1114,7 +1161,7 @@ steps:
       lacks_keys: [balance, total_deposited]
 
   - id: S2.9o
-    title: The PO moves KES 1,000,000 from the organization wallet to the program wallet (program wallet active)
+    title: The PO moves KES 999,000 from the organization wallet to the program wallet (with the KES 1,000 deposited directly, the program has 1,000,000)
     actor: po
     request:
       method: POST
@@ -1127,7 +1174,7 @@ steps:
         data.new_balance: 1000000
       db:
         - { table: program_wallets, where: { id: "{{ref:program.wallet.id}}" }, has: { balance: 1000000, total_deposited: 1000000, status: active } }
-        - { table: organizations, where: { id: "{{ref:org.id}}" }, has: { wallet_balance: 0 } }
+        - { table: organizations, where: { id: "{{ref:org.id}}" }, has: { wallet_balance: 1000 } }
     ui: "Program › Wallet › Move from organization wallet"
 
   # ── S2.10 Publish ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1188,7 +1235,7 @@ steps:
     request:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
-      json: { contact_person_name: "Guest Applicant", contact_person_email: guest.applicant@flow.test, total_amount_requested: 1000 }
+      json: { contact_person_name: "Guest Applicant", contact_person_email: guest.applicant@flow.test, total_amount_requested: 1000, accept_application_terms: true }
     expect:
       status: 422
       json:
@@ -1281,25 +1328,29 @@ steps:
       db:
         - { table: program_rounds, where: { id: "{{ref:round.R1.id}}" }, has: { review_method: manual } }
 
+  # F-001 (fixed): only the program's owner and its organization's program team may toggle visibility
   - id: ISO-2.5
     title: "ISO: another organization cannot hide HFF's program (visibility toggle)"
-    finding: F-001
     actor: po_other
     request: { method: GET, uri: "/api/v1/programs/visibility/{{ref:program.id}}" }
     expect:
       status: 403
+      json:
+        code: forbidden
       db:
         - { table: programs, where: { id: "{{ref:program.id}}" }, has: { visible: 1 } }
 
   - id: ISO-2.5a
-    title: "Today: the toggle worked for OtherCorp; HFF's program is hidden"
-    do: assert
+    title: "The PO can still hide the program"
+    actor: po
+    request: { method: GET, uri: "/api/v1/programs/visibility/{{ref:program.id}}" }
     expect:
+      status: 200
       db:
         - { table: programs, where: { id: "{{ref:program.id}}" }, has: { visible: 0 } }
 
-  - id: ISO-2.5w
-    title: "Workaround: the PO toggles visibility back on"
+  - id: ISO-2.5b
+    title: "… and show it again"
     actor: po
     request: { method: GET, uri: "/api/v1/programs/visibility/{{ref:program.id}}" }
     expect:

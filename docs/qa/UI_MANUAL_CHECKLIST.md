@@ -21,7 +21,7 @@ _Start: restore S0, clock "D-8 09:00"._
 - [ ] **S1.2** · Website › Start a pilot · as guest: A second organization asks to start a pilot (lead `start_pilot`, pilot wording, no prices) → see: link_sent true; message contains "pilot request"; email to pilot.lead@flow.test "Set your password to continue your pilot request"
 - [ ] **S1.10a** · Frontend /organization-invitations/accept?token=… · as guest: The program owner opens the emailed link (set-password page for the account the request opened) → see: email "po@hff.test"; organization_name "Harvest Forward Foundation"; expired false; password_only true
 - [ ] **S1.10b** · Frontend › Choose a password · as guest: The program owner sets a password (account claimed; no token is returned, they sign in next) → see: message "Your account is ready."
-- [ ] **S1.10c** · Frontend /login · as po (po@hff.test): The program owner signs in (token)
+- [ ] **S1.10c** · Frontend /login → /request/proposal · as guest: The program owner signs in: until the first invoice is paid the account opens only its request (request-only key, no token) → see: code "request_only"; auth false; request_type "proposal"
 - [ ] **S1.1d** · Frontend /request/proposal (private request form) · as po (po@hff.test): The program owner completes the private proposal request (lead moves to `scoping`, auto scope v1, no-price auto-reply) → see: email to po@hff.test "Thank you for your interest in Tujitume"; email "New request to price: Harvest Forward Foundation"
 - [ ] **S1.3** · Staff console /admin/commercial#/leads › lead · as admin1 (admin1@flow.test): admin1 finds the lead and moves it to discovery → see: status.value "discovery"
 - [ ] **S1.3b** · Staff console › lead › Scope · as admin1 (admin1@flow.test): admin1 records scope v1 for the lead (status scoping) → see: version 1 — **known issue F-103**
@@ -36,8 +36,10 @@ _Start: restore S0, clock "D-8 09:00"._
 - [ ] **S1.8** · Frontend /proposal/{token} › Accept · as guest: The customer accepts through the link (name, email, time and IP recorded; contract created; staff told) → see: status.value "accepted"
 - [ ] **S1.9a** · Staff console › Contracts › contract · as admin1 (admin1@flow.test): (today) The contract already exists (made on acceptance): 409 contract_exists; it is pending and its checklist is complete → see: status.value "pending"; control_mode "admin_approval"; first_invoice_minor 370000
 - [ ] **S1.11** · Staff console › Contracts › Launch · as admin1 (admin1@flow.test): admin1 launches the contract (active; first invoice USD 3,700 issued and emailed; 300 credits) → see: email to po@hff.test "from Tujitume" — **known issue F-107**
-- [ ] **S1.11b** · Frontend › Billing › Invoices · as po (po@hff.test): The program owner sees the issued invoice (USD 3,700) in billing
+- [ ] **S1.11b** · Frontend /invoice/… (emailed link) · as guest: The program owner opens the emailed invoice link and sees the first invoice (USD 3,700); no sign-in is needed
 - [ ] **S1.11c** · Staff console › Invoices › Record payment · as admin1 (admin1@flow.test): admin1 records the bank payment of the first invoice (paid; the rest of the period's credits added) → see: status.value "succeeded"; email to po@hff.test "Payment received"
+- [ ] **S1.11d** · Frontend /login · as po (po@hff.test): The first invoice is paid, so the program owner signs in to the dashboard (token)
+- [ ] **S1.11e** · Frontend › Billing › Invoices · as po (po@hff.test): The program owner sees the first invoice (USD 3,700) in billing
 - [ ] **S1.12** · Frontend › Billing › AI credits · as po (po@hff.test): The program owner's billing shows 300 credits available and nothing used → see: totals.available ≈ 300; totals.used_this_period ≈ 0; totals.total_this_period ≈ 300 — **known issue F-108**
 - [ ] **E-1.get** · Frontend › Billing · as po (po@hff.test): 
 
@@ -45,7 +47,8 @@ _Start: restore S0, clock "D-8 09:00"._
 
 _Start: restore S1, clock "D+0 09:00"._
 
-- [ ] **S2.0o** · Website › Request a proposal · as guest: A second organization (OtherCorp) asks for a proposal on the website, so the isolation checks have another tenant → see: link_sent true
+- [ ] **S2.0o** · Staff console › Demo requests › Invite by email · as admin1 (admin1@flow.test): A second organization (OtherCorp) for the isolation checks: staff send it a one-time sign-up link (a request account has no dashboard until its first invoice is paid) → see: email to po@othercorp.test
+- [ ] **S2.0o2** · Frontend /auth/create/program?invite=… · as guest: The OtherCorp owner creates the organization account from the link (no plan or contract yet)
 - [ ] **S2.0t.invite** · Settings › Team › Invite member · as po (po@hff.test):  → see: email_sent true; email "You've been invited to join Harvest Forward Foundation"
 - [ ] **S2.0t.accept** · Frontend /organization-invitations/accept · as guest: 
 - [ ] **S2.0x.invite** · Reviewer Management › Invite Business Coach · as po (po@hff.test):  → see: email "Business Coach for Harvest Forward Foundation"
@@ -65,7 +68,7 @@ _Start: restore S1, clock "D+0 09:00"._
 - [ ] **S2.9** · Program › Wallet › Deposit · as po (po@hff.test): The PO deposits to the program wallet by M-Pesa (STK push) → see: success true
 - [ ] **S2.9f** · Organization wallet › Set up · as po (po@hff.test): The PO sets up the organization wallet (LIPR account created) → see: message "Organization wallet set up."
 - [ ] **S2.9g** · Organization wallet › Deposit · as po (po@hff.test): The PO deposits KES 1,000,000 to the organization wallet (STK push to the success test number) → see: message "Check the phone to approve the payment."
-- [ ] **S2.9o** · Program › Wallet › Move from organization wallet · as po (po@hff.test): The PO moves KES 1,000,000 from the organization wallet to the program wallet (program wallet active) → see: message "Transfer successful."; new_balance 1000000
+- [ ] **S2.9o** · Program › Wallet › Move from organization wallet · as po (po@hff.test): The PO moves KES 999,000 from the organization wallet to the program wallet (with the KES 1,000 deposited directly, the program has 1,000,000) → see: message "Transfer successful."; new_balance 1000000
 - [ ] **S2.10a** · Program › Round 1 › Configuration checklist · as po (po@hff.test): The PO confirms the Round 1 configuration step ‹item.value› _(repeat for each item)_ → see: message "Step confirmed."
 - [ ] **S2.10** · Program › Round 1 › Publish · as po (po@hff.test): The PO publishes Round 1 (opens on D+7); the program becomes published and visible → see: success true; opens_now false
 - [ ] **S2.10c** · Programs (public listing) · as po_other (po@othercorp.test): The program is in the public listing, not yet accepting applications → see: items[id=‹ref:program.id›].accepting_applications false; items[id=‹ref:program.id›].applications_closed_reason "Applications have not opened yet."
@@ -227,4 +230,4 @@ _Start: restore S13V._
 - [ ] **NEG-3a** · Billing & AI usage (OtherCorp): no pause banner · as po_other (po@othercorp.test): NEG-3: OtherCorp has no contract; its AI status is not paused → see: paused false
 - [ ] **S14.1** · Organization › Supplier directory: the name shows the tags as text, no alert; Export CSV: the contact and city cells start with ' (text, not a formula) · as po (po@hff.test): Script and spreadsheet-formula text in a supplier record is stored and returned as plain text → see: legal_name "FLOW | <script>alert('xss')<\/script><img src=x onerror=alert(1)> Supplies"; contact_person "=HYPERLINK(\"http:\/\/evil.example\",\"click\")"
 
-_135 screens._
+_138 screens._

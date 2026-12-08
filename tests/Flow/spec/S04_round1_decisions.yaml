@@ -24,7 +24,7 @@ steps:
     request:
       method: POST
       uri: "/api/v1/programs/{{ref:program.id}}/applications"
-      json: { contact_person_name: "Late Applicant", contact_person_email: late.applicant@flow.test, total_amount_requested: 1000 }
+      json: { contact_person_name: "Late Applicant", contact_person_email: late.applicant@flow.test, total_amount_requested: 1000, accept_application_terms: true }
     expect:
       status: 422
       db:

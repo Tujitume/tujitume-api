@@ -31,7 +31,7 @@ short version. Where a note and the code later disagreed, the spec step and its 
 | Analytics and dashboards | present | S12 |
 | Program imports | present, switched off (`PROGRAM_IMPORTS_ENABLED=false`) | not covered (NOT-APPLICABLE) |
 | Knowledge layer | not found | NOT-APPLICABLE |
-| Frontend end-to-end tests (Playwright / Cypress, `data-testid`) | none | skeleton only (Q-E2E-TOOL) |
+| Frontend end-to-end tests (Playwright / Cypress) | none (no `data-testid`, but about 3,400 `data-qa` attributes) | skeleton only (Q-E2E-TOOL) |
 
 ## Environment facts the harness depends on
 

@@ -1,7 +1,8 @@
 ## Program setup (S2)
 
 ### F-001 · Critical · SECURITY · Any signed-in user can hide or show any program
-- **Step:** ISO-2.5 (KNOWN), ISO-2.5a shows the effect, ISO-2.5w puts it back; also found by the TenantIsolationTest sweep.
+- **Step:** ISO-2.5 (now passes: 403), ISO-2.5a / ISO-2.5b (the PO still hides and shows it); also found by the TenantIsolationTest sweep.
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). `ProgramController::visibility` checks `ProgramAccess::owns` (owner and the organization's program team); a Viewer is still refused by the role check. Still a GET (the frontend does not call it); making it a POST is left for later. Test: `tests/Feature/Programs/CriticalFixesTest.php`.
 - **Steps to reproduce:** sign in as a user of another organization (OtherCorp); `GET /api/v1/programs/visibility/{id}` with HFF's program id.
 - **Expected:** 403; only the program's owner (or an editor of its organization) can change visibility.
 - **Actual:** 200 `Visibility Changed.`; the program is hidden from the public listing. The handler toggles `visible` with no ownership check, and it is a GET, so a link or image tag can trigger it (`app/Http/Controllers/Program/ProgramController.php:782-808`; `ProgramMiddleware` only checks roles inside the caller's own organization).
@@ -113,7 +114,8 @@
 - **Suggested fix:** send it when Round 1 is published.
 
 ### F-214 · Critical · BUG · Paying into the program wallet directly never credits it
-- **Step:** S2.9 – S2.9c (KNOWN), S2.9d; the flow funds the program wallet through the organization wallet (S2.9e – S2.9o).
+- **Step:** S2.9 – S2.9d (now pass: credited once); the organization wallet then adds 999,000 (S2.9e – S2.9o) so the program still holds 1,000,000.
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). `deposit()` records the payment as pending for that wallet (purpose `program_wallet_deposit:{id}`); `deposit_status` accepts LIPR's `Successful` (any case), credits once under a lock, keeps a frozen or closed wallet's status, answers `{success, status: pending|completed|failed}`, refuses a reference made for something else (422) and is for the program owner only (as `deposit`). Test: `CriticalFixesTest.php`.
 - **Steps to reproduce:** `POST /api/v1/programs/wallets/{wallet}/deposit` (STK), let M-Pesa confirm, then `POST …/deposit-status {reference_id}`.
 - **Expected:** balance + amount, wallet `active`; failed payment → failed; duplicate callback idempotent.
 - **Actual:** the callback stores LIPR's `transactionStatus` (`Successful`), but `deposit_status` credits only `processed` (other values throw, giving a 500); on `processed` it sets `$wallet->staus` (typo), which fails on save and rolls back; `failed` is compared case-sensitively; the response wrapper drops `status`, so the client only sees `{"message":"Request completed."}` (`app/Http/Controllers/Program/ProgramWalletController.php:167-240`, line 211). The M-Pesa payment is taken and never credited.

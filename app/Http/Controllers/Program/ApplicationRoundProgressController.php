@@ -11,7 +11,9 @@ use App\Models\Programs\Rounds\ProgramRound;
 use App\Models\Programs\Rounds\RoundCustomQuestion;
 use App\Models\Programs\Rounds\RoundRequiredDocument;
 use App\Models\Programs\Rounds\ReviewerApplicationAssignment;
+use App\Service\Program\ProgramAccess;
 use App\Service\Program\RoundHelperService;
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Service\Misc\ErrorLogService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -427,6 +429,9 @@ class ApplicationRoundProgressController extends Controller
 
     public function activeApplications(ProgramRound $round)
     {
+        // F-1402: the program's own team only (these lists carry contact details, scores and review notes)
+        $this->authorizeTeam($round);
+
         $applications = ProgramApplication::where('current_round_id', $round->id)
             ->latest()->get()->makeHidden('score_breakdown');
 
@@ -442,6 +447,9 @@ class ApplicationRoundProgressController extends Controller
     //✅ ADVANCED
     public function advancedApplications(ProgramRound $round)
     {
+        // F-1402: the program's own team only (these lists carry contact details, scores and review notes)
+        $this->authorizeTeam($round);
+
         $applications = ApplicationRoundHistory::where('round_id', $round->id)
             ->where('outcome', 'advanced')
             ->latest()->get()
@@ -470,6 +478,9 @@ class ApplicationRoundProgressController extends Controller
     //✅ NOT SELECTED
     public function notSelectedApplications(ProgramRound $round)
     {
+        // F-1402: the program's own team only (these lists carry contact details, scores and review notes)
+        $this->authorizeTeam($round);
+
         $applications = ApplicationRoundHistory::where('round_id', $round->id)
             ->where('outcome', 'not_selected')
             ->latest()->get()
@@ -497,6 +508,14 @@ class ApplicationRoundProgressController extends Controller
     }
 
     // H E L P E R S
+
+    /** The program's owner and its organization's program team; anyone else gets the standard 403. */
+    private function authorizeTeam(ProgramRound $round): void
+    {
+        if (! ProgramAccess::owns($round->program)) {
+            throw new AuthorizationException(ProgramAccess::DENIED);
+        }
+    }
 
     /**
      * Get documents for a specific round

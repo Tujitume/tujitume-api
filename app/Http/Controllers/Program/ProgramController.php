@@ -27,6 +27,8 @@ use App\Service\Notification\NotificationService;
 use App\Service\Organization\TeamMemberNotifier;
 use App\Service\Program\ApplicantPreviews;
 use App\Service\Program\OwnerProgramList;
+use App\Service\Program\ProgramAccess;
+use Illuminate\Auth\Access\AuthorizationException;
 use App\Support\ProgramSchedule;
 use App\Support\ApiContract;
 use Hash;
@@ -790,8 +792,16 @@ class ProgramController extends Controller
 
     public function visibility($program_id)
     {
+        $program = Program::find($program_id);
+        if (! $program) {
+            return response()->json(['message' => 'Program not found.'], 404);
+        }
+        // F-001: only the program's owner and its organization's program team (it used to be anyone signed in)
+        if (! ProgramAccess::owns($program)) {
+            throw new AuthorizationException(ProgramAccess::DENIED);
+        }
+
         try {
-            $program = Program::where('id',$program_id)->latest()->first();
             if ($program->visible == 1) {
                 Program::where('id', $program_id)->update([
                     'visible' => 0

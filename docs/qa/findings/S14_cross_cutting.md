@@ -25,7 +25,8 @@
 - **Suggested fix:** save the reference id in the callback's update (and the first leg's reference when it is sent).
 
 ### F-1402 · Critical · SECURITY · Any signed-in user can read every application of any round
-- **Step:** TenantIsolationTest sweep; ISO-14a (KNOWN).
+- **Step:** TenantIsolationTest sweep; ISO-14a (now passes: 403).
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). the three lists check `ProgramAccess::owns` (standard 403 otherwise). Test: `CriticalFixesTest.php`.
 - **Steps to reproduce:** sign in as `po@othercorp.test` (another organization) and call
   `GET /api/v1/programs/rounds/{HFF round 2}/applications/active` (also `/advanced`, `/not_selected`).
 - **Expected:** 403 (only the program's own team).
@@ -37,7 +38,8 @@
   routes.
 
 ### F-1404 · Critical · SECURITY · Supplier bank and M-Pesa details of any milestone are readable by anyone signed in
-- **Step:** TenantIsolationTest sweep; ISO-14c (KNOWN).
+- **Step:** TenantIsolationTest sweep; ISO-14c (now passes: 403), ISO-14c2 (the applicant: no payment details), ISO-14c3 (the PO: with them).
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). `ProgramSupplierController::index` calls `authorizeMilestone` (the application's people) and hides the paybill, till, M-Pesa, wallet and bank fields from everyone but the program team. Test: `CriticalFixesTest.php`.
 - **Steps to reproduce:** as `po@othercorp.test`, `GET /api/v1/programs/milestones/{HFF milestone}/suppliers`.
 - **Expected:** 403 (only the program team and the applicant).
 - **Actual:** 200 with the milestone's suppliers and their full directory record: legal name, contact, phone, email,
@@ -71,7 +73,8 @@
 - **Suggested fix:** let `ValidationException` and `ModelNotFoundException` pass through (`catch` them first and rethrow).
 
 ### F-1407 · Critical · SECURITY · Any signed-in user can add generated applications to any program, in production too
-- **Step:** ISO-14d, PERM-14a (KNOWN); cleaned up by ISO-14dw (W-09).
+- **Step:** ISO-14d, PERM-14a (now pass: 403); ISO-14dw (W-09) finds nothing to clean up.
+- **Status:** FIXED in the working tree (8 Dec 2026, with Test Mode). the generator works only while Test Mode is on (Admin › Test Mode, and `TEST_MODE_ALLOWED` on the server) and only for the program's own team; it applies through the real apply path with accounts of the tester's own mailbox (plus addressing), never real applicants' accounts, and stores files on S3 like real uploads. Test: `tests/Feature/Programs/TestDataGeneratorTest.php`.
 - **Steps to reproduce:** as `po@othercorp.test`, `POST /api/v1/programs/test-data/generate-applications`
   `{round_id: <HFF round 1>, num_applications: 1}`.
 - **Expected:** 403, and the endpoint absent from production.

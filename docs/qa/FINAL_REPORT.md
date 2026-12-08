@@ -11,8 +11,8 @@ awards → funding → payments → completion → monitoring → analytics → 
 - **KNOWN** means the step fails exactly as a logged finding describes. It is a product bug to fix, not a test problem.
 - **Pest flow suite** (`php artisan test -c phpunit.flow.xml`): **106 tests, 0 failures, 123 s**.
 - **The normal suite** (`php artisan test`) does not load the flow suite.
-- **87 findings:** 6 Critical, 8 High, 30 Medium, 43 Low. **Fix the 4 Critical security holes before customers use the
-  module** (section 5).
+- **87 findings:** 6 Critical, 8 High, 30 Medium, 43 Low. **All 6 Critical findings are now fixed in the working tree**
+  (8 Dec 2026, with Test Mode; section 5). The others are still open.
 - `flow:verify`: every integrity check is OK.
   - Money adds up: wallets, escrow, disbursements, credits and the ledger.
   - No mail went to a real address and no outside HTTP call was made.
@@ -113,16 +113,16 @@ The full list with steps to reproduce, expected, actual and evidence is in `docs
 
 By category: 41 BUG, 36 SPEC-GAP, 6 SECURITY, 3 DOC-MISMATCH, 1 TEST-ISSUE.
 
-**Critical (fix before launch):**
+**Critical (all fixed in the working tree, 8 Dec 2026; tests in `tests/Feature/Programs/CriticalFixesTest.php` and `TestDataGeneratorTest.php`, and the flow steps now pass):**
 
-| Id | Problem |
-|---|---|
-| F-001 | Any signed-in user can hide or show any program. |
-| F-1402 | Any signed-in user can read every application of any round: contact details, revenue, scores and review notes. |
-| F-1404 | Anyone signed in can read the supplier bank and M-Pesa details of any milestone. |
-| F-1407 | Any signed-in user can add generated applications to any program, in production too. The generated PDFs are written to `public/`. |
-| F-214 | Paying into the program wallet directly never credits it. |
-| F-900 | Paybill and till payouts never release the milestone. |
+| Id | Problem | Status |
+|---|---|---|
+| F-001 | Any signed-in user can hide or show any program. | fixed |
+| F-1402 | Any signed-in user can read every application of any round: contact details, revenue, scores and review notes. | fixed |
+| F-1404 | Anyone signed in can read the supplier bank and M-Pesa details of any milestone. | fixed |
+| F-1407 | Any signed-in user can add generated applications to any program, in production too. The generated PDFs are written to `public/`. | fixed (Test Mode only, program team only) |
+| F-214 | Paying into the program wallet directly never credits it. | fixed |
+| F-900 | Paybill and till payouts never release the milestone. | fixed |
 
 **High:**
 
@@ -192,9 +192,9 @@ Appendix A values: each one is checked by a step, or its step is KNOWN with a fi
 
 | Workaround | What it does | For |
 |---|---|---|
-| W-01 | Funds the wallet through the organization transfer | F-214 |
+| W-01 | Funds the wallet through the organization transfer (retired: F-214 fixed) | F-214 |
 | W-02 | Re-accepts the coaches | F-500 |
-| W-09 | Deletes the extra applications that should have been refused | F-303, F-304, F-305, F-1407 |
+| W-09 | Deletes the extra applications that should have been refused | F-303, F-304, F-305 |
 
 ## 9. Human actions
 
@@ -203,12 +203,13 @@ Appendix A values: each one is checked by a step, or its step is KNOWN with a fi
    - Edited: `app/Providers/AppServiceProvider.php`, `phpunit.xml`, `.gitignore`.
    - Frontend: `tujitume-frontend/e2e/`.
 2. **Do not commit the commented-out duplicate check.** It is in `ProgramApplicationController.php:441-445` (F-303), part of an earlier uncommitted change in the working tree.
-3. **Fix the Critical findings first:** F-001, F-1402, F-1404, F-1407 (security), then F-214 and F-900 (money).
+3. **The Critical findings are fixed** (F-001, F-1402, F-1404, F-1407, F-214, F-900). Next: the High findings.
    - After a fix, run the stage. The KNOWN step turns PASS and the report says "did not reproduce".
    - Then remove `finding:` from the step and run `flow:findings`.
 4. **Frontend end-to-end (needs approval):**
    - Install Playwright: `npm i -D @playwright/test` and `npx playwright install chromium`, in `tujitume-frontend`.
-   - Add `data-testid` attributes to the screens.
+   - No new attributes are needed: the screens already carry `data-qa` attributes (about 3,400 in `src`), and form
+     fields add `data-qa-state` / `data-qa-valid`. Point Playwright at them (`use: { testIdAttribute: 'data-qa' }`).
    - Until then, use `UI_MANUAL_CHECKLIST.md` with the stage snapshots.
 5. **Newman:** not a dependency. `npx newman` downloads it on first use; run it only if the team agrees.
 6. **What you need installed and enabled:**

@@ -291,6 +291,7 @@ steps:
       method: POST
       uri: "/api/v1/programs/{{ref:aio.program.id}}/applications"
       multipart:
+        accept_application_terms: "1"
         startup_name: "{{item.business}}"
         contact_person_name: "{{data:accounts.[item.account].first_name}} {{data:accounts.[item.account].last_name}}"
         contact_person_email: "{{data:accounts.[item.account].email}}"

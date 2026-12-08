@@ -1,6 +1,6 @@
 {
     "info": {
-        "_postman_id": "cfadcf63-113e-473c-829c-edd530817d71",
+        "_postman_id": "99e4bbb5-4be6-4fc2-8f04-042ceb010a6c",
         "name": "Tujitume program flow (generated)",
         "description": "Generated from tests/Flow/spec by `php artisan flow:postman --env=flow`. Do not edit: regenerate.\nRun against a sandbox server only (FLOW_TEST_MODE=true). See docs/qa/newman.md.",
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
@@ -1127,7 +1127,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"token\": {{ref_invite_po_token}},\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"token\": {{ref_invite_po_token}},\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -1151,7 +1151,7 @@
                     ]
                 },
                 {
-                    "name": "sign in po",
+                    "name": "S1.10c The program owner signs in: until the first invoice is paid the account opens only its request (request-only key, no token)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -1173,7 +1173,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\"email\":\"po@hff.test\",\"password\":\"Test#Pass123!\",\"browserLoginCheck\":true}",
+                            "raw": "{\n    \"email\": \"po@hff.test\",\n    \"password\": \"Test#Pass123!\",\n    \"browserLoginCheck\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -1187,10 +1187,14 @@
                             "script": {
                                 "type": "text/javascript",
                                 "exec": [
-                                    "const j = pm.response.json();",
-                                    "pm.test('signed in', () => pm.expect(j.token, 'token').to.be.a('string'));",
-                                    "pm.collectionVariables.set('token_po', j.token);",
-                                    "if (j.user) pm.collectionVariables.set('actor_po_id', j.user.id);"
+                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
+                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
+                                    "pm.test('HTTP 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                                    "pm.test(\"code\" + ' = ' + \"request_only\", () => pm.expect(String(at(j, \"code\"))).to.eql(String(\"request_only\")));",
+                                    "pm.test(\"auth\" + ' = ' + false, () => pm.expect(String(at(j, \"auth\"))).to.eql(String(false)));",
+                                    "pm.test(\"request_type\" + ' = ' + \"proposal\", () => pm.expect(String(at(j, \"request_type\"))).to.eql(String(\"proposal\")));",
+                                    "pm.test(\"token\" + ' exists', () => pm.expect(at(j, \"token\")).to.be.undefined);",
+                                    "if (j) pm.collectionVariables.set('ref_po_request_key', at(j, \"proposal_access_token\"));"
                                 ]
                             }
                         }
@@ -1296,7 +1300,7 @@
                         "header": [
                             {
                                 "key": "Authorization",
-                                "value": "Bearer {{token_po}}"
+                                "value": "Bearer {{ref_po_request_key}}"
                             },
                             {
                                 "key": "Content-Type",
@@ -1304,15 +1308,16 @@
                             }
                         ],
                         "url": {
-                            "raw": "{{base_url}}/api/v1/commercial/org/requests/proposal",
+                            "raw": "{{base_url}}/api/v1/public/commercial/expired-demo/requests/proposal",
                             "host": [
                                 "{{base_url}}"
                             ],
                             "path": [
                                 "api",
                                 "v1",
+                                "public",
                                 "commercial",
-                                "org",
+                                "expired-demo",
                                 "requests",
                                 "proposal"
                             ]
@@ -1352,7 +1357,7 @@
                         "header": [
                             {
                                 "key": "Authorization",
-                                "value": "Bearer {{token_po}}"
+                                "value": "Bearer {{ref_po_request_key}}"
                             },
                             {
                                 "key": "Content-Type",
@@ -1360,15 +1365,16 @@
                             }
                         ],
                         "url": {
-                            "raw": "{{base_url}}/api/v1/commercial/org/requests/proposal",
+                            "raw": "{{base_url}}/api/v1/public/commercial/expired-demo/requests/proposal",
                             "host": [
                                 "{{base_url}}"
                             ],
                             "path": [
                                 "api",
                                 "v1",
+                                "public",
                                 "commercial",
-                                "org",
+                                "expired-demo",
                                 "requests",
                                 "proposal"
                             ]
@@ -2846,91 +2852,6 @@
                     ]
                 },
                 {
-                    "name": "sign in po",
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            }
-                        ],
-                        "url": {
-                            "raw": "{{base_url}}/api/v1/login",
-                            "host": [
-                                "{{base_url}}"
-                            ],
-                            "path": [
-                                "api",
-                                "v1",
-                                "login"
-                            ]
-                        },
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\"email\":\"po@hff.test\",\"password\":\"Test#Pass123!\",\"browserLoginCheck\":true}",
-                            "options": {
-                                "raw": {
-                                    "language": "json"
-                                }
-                            }
-                        }
-                    },
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "type": "text/javascript",
-                                "exec": [
-                                    "const j = pm.response.json();",
-                                    "pm.test('signed in', () => pm.expect(j.token, 'token').to.be.a('string'));",
-                                    "pm.collectionVariables.set('token_po', j.token);",
-                                    "if (j.user) pm.collectionVariables.set('actor_po_id', j.user.id);"
-                                ]
-                            }
-                        }
-                    ]
-                },
-                {
-                    "name": "PERM-C2 PERM: a program owner's token does not open the staff API (401)",
-                    "request": {
-                        "method": "GET",
-                        "header": [
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{token_po}}"
-                            }
-                        ],
-                        "url": {
-                            "raw": "{{base_url}}/api/v1/commercial/admin/leads",
-                            "host": [
-                                "{{base_url}}"
-                            ],
-                            "path": [
-                                "api",
-                                "v1",
-                                "commercial",
-                                "admin",
-                                "leads"
-                            ]
-                        }
-                    },
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "type": "text/javascript",
-                                "exec": [
-                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
-                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
-                                    "pm.test('HTTP 401', () => pm.expect(pm.response.code).to.be.oneOf([401]));",
-                                    "pm.test(\"body has no Harvest Forward Foundation\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"harvest forward foundation\"));"
-                                ]
-                            }
-                        }
-                    ]
-                },
-                {
                     "name": "S1.6b admin2 approves the proposal (approval recorded, concession time-limited)",
                     "request": {
                         "method": "POST",
@@ -3753,7 +3674,7 @@
                     ]
                 },
                 {
-                    "name": "S1.10 · clock",
+                    "name": "S1.11 · clock",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -3919,72 +3840,22 @@
                     ]
                 },
                 {
-                    "name": "sign in po",
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            }
-                        ],
-                        "url": {
-                            "raw": "{{base_url}}/api/v1/login",
-                            "host": [
-                                "{{base_url}}"
-                            ],
-                            "path": [
-                                "api",
-                                "v1",
-                                "login"
-                            ]
-                        },
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\"email\":\"po@hff.test\",\"password\":\"Test#Pass123!\",\"browserLoginCheck\":true}",
-                            "options": {
-                                "raw": {
-                                    "language": "json"
-                                }
-                            }
-                        }
-                    },
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "type": "text/javascript",
-                                "exec": [
-                                    "const j = pm.response.json();",
-                                    "pm.test('signed in', () => pm.expect(j.token, 'token').to.be.a('string'));",
-                                    "pm.collectionVariables.set('token_po', j.token);",
-                                    "if (j.user) pm.collectionVariables.set('actor_po_id', j.user.id);"
-                                ]
-                            }
-                        }
-                    ]
-                },
-                {
-                    "name": "S1.11b The program owner sees the issued invoice (USD 3,700) in billing",
+                    "name": "S1.11b The program owner opens the emailed invoice link and sees the first invoice (USD 3,700); no sign-in is needed",
                     "request": {
                         "method": "GET",
-                        "header": [
-                            {
-                                "key": "Authorization",
-                                "value": "Bearer {{token_po}}"
-                            }
-                        ],
+                        "header": [],
                         "url": {
-                            "raw": "{{base_url}}/api/v1/commercial/org/invoices",
+                            "raw": "{{base_url}}/api/v1/public/commercial/invoices/{{ref_invoice_first_pay_token}}",
                             "host": [
                                 "{{base_url}}"
                             ],
                             "path": [
                                 "api",
                                 "v1",
+                                "public",
                                 "commercial",
-                                "org",
-                                "invoices"
+                                "invoices",
+                                "{{ref_invoice_first_pay_token}}"
                             ]
                         }
                     },
@@ -4230,6 +4101,89 @@
                                     "pm.test('signed in', () => pm.expect(j.token, 'token').to.be.a('string'));",
                                     "pm.collectionVariables.set('token_po', j.token);",
                                     "if (j.user) pm.collectionVariables.set('actor_po_id', j.user.id);"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "S1.11e The program owner sees the first invoice (USD 3,700) in billing",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{token_po}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/org/invoices",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "org",
+                                "invoices"
+                            ]
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
+                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
+                                    "pm.test('HTTP 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                                    "pm.test(\"body has no cost_micros\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"cost_micros\"));",
+                                    "pm.test(\"body has no loaded_cost\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"loaded_cost\"));",
+                                    "pm.test(\"body has no margin\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"margin\"));",
+                                    "pm.test(\"body has no markup\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"markup\"));",
+                                    "pm.test(\"body has no calculator_snapshot\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"calculator_snapshot\"));",
+                                    "pm.test(\"body has no policy_version\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"policy_version\"));"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "PERM-C2 PERM: a program owner's token does not open the staff API (401)",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{token_po}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/commercial/admin/leads",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "commercial",
+                                "admin",
+                                "leads"
+                            ]
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
+                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
+                                    "pm.test('HTTP 401', () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+                                    "pm.test(\"body has no Harvest Forward Foundation\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"harvest forward foundation\"));"
                                 ]
                             }
                         }
@@ -4832,35 +4786,24 @@
                     ]
                 },
                 {
-                    "name": "S2.0o A second organization (OtherCorp) asks for a proposal on the website, so the isolation checks have another tenant",
+                    "name": "sign in (staff) admin1: form",
                     "request": {
-                        "method": "POST",
+                        "method": "GET",
                         "header": [
                             {
-                                "key": "Content-Type",
-                                "value": "application/json"
+                                "key": "Accept",
+                                "value": "text/html"
                             }
                         ],
                         "url": {
-                            "raw": "{{base_url}}/api/v1/contact/request-demo",
+                            "raw": "{{base_url}}/admin/login",
                             "host": [
                                 "{{base_url}}"
                             ],
                             "path": [
-                                "api",
-                                "v1",
-                                "contact",
-                                "request-demo"
+                                "admin",
+                                "login"
                             ]
-                        },
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n    \"name\": \"Imani Kariuki\",\n    \"org\": \"OtherCorp Impact Ltd\",\n    \"email\": \"po@othercorp.test\",\n    \"request_type\": \"proposal\",\n    \"timezone\": \"Africa/Nairobi\"\n}",
-                            "options": {
-                                "raw": {
-                                    "language": "json"
-                                }
-                            }
                         }
                     },
                     "event": [
@@ -4869,17 +4812,109 @@
                             "script": {
                                 "type": "text/javascript",
                                 "exec": [
-                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
-                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
-                                    "pm.test('HTTP 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
-                                    "pm.test(\"link_sent\" + ' = ' + true, () => pm.expect(String(at(j, \"link_sent\"))).to.eql(String(true)));"
+                                    "const m = pm.response.text().match(/name=\"_token\"\\s+value=\"([^\"]+)\"/);",
+                                    "pm.collectionVariables.set('csrf', m ? m[1] : '');"
                                 ]
                             }
                         }
                     ]
                 },
                 {
-                    "name": "S2.0o2 The OtherCorp owner sets a password",
+                    "name": "sign in (staff) admin1",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "text/html"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/admin/login",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "admin",
+                                "login"
+                            ]
+                        },
+                        "body": {
+                            "mode": "urlencoded",
+                            "urlencoded": [
+                                {
+                                    "key": "_token",
+                                    "value": "{{csrf}}"
+                                },
+                                {
+                                    "key": "email",
+                                    "value": "admin1@flow.test"
+                                },
+                                {
+                                    "key": "password",
+                                    "value": "Test#Pass123!"
+                                }
+                            ]
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('staff signed in', () => pm.expect(pm.response.code).to.be.oneOf([200, 302]));"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "S2.0o A second organization (OtherCorp) for the isolation checks: staff send it a one-time sign-up link (a request account has no dashboard until its first invoice is paid)",
+                    "request": {
+                        "method": "POST",
+                        "header": [],
+                        "url": {
+                            "raw": "{{base_url}}/admin/demo-requests/invites",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "admin",
+                                "demo-requests",
+                                "invites"
+                            ]
+                        },
+                        "body": {
+                            "mode": "urlencoded",
+                            "urlencoded": [
+                                {
+                                    "key": "email",
+                                    "value": "po@othercorp.test"
+                                },
+                                {
+                                    "key": "name",
+                                    "value": "Imani Kariuki"
+                                }
+                            ]
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
+                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
+                                    "pm.test('HTTP 302', () => pm.expect(pm.response.code).to.be.oneOf([302]));"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "S2.0o2 The OtherCorp owner creates the organization account from the link (no plan or contract yet)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -4889,20 +4924,19 @@
                             }
                         ],
                         "url": {
-                            "raw": "{{base_url}}/api/v1/organization-invitations/accept",
+                            "raw": "{{base_url}}/api/v1/register",
                             "host": [
                                 "{{base_url}}"
                             ],
                             "path": [
                                 "api",
                                 "v1",
-                                "organization-invitations",
-                                "accept"
+                                "register"
                             ]
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"token\": {{ref_invite_po_other_token}},\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 4,\n    \"invite_token\": {{ref_invite_po_other_token}},\n    \"first_name\": \"Imani\",\n    \"last_name\": \"Kariuki\",\n    \"email\": \"po@othercorp.test\",\n    \"password\": \"Test#Pass123!\",\n    \"org_name\": \"OtherCorp Impact Ltd\",\n    \"org_display_name\": \"OtherCorp\",\n    \"org_legal_name\": \"OtherCorp Impact Ltd\",\n    \"organization_type\": \"ngo\",\n    \"year_established\": 2018,\n    \"org_email\": \"info@othercorp.test\",\n    \"org_phone\": \"+254700200100\",\n    \"org_website\": \"https://othercorp.test\",\n    \"description\": \"Supports women-led dairy cooperatives in Central Kenya.\",\n    \"program_industry_id\": {{ref_industry_other_id}},\n    \"focus_sectors\": [\n        \"Dairy\"\n    ],\n    \"operating_countries\": [\n        \"KE\"\n    ],\n    \"target_regions\": [\n        \"Central\"\n    ],\n    \"country\": \"KE\",\n    \"region\": \"Central\",\n    \"city\": \"Nyeri\",\n    \"financial_year_start_month\": 1,\n    \"workspace_slug\": \"othercorp\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -4918,7 +4952,7 @@
                                 "exec": [
                                     "let j = null; try { j = pm.response.json(); } catch (e) {}",
                                     "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
-                                    "pm.test('HTTP 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                                    "pm.test('HTTP 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));"
                                 ]
                             }
                         }
@@ -5091,7 +5125,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"token\": {{ref_invite_po_editor_token}},\n    \"display_name\": \"Otieno Ochieng\",\n    \"phone\": \"254700000201\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"token\": {{ref_invite_po_editor_token}},\n    \"display_name\": \"Otieno Ochieng\",\n    \"phone\": \"254700000201\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -5234,7 +5268,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"token\": {{ref_invite_po_viewer_token}},\n    \"display_name\": \"Achieng Atieno\",\n    \"phone\": \"254700000202\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"token\": {{ref_invite_po_viewer_token}},\n    \"display_name\": \"Achieng Atieno\",\n    \"phone\": \"254700000202\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -5377,7 +5411,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"token\": {{ref_invite_rev_a_token}},\n    \"display_name\": \"Kiprono Langat\",\n    \"phone\": \"254700000203\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"token\": {{ref_invite_rev_a_token}},\n    \"display_name\": \"Kiprono Langat\",\n    \"phone\": \"254700000203\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -5520,7 +5554,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"token\": {{ref_invite_rev_b_token}},\n    \"display_name\": \"Nyambura Mwangi\",\n    \"phone\": \"254700000204\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"token\": {{ref_invite_rev_b_token}},\n    \"display_name\": \"Nyambura Mwangi\",\n    \"phone\": \"254700000204\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -5662,7 +5696,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"token\": {{ref_invite_rev_c_token}},\n    \"display_name\": \"Baraka Mutua\",\n    \"phone\": \"254700000205\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"token\": {{ref_invite_rev_c_token}},\n    \"display_name\": \"Baraka Mutua\",\n    \"phone\": \"254700000205\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -5804,7 +5838,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"token\": {{ref_invite_rev_d_token}},\n    \"display_name\": \"Zawadi Njoroge\",\n    \"phone\": \"254700000206\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"token\": {{ref_invite_rev_d_token}},\n    \"display_name\": \"Zawadi Njoroge\",\n    \"phone\": \"254700000206\",\n    \"password\": \"Test#Pass123!\",\n    \"password_confirmation\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -10451,7 +10485,7 @@
                     ]
                 },
                 {
-                    "name": "S2.9c The deposit status shows it processed; the wallet balance rose and the wallet is active (design path)",
+                    "name": "S2.9c The deposit status shows it completed; the wallet balance rose and the wallet is active",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -10496,7 +10530,62 @@
                                 "exec": [
                                     "let j = null; try { j = pm.response.json(); } catch (e) {}",
                                     "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
-                                    "pm.test('HTTP 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                                    "pm.test('HTTP 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                                    "pm.test(\"success\" + ' = ' + true, () => pm.expect(String(at(j, \"success\"))).to.eql(String(true)));",
+                                    "pm.test(\"status\" + ' = ' + \"completed\", () => pm.expect(String(at(j, \"status\"))).to.eql(String(\"completed\")));"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "S2.9d Checking the status again credits nothing more",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{token_po}}"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/programs/wallets/{{ref_program_wallet_id}}/deposit-status",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "programs",
+                                "wallets",
+                                "{{ref_program_wallet_id}}",
+                                "deposit-status"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"reference_id\": {{ref_deposit_direct_ref}}\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
+                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
+                                    "pm.test('HTTP 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                                    "pm.test(\"status\" + ' = ' + \"completed\", () => pm.expect(String(at(j, \"status\"))).to.eql(String(\"completed\")));"
                                 ]
                             }
                         }
@@ -11088,7 +11177,7 @@
                     ]
                 },
                 {
-                    "name": "S2.9o The PO moves KES 1,000,000 from the organization wallet to the program wallet (program wallet active)",
+                    "name": "S2.9o The PO moves KES 999,000 from the organization wallet to the program wallet (with the KES 1,000 deposited directly, the program has 1,000,000)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -11117,7 +11206,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"amount\": 1000000,\n    \"purpose\": \"FLOW | fund the program\"\n}",
+                            "raw": "{\n    \"amount\": 999000,\n    \"purpose\": \"FLOW | fund the program\"\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -12078,7 +12167,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"contact_person_name\": \"Guest Applicant\",\n    \"contact_person_email\": \"guest.applicant@flow.test\",\n    \"total_amount_requested\": 1000\n}",
+                            "raw": "{\n    \"contact_person_name\": \"Guest Applicant\",\n    \"contact_person_email\": \"guest.applicant@flow.test\",\n    \"total_amount_requested\": 1000,\n    \"accept_application_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -12562,14 +12651,53 @@
                                 "exec": [
                                     "let j = null; try { j = pm.response.json(); } catch (e) {}",
                                     "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
-                                    "pm.test('HTTP 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
+                                    "pm.test('HTTP 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));",
+                                    "pm.test(\"code\" + ' = ' + \"forbidden\", () => pm.expect(String(at(j, \"code\"))).to.eql(String(\"forbidden\")));"
                                 ]
                             }
                         }
                     ]
                 },
                 {
-                    "name": "ISO-2.5w Workaround: the PO toggles visibility back on",
+                    "name": "ISO-2.5a The PO can still hide the program",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{token_po}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/programs/visibility/{{ref_program_id}}",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "programs",
+                                "visibility",
+                                "{{ref_program_id}}"
+                            ]
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
+                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
+                                    "pm.test('HTTP 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "ISO-2.5b … and show it again",
                     "request": {
                         "method": "GET",
                         "header": [
@@ -12681,7 +12809,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Amina\",\n    \"last_name\": \"Wanjiru\",\n    \"email\": \"applicant01@flow.test\",\n    \"phone\": \"+254700100001\",\n    \"password\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Amina\",\n    \"last_name\": \"Wanjiru\",\n    \"email\": \"applicant01@flow.test\",\n    \"phone\": \"+254700100001\",\n    \"password\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -12773,7 +12901,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Joseph\",\n    \"last_name\": \"Otieno\",\n    \"email\": \"applicant02@flow.test\",\n    \"phone\": \"+254700100002\",\n    \"password\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Joseph\",\n    \"last_name\": \"Otieno\",\n    \"email\": \"applicant02@flow.test\",\n    \"phone\": \"+254700100002\",\n    \"password\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -12865,7 +12993,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Grace\",\n    \"last_name\": \"Chebet\",\n    \"email\": \"applicant03@flow.test\",\n    \"phone\": \"+254700100003\",\n    \"password\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Grace\",\n    \"last_name\": \"Chebet\",\n    \"email\": \"applicant03@flow.test\",\n    \"phone\": \"+254700100003\",\n    \"password\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -12957,7 +13085,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Peter\",\n    \"last_name\": \"Odhiambo\",\n    \"email\": \"applicant04@flow.test\",\n    \"phone\": \"+254700100004\",\n    \"password\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Peter\",\n    \"last_name\": \"Odhiambo\",\n    \"email\": \"applicant04@flow.test\",\n    \"phone\": \"+254700100004\",\n    \"password\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -13049,7 +13177,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Mercy\",\n    \"last_name\": \"Jepkosgei\",\n    \"email\": \"applicant05@flow.test\",\n    \"phone\": \"+254700100005\",\n    \"password\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Mercy\",\n    \"last_name\": \"Jepkosgei\",\n    \"email\": \"applicant05@flow.test\",\n    \"phone\": \"+254700100005\",\n    \"password\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -13141,7 +13269,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"David\",\n    \"last_name\": \"Kiprotich\",\n    \"email\": \"applicant06@flow.test\",\n    \"phone\": \"+254700100006\",\n    \"password\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"David\",\n    \"last_name\": \"Kiprotich\",\n    \"email\": \"applicant06@flow.test\",\n    \"phone\": \"+254700100006\",\n    \"password\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -13233,7 +13361,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Faith\",\n    \"last_name\": \"Muthoni\",\n    \"email\": \"applicant07@flow.test\",\n    \"phone\": \"+254700100007\",\n    \"password\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Faith\",\n    \"last_name\": \"Muthoni\",\n    \"email\": \"applicant07@flow.test\",\n    \"phone\": \"+254700100007\",\n    \"password\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -13325,7 +13453,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Samuel\",\n    \"last_name\": \"Kibet\",\n    \"email\": \"applicant08@flow.test\",\n    \"phone\": \"+254700100008\",\n    \"password\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Samuel\",\n    \"last_name\": \"Kibet\",\n    \"email\": \"applicant08@flow.test\",\n    \"phone\": \"+254700100008\",\n    \"password\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -13417,7 +13545,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Esther\",\n    \"last_name\": \"Wambui\",\n    \"email\": \"applicant09@flow.test\",\n    \"phone\": \"+254700100009\",\n    \"password\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Esther\",\n    \"last_name\": \"Wambui\",\n    \"email\": \"applicant09@flow.test\",\n    \"phone\": \"+254700100009\",\n    \"password\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -13509,7 +13637,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Njeri\",\n    \"last_name\": \"Gathoni\",\n    \"email\": \"applicant10@flow.test\",\n    \"phone\": \"+254700100010\",\n    \"password\": \"Test#Pass123!\"\n}",
+                            "raw": "{\n    \"user_type_id\": 1,\n    \"first_name\": \"Njeri\",\n    \"last_name\": \"Gathoni\",\n    \"email\": \"applicant10@flow.test\",\n    \"phone\": \"+254700100010\",\n    \"password\": \"Test#Pass123!\",\n    \"accept_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -13656,7 +13784,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"contact_person_name\": \"Amina Wanjiru\",\n    \"contact_person_email\": \"applicant01@flow.test\",\n    \"total_amount_requested\": 950000\n}",
+                            "raw": "{\n    \"contact_person_name\": \"Amina Wanjiru\",\n    \"contact_person_email\": \"applicant01@flow.test\",\n    \"total_amount_requested\": 950000,\n    \"accept_application_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -14164,7 +14292,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"contact_person_name\": \"Joseph Otieno\",\n    \"contact_person_email\": \"applicant02@flow.test\",\n    \"total_amount_requested\": 800000,\n    \"round_answers\": [\n        {\n            \"question_id\": {{ref_question_r1_q_r1_01_id}},\n            \"response\": \"Only one answer\"\n        }\n    ]\n}",
+                            "raw": "{\n    \"accept_application_terms\": true,\n    \"contact_person_name\": \"Joseph Otieno\",\n    \"contact_person_email\": \"applicant02@flow.test\",\n    \"total_amount_requested\": 800000,\n    \"round_answers\": [\n        {\n            \"question_id\": {{ref_question_r1_q_r1_01_id}},\n            \"response\": \"Only one answer\"\n        }\n    ]\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -14232,6 +14360,11 @@
                                     "key": "pitch_deck_file",
                                     "type": "file",
                                     "src": "tests/Fixtures/ProgramFlow/files/xss.txt.pdf"
+                                },
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
                                 }
                             ]
                         }
@@ -14296,6 +14429,11 @@
                                     "key": "pitch_deck_file",
                                     "type": "file",
                                     "src": "tests/Fixtures/ProgramFlow/files/fake-exe.pdf"
+                                },
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
                                 }
                             ]
                         }
@@ -14360,6 +14498,11 @@
                                     "key": "pitch_deck_file",
                                     "type": "file",
                                     "src": "tests/Fixtures/ProgramFlow/files/oversized.pdf"
+                                },
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
                                 }
                             ]
                         }
@@ -14408,7 +14551,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"contact_person_name\": \"Joseph Otieno\",\n    \"contact_person_email\": \"applicant02@flow.test\",\n    \"total_amount_requested\": 800000,\n    \"business_id\": 999999\n}",
+                            "raw": "{\n    \"contact_person_name\": \"Joseph Otieno\",\n    \"contact_person_email\": \"applicant02@flow.test\",\n    \"total_amount_requested\": 800000,\n    \"business_id\": 999999,\n    \"accept_application_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -14550,6 +14693,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "GreenLeaf Agritech Ltd",
@@ -14997,6 +15145,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Maziwa Fresh Dairy Cooperative",
                                     "type": "text"
@@ -15258,6 +15411,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Savannah Poultry Hub",
@@ -15521,6 +15679,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Highland Grain Millers",
                                     "type": "text"
@@ -15783,6 +15946,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Kilimo Smart Irrigation",
                                     "type": "text"
@@ -16044,6 +16212,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Mama Njeri Mushroom Growers",
@@ -16309,7 +16482,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"contact_person_name\": \"Peter Odhiambo\",\n    \"contact_person_email\": \"applicant04@flow.test\",\n    \"total_amount_requested\": 1000000,\n    \"round_answers\": [\n        {\n            \"question_id\": {{ref_question_r1_q_r1_01_id}},\n            \"response\": \"Smallholder farmers lose income after harvest; we give them reliable buyers and storage.\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_q_r1_02_id}},\n            \"response\": \"Early revenue\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_q_r1_03_id}},\n            \"response\": \"[\\\"Food security\\\",\\\"Rural income\\\"]\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_q_r1_04_id}},\n            \"response\": \"2024-02-15\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_counties_id}},\n            \"response\": \"[\\\"Kisumu\\\"]\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_business_age_id}},\n            \"response\": \"6\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_registered_id}},\n            \"response\": \"yes\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_certificate_id}},\n            \"response\": \"yes\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_value_chain_id}},\n            \"response\": \"Aquaculture\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_employees_id}},\n            \"response\": \"15\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_smallholders_id}},\n            \"response\": \"no\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_ko_1_id}},\n            \"response\": \"Yes\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_ko_2_id}},\n            \"response\": \"Yes\"\n        }\n    ]\n}",
+                            "raw": "{\n    \"accept_application_terms\": true,\n    \"contact_person_name\": \"Peter Odhiambo\",\n    \"contact_person_email\": \"applicant04@flow.test\",\n    \"total_amount_requested\": 1000000,\n    \"round_answers\": [\n        {\n            \"question_id\": {{ref_question_r1_q_r1_01_id}},\n            \"response\": \"Smallholder farmers lose income after harvest; we give them reliable buyers and storage.\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_q_r1_02_id}},\n            \"response\": \"Early revenue\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_q_r1_03_id}},\n            \"response\": \"[\\\"Food security\\\",\\\"Rural income\\\"]\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_q_r1_04_id}},\n            \"response\": \"2024-02-15\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_counties_id}},\n            \"response\": \"[\\\"Kisumu\\\"]\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_business_age_id}},\n            \"response\": \"6\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_registered_id}},\n            \"response\": \"yes\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_certificate_id}},\n            \"response\": \"yes\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_value_chain_id}},\n            \"response\": \"Aquaculture\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_employees_id}},\n            \"response\": \"15\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_smallholders_id}},\n            \"response\": \"no\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_ko_1_id}},\n            \"response\": \"Yes\"\n        },\n        {\n            \"question_id\": {{ref_question_r1_ko_2_id}},\n            \"response\": \"Yes\"\n        }\n    ]\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -16454,6 +16627,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Lakeview Aqua Farms",
@@ -16717,6 +16895,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "FreshRoute Logistics",
                                     "type": "text"
@@ -16979,6 +17162,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Sunrise Honey Collective",
                                     "type": "text"
@@ -17240,6 +17428,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Baraka Organic Fertilizers",
@@ -17801,6 +17994,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Maziwa Fresh Dairy Cooperative",
                                     "type": "text"
@@ -18014,6 +18212,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "OtherCorp Impact Ltd",
                                     "type": "text"
@@ -18221,6 +18424,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "FLOW | Guest Mining Co",
@@ -18572,7 +18780,7 @@
                         },
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n    \"contact_person_name\": \"Late Applicant\",\n    \"contact_person_email\": \"late.applicant@flow.test\",\n    \"total_amount_requested\": 1000\n}",
+                            "raw": "{\n    \"contact_person_name\": \"Late Applicant\",\n    \"contact_person_email\": \"late.applicant@flow.test\",\n    \"total_amount_requested\": 1000,\n    \"accept_application_terms\": true\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -34287,7 +34495,7 @@
                     ]
                 },
                 {
-                    "name": "S9.2 LIPR confirms the paybill payout: M1 released, disbursement completed",
+                    "name": "S9.2 LIPR confirms the paybill payout: M1 released (milestone completed), disbursement completed; the applicant and the team are told",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -34329,49 +34537,6 @@
                                 "type": "text/javascript",
                                 "exec": [
                                     "pm.test('sandbox call ok', () => pm.expect(pm.response.code).to.be.below(300));"
-                                ]
-                            }
-                        }
-                    ]
-                },
-                {
-                    "name": "S9.2w M1 released: milestone completed, disbursement completed; the applicant and the team are told",
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            }
-                        ],
-                        "url": {
-                            "raw": "{{base_url}}/{{ref_cb_supplier_uri}}",
-                            "host": [
-                                "{{base_url}}"
-                            ],
-                            "path": [
-                                "{{ref_cb_supplier_uri}}"
-                            ]
-                        },
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\n    \"requestId\": \"flow-m1\",\n    \"metadata\": {\n        \"listingId\": {{ref_ms_app_001_m1_id}}\n    },\n    \"transaction\": {\n        \"reference\": {{ref_release_m1_ref}},\n        \"id\": \"FLOWM1TX\",\n        \"transactionStatus\": \"Successful\",\n        \"amount\": 380000\n    }\n}",
-                            "options": {
-                                "raw": {
-                                    "language": "json"
-                                }
-                            }
-                        }
-                    },
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "type": "text/javascript",
-                                "exec": [
-                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
-                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
-                                    "pm.test('HTTP 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
                                 ]
                             }
                         }
@@ -43281,6 +43446,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "GreenLeaf Agritech Ltd",
                                     "type": "text"
@@ -43588,6 +43758,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Maziwa Fresh Dairy Cooperative",
@@ -43897,6 +44072,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Savannah Poultry Hub",
                                     "type": "text"
@@ -44204,6 +44384,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Lakeview Aqua Farms",
@@ -44513,6 +44698,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Highland Grain Millers",
                                     "type": "text"
@@ -44821,6 +45011,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "FreshRoute Logistics",
                                     "type": "text"
@@ -45128,6 +45323,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Kilimo Smart Irrigation",
@@ -54413,6 +54613,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "GreenLeaf Agritech Ltd",
                                     "type": "text"
@@ -54719,6 +54924,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Maziwa Fresh Dairy Cooperative",
@@ -55027,6 +55237,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Savannah Poultry Hub",
                                     "type": "text"
@@ -55333,6 +55548,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Lakeview Aqua Farms",
@@ -55641,6 +55861,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Highland Grain Millers",
                                     "type": "text"
@@ -55948,6 +56173,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "FreshRoute Logistics",
                                     "type": "text"
@@ -56254,6 +56484,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Kilimo Smart Irrigation",
@@ -58428,6 +58663,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "GreenLeaf Agritech Ltd",
                                     "type": "text"
@@ -58734,6 +58974,11 @@
                         "body": {
                             "mode": "formdata",
                             "formdata": [
+                                {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
                                 {
                                     "key": "startup_name",
                                     "value": "Maziwa Fresh Dairy Cooperative",
@@ -59363,6 +59608,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Savannah Poultry Hub",
                                     "type": "text"
@@ -59670,6 +59920,11 @@
                             "mode": "formdata",
                             "formdata": [
                                 {
+                                    "key": "accept_application_terms",
+                                    "value": "1",
+                                    "type": "text"
+                                },
+                                {
                                     "key": "startup_name",
                                     "value": "Lakeview Aqua Farms",
                                     "type": "text"
@@ -59948,7 +60203,7 @@
                     ]
                 },
                 {
-                    "name": "ISO-14a[active] ISO: OtherCorp cannot list the applications of HFF's Round 2 (active / not selected)",
+                    "name": "ISO-14a[active] ISO: OtherCorp cannot list the applications of HFF's Round 2 (active / not selected / advanced; F-1402, fixed)",
                     "request": {
                         "method": "GET",
                         "header": [
@@ -59991,7 +60246,7 @@
                     ]
                 },
                 {
-                    "name": "ISO-14a[not_selected] ISO: OtherCorp cannot list the applications of HFF's Round 2 (active / not selected)",
+                    "name": "ISO-14a[not_selected] ISO: OtherCorp cannot list the applications of HFF's Round 2 (active / not selected / advanced; F-1402, fixed)",
                     "request": {
                         "method": "GET",
                         "header": [
@@ -60034,7 +60289,7 @@
                     ]
                 },
                 {
-                    "name": "ISO-14a[advanced] ISO: OtherCorp cannot list the applications of HFF's Round 2 (active / not selected)",
+                    "name": "ISO-14a[advanced] ISO: OtherCorp cannot list the applications of HFF's Round 2 (active / not selected / advanced; F-1402, fixed)",
                     "request": {
                         "method": "GET",
                         "header": [
@@ -60077,7 +60332,7 @@
                     ]
                 },
                 {
-                    "name": "ISO-14c ISO: OtherCorp cannot read the suppliers (and their bank / M-Pesa details) of an HFF milestone",
+                    "name": "ISO-14c ISO: OtherCorp cannot read the suppliers (and their bank / M-Pesa details) of an HFF milestone (F-1404, fixed)",
                     "request": {
                         "method": "GET",
                         "header": [
@@ -60119,7 +60374,180 @@
                     ]
                 },
                 {
-                    "name": "ISO-14d ISO: OtherCorp cannot generate applications into HFF's program",
+                    "name": "sign in applicant01",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/login",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "login"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"applicant01@flow.test\",\"password\":\"Test#Pass123!\",\"browserLoginCheck\":true}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "const j = pm.response.json();",
+                                    "pm.test('signed in', () => pm.expect(j.token, 'token').to.be.a('string'));",
+                                    "pm.collectionVariables.set('token_applicant01', j.token);",
+                                    "if (j.user) pm.collectionVariables.set('actor_applicant01_id', j.user.id);"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "ISO-14c2 The applicant sees M1's suppliers, without where they are paid",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{token_applicant01}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/programs/milestones/{{ref_ms_app_001_m1_id}}/suppliers",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "programs",
+                                "milestones",
+                                "{{ref_ms_app_001_m1_id}}",
+                                "suppliers"
+                            ]
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
+                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
+                                    "pm.test('HTTP 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                                    "pm.test(\"body has no mpesa_paybill_number\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"mpesa_paybill_number\"));",
+                                    "pm.test(\"body has no bank_account_number\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"bank_account_number\"));",
+                                    "pm.test(\"body has no 400200\", () => pm.expect(pm.response.text().toLowerCase()).not.to.include(\"400200\"));"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "sign in po",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/login",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "login"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\"email\":\"po@hff.test\",\"password\":\"Test#Pass123!\",\"browserLoginCheck\":true}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "const j = pm.response.json();",
+                                    "pm.test('signed in', () => pm.expect(j.token, 'token').to.be.a('string'));",
+                                    "pm.collectionVariables.set('token_po', j.token);",
+                                    "if (j.user) pm.collectionVariables.set('actor_po_id', j.user.id);"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "ISO-14c3 The PO sees M1's suppliers with their payment details",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{token_po}}"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{base_url}}/api/v1/programs/milestones/{{ref_ms_app_001_m1_id}}/suppliers",
+                            "host": [
+                                "{{base_url}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "programs",
+                                "milestones",
+                                "{{ref_ms_app_001_m1_id}}",
+                                "suppliers"
+                            ]
+                        }
+                    },
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "let j = null; try { j = pm.response.json(); } catch (e) {}",
+                                    "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
+                                    "pm.test('HTTP 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                                ]
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "ISO-14d ISO: OtherCorp cannot generate applications into HFF's program (F-1407, fixed: Test Mode only, the program's own team only)",
                     "request": {
                         "method": "POST",
                         "header": [
@@ -60261,52 +60689,6 @@
                                     "let j = null; try { j = pm.response.json(); } catch (e) {}",
                                     "const at = (o, p) => p.split(\".\").reduce((v, k) => (v === undefined || v === null) ? undefined : v[k], o);",
                                     "pm.test('HTTP 403', () => pm.expect(pm.response.code).to.be.oneOf([403]));"
-                                ]
-                            }
-                        }
-                    ]
-                },
-                {
-                    "name": "sign in po",
-                    "request": {
-                        "method": "POST",
-                        "header": [
-                            {
-                                "key": "Content-Type",
-                                "value": "application/json"
-                            }
-                        ],
-                        "url": {
-                            "raw": "{{base_url}}/api/v1/login",
-                            "host": [
-                                "{{base_url}}"
-                            ],
-                            "path": [
-                                "api",
-                                "v1",
-                                "login"
-                            ]
-                        },
-                        "body": {
-                            "mode": "raw",
-                            "raw": "{\"email\":\"po@hff.test\",\"password\":\"Test#Pass123!\",\"browserLoginCheck\":true}",
-                            "options": {
-                                "raw": {
-                                    "language": "json"
-                                }
-                            }
-                        }
-                    },
-                    "event": [
-                        {
-                            "listen": "test",
-                            "script": {
-                                "type": "text/javascript",
-                                "exec": [
-                                    "const j = pm.response.json();",
-                                    "pm.test('signed in', () => pm.expect(j.token, 'token').to.be.a('string'));",
-                                    "pm.collectionVariables.set('token_po', j.token);",
-                                    "if (j.user) pm.collectionVariables.set('actor_po_id', j.user.id);"
                                 ]
                             }
                         }

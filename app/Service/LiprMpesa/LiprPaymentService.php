@@ -65,12 +65,9 @@ class LiprPaymentService
         return $this->disburse('to_mobile', $fields);
     }
 
-    public function toPaybill(string $walletAccount, string $paybillNumber, string $paybillAccount, float $amountKes): array
+    public function toPaybill(string $walletAccount, string $paybillNumber, string $paybillAccount, float $amountKes, ?int $milestoneId = null): array
     {
-        $fields = [
-            "requestId" => 'stk-' . now()->format('YmdHis') . '-' . uniqid(),
-            "resultUrl" => $this->callbackUrl,
-            "timeoutUrl" => $this->callbackUrl . '/timeout',
+        $fields = $this->resultFields($milestoneId) + [
             "wallet" => $walletAccount,
             "narration" => 'Mobile Money Transfer',
             // ISSUE-22 (owner): the supplier's own paybill: businessNumber is the paybill, account is their account reference
@@ -85,13 +82,9 @@ class LiprPaymentService
         return $this->disburse('to_paybill', $fields);
     }
 
-    public function toTill(string $walletAccount, string $tillNumber, float $amountKes): array
+    public function toTill(string $walletAccount, string $tillNumber, float $amountKes, ?int $milestoneId = null): array
     {
-        $fields = [
-            "requestId" => 'stk-' . now()->format('YmdHis') . '-' . uniqid(),
-            "resultUrl" => $this->callbackUrl,
-            "timeoutUrl" => $this->callbackUrl . '/timeout',
-
+        $fields = $this->resultFields($milestoneId) + [
             "wallet" => $walletAccount,
             "narration" => 'Mobile Money Transfer',
             "recipients" => [
@@ -145,6 +138,26 @@ class LiprPaymentService
         ];
 
         return $this->disburse('to_wallet', $fields);
+    }
+
+    /**
+     * Where LIPR sends a payout's result. F-900: a milestone payout (paybill or till, as the mobile and wallet ones
+     * already did) goes to the milestone callback with the milestone id, which releases the milestone; it used to go to
+     * the generic callback, so a supplier paid by paybill or till left its milestone "processing" for ever. Other
+     * payouts (withdrawals) keep the generic callback.
+     */
+    private function resultFields(?int $milestoneId): array
+    {
+        $fields = ["requestId" => 'stk-' . now()->format('YmdHis') . '-' . uniqid()];
+        if ($milestoneId) {
+            return $fields + [
+                "resultUrl" => LiprCallback::url('/lipr-callback/transfer-to-supplier'),
+                "timeoutUrl" => LiprCallback::url('/lipr-callback/timeout'),
+                "metadata" => ["listingId" => $milestoneId],
+            ];
+        }
+
+        return $fields + ["resultUrl" => $this->callbackUrl, "timeoutUrl" => $this->callbackUrl . '/timeout'];
     }
 
     // ─── Core Disburse ──────────────────────────────────────────────────
