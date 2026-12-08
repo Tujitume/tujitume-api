@@ -99,10 +99,10 @@ return [
 //    ],
 
     'lipr' => [
-        'base_path' => 'https://api.sandbox.lipr.io',
-        'api_key' => 'api_test_3f30c671f57d4f2f9eaa65971f7e8f48',
-        'api_secret' => 'mdsxMNy69bCOCTBHpgpaN3VZxmjuPPLKhbOJ4-i-_BcQ6Y6eig14XL9TkoflUbbI',
-        'subscription_key' => 'a7e4372b-6926-405c-ac05-f25f74256f90',
+        'base_path' => 'https://api.prod.lipr.io',
+        'api_key' => 'api_live_d9c7bbc38f4a412f88bc8f19288226b9',
+        'api_secret' => 'jNJdccQfb0oVC2pl8BfOynFVc-KoQWreBHtvHDiXpc-eKCPN7EVNf8dYwVcj3jnh',
+        'subscription_key' => 'bb41577b-29c5-4ed9-9ec6-0220a82b7e91',
         // ISSUE-48: callback URLs are signed with this (default: APP_KEY); set LIPR_VERIFY_CALLBACKS=false only to let
         // transfers started before the deploy (unsigned URLs) finish, then switch it back on
         'callback_secret' => env('LIPR_CALLBACK_SECRET'),
@@ -116,6 +116,11 @@ return [
     //     'api_secret' => 'mdsxMNy69bCOCTBHpgpaN3VZxmjuPPLKhbOJ4-i-_BcQ6Y6eig14XL9TkoflUbbI',
     //     'subscription_key' => 'a7e4372b-6926-405c-ac05-f25f74256f90'
     // ],
+
+    // LIPR_BASE_PATH=https://api.prod.lipr.io
+    // LIPR_API_KEY=api_live_d9c7bbc38f4a412f88bc8f19288226b9
+    // LIPR_API_SECRET=jNJdccQfb0oVC2pl8BfOynFVc-KoQWreBHtvHDiXpc-eKCPN7EVNf8dYwVcj3jnh
+    // LIPR_SUBSCRIPTION_KEY=bb41577b-29c5-4ed9-9ec6-0220a82b7e91
     
     'pusher' => [
         'app_id' => 'key.tujitume_e2f45h7',
