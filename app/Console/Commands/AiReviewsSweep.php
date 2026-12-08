@@ -22,7 +22,9 @@ class AiReviewsSweep extends Command
     {
         if (! config('ai_review.enabled')) return self::SUCCESS;
 
-        $rounds = ProgramRound::whereIn('review_method', ['ai_assisted', 'ai_only'])->whereNotIn('status', ['draft', 'finalized'])->get();
+        // Demo rounds are left out: their applicants are made-up people and the AI never spends tokens on them
+        $rounds = ProgramRound::whereIn('review_method', ['ai_assisted', 'ai_only'])->whereNotIn('status', ['draft', 'finalized'])
+            ->whereNotIn('id', \App\Service\Demo\DemoWorld::demoRoundIds())->get();
 
         foreach ($rounds as $round) {
             if ($round->ai_review_paused_at) continue; // stopped by the program owner

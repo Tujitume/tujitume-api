@@ -81,7 +81,7 @@ describe('Round 1 match scoring', function () {
             'response' => json_encode(['region' => 'Central Africa', 'country' => 'Kenya']),
         ]];
         $applicationsBefore = ProgramApplication::count();
-        $applicationResponse = $this->actingAsApplicant()->postJson("/api/v1/programs/{$programId}/applications", [
+        $applicationResponse = $this->actingAsApplicant()->postJson("/api/v1/programs/{$programId}/applications", ['accept_application_terms' => true, 
             'business_id' => $business->id,
             'startup_name' => 'Northstar Foods',
             'contact_person_name' => 'Amina Otieno',
@@ -99,7 +99,7 @@ describe('Round 1 match scoring', function () {
 
         // With a minimum the answer reaches (20), the same application is accepted
         Program::whereKey($programId)->update(['match_score_limit' => 20]);
-        $applicationResponse = $this->actingAsApplicant()->postJson("/api/v1/programs/{$programId}/applications", [
+        $applicationResponse = $this->actingAsApplicant()->postJson("/api/v1/programs/{$programId}/applications", ['accept_application_terms' => true, 
             'business_id' => $business->id,
             'startup_name' => 'Northstar Foods',
             'contact_person_name' => 'Amina Otieno',
@@ -167,7 +167,7 @@ describe('Round 1 match scoring', function () {
         $questionId = $question->json('data.id') ?? $question->json('data.data.id');
 
         ProgramRound::whereKey($roundId)->update(['status' => 'published']);
-        $applied = $this->actingAsApplicant()->postJson("/api/v1/programs/{$programId}/applications", [
+        $applied = $this->actingAsApplicant()->postJson("/api/v1/programs/{$programId}/applications", ['accept_application_terms' => true, 
             'startup_name' => 'Northstar Foods', 'contact_person_name' => 'Amina Otieno', 'contact_person_email' => 'amina@example.test',
             'total_amount_requested' => 1000,
             'round_answers' => [['question_id' => $questionId, 'response' => 'no']],
@@ -375,7 +375,7 @@ describe('Round 1 match scoring', function () {
             'question_type' => 'file_upload', 'options' => ['document', 'type:pdf', 'max_files:2'],
             'is_required' => true, 'display_order' => 1,
         ]);
-        $apply = fn (array $files) => $this->actingAsApplicant()->post("/api/v1/programs/{$this->program->id}/applications", [
+        $apply = fn (array $files) => $this->actingAsApplicant()->post("/api/v1/programs/{$this->program->id}/applications", ['accept_application_terms' => true, 
             'startup_name' => 'Northstar Foods', 'contact_person_name' => 'Amina Otieno', 'contact_person_email' => 'amina@example.test',
             'sector' => 'Food', 'headquarters_location' => 'Nairobi', 'total_amount_requested' => 1,
             'round_answers' => [['question_id' => $question->id, 'files' => $files]],

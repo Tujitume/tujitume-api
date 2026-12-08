@@ -56,6 +56,9 @@
 							<li  class="{{ Request::is('admin/prospects') ? 'active' : '' }}">
 								<a href="{{ url('admin/prospects') }}"><img style="width: 18px;" src="{{ asset('images/admin/prospects.png') }}" /> <span>Prospects</span></a>
 							</li>
+							<li class="{{ Request::is('admin/action-acknowledgements') ? 'active' : '' }}">
+								<a href="{{ route('admin.action_acknowledgements') }}"><i class="fa fa-list-alt"></i> <span>Action &amp; policy records</span></a>
+							</li>
 
 							<li class="{{ Request::is('admin/non-compliance*') ? 'active' : '' }}">
 								<a href="{{ route('admin.non_compliance.index') }}"><i class="fe fe-warning"></i> <span>Non-compliance</span></a>

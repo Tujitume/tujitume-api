@@ -208,7 +208,8 @@ class ProposalService
             'method' => $staffId ? 'staff_recorded' : 'link', 'recorded_by_admin_id' => $staffId,
             // trial: starter credits for a few days until the first invoice is paid; pay_now: no credits until it is paid
             'first_payment' => ($who['first_payment'] ?? null) === 'pay_now' ? 'pay_now' : 'trial'];
-        $proposal->update(['status' => 'accepted', 'accepted_at' => now(), 'acceptance_meta' => $meta]);
+        // pdf_path cleared: the next download is made again, with the Accepted stamp
+        $proposal->update(['status' => 'accepted', 'accepted_at' => now(), 'acceptance_meta' => $meta, 'pdf_path' => null]);
         Audit::record('proposal.accepted', $proposal, ['status' => 'sent'], ['acceptance' => $meta], $staffId ? ['admin', $staffId] : ['system', null]);
         $this->leads->advance($proposal->lead, 'accepted');
         // The customer's own account (opened now when they have none yet), then the contract linked to it

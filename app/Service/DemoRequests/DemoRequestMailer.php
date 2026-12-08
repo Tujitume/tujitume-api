@@ -71,9 +71,15 @@ class DemoRequestMailer
         ], (string) config('mail.tujitume.contact_email', 'info@tujitume.com'));
     }
 
-    /** Short on purpose: the rest is explained inside the demo. $fullAccessLink: one-time sign-up for the real account */
-    public function trialReady(DemoRequest $r, string $accessLink, ?string $fullAccessLink = null): bool
+    /**
+     * Short on purpose: the rest is explained inside the demo. Full access goes through a proposal or a pilot (owner,
+     * 2026-12-08: no account is created straight from the email), so the links open those requests in the demo's own
+     * workspace (Billing › request, after signing in).
+     */
+    public function trialReady(DemoRequest $r, string $accessLink): bool
     {
+        $workspace = self::origin($accessLink);
+
         return $this->send('Your Tujitume demo account is ready', self::VIEW, [
             'title' => 'Your demo account is ready',
             'greeting' => 'Hi '.$this->firstName($r).',',
@@ -86,10 +92,21 @@ class DemoRequestMailer
             ],
             'button_href' => $accessLink,
             'button_label' => 'Set password and open demo',
-            'secondary_text' => $fullAccessLink ? 'Ready for full access already?' : null,
-            'secondary_href' => $fullAccessLink,
-            'secondary_label' => 'Create your full account',
+            'secondary_text' => 'Ready for full access already?',
+            'secondary_links' => [
+                ['label' => 'Request a proposal', 'href' => $workspace.'/request/proposal'],
+                ['label' => 'start a pilot', 'href' => $workspace.'/request/pilot'],
+            ],
         ], $r->email);
+    }
+
+    /** scheme://host[:port] of a link (the demo workspace address) */
+    private static function origin(string $link): string
+    {
+        $parts = parse_url($link);
+        if (empty($parts['host'])) return rtrim((string) config('app.frontend_url', config('app.url')), '/');
+
+        return ($parts['scheme'] ?? 'https').'://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '');
     }
 
     public function rejected(DemoRequest $r): bool
@@ -147,13 +164,14 @@ class DemoRequestMailer
             'title' => 'Set up your workspace',
             'greeting' => $first ? 'Hi '.$first.',' : 'Hello,',
             'paragraphs' => [
-                $hasAgreement ? 'Thank you for accepting our proposal. The next step is to create your organization\'s Tujitume account and workspace.'
+                $hasAgreement ? 'Thank you for your payment. The next step is to create your organization\'s Tujitume account and workspace.'
                     : 'You have been invited to create your organization\'s Tujitume account and workspace.',
                 'The link below is personal: it only works for '.$email.' and only once. '.($hasAgreement
-                    ? 'You do not need to choose a subscription plan: your plan is the one in the proposal you accepted, and our team activates it after you register.'
+                    ? 'You do not need to choose a subscription plan: your plan is the one in the proposal you accepted and it is paid. The details you already gave us are filled in for you, so you only check them.'
                     : 'After you create the account you will choose a subscription plan and pay, and then your workspace opens.'),
+                ...($hasAgreement && $r?->hasTrial() ? ['Your demo account closed when you paid. Everything continues in your full account.'] : []),
             ],
-            'details' => ['Link valid until' => $expires],
+            'details' => $hasAgreement ? ['Link valid until' => 'You create your account', 'Invoice page' => 'The same link is on your paid invoice page'] : ['Link valid until' => $expires],
             'button_href' => $inviteLink,
             'button_label' => 'Create your account',
             'footnote' => 'If you did not expect this email you can ignore it.',

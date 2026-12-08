@@ -46,6 +46,7 @@ class PublicProgramPreviewController extends Controller
                     ->where('user_id', Auth::id())
                     ->exists();
             }
+            $program->setAttribute('organization_name', $program->owner?->display_name);
 
             return ApiContract::itemResponse(
                 'Program fetched successfully.',

@@ -41,7 +41,7 @@ class Controller extends BaseController
 
         $this->api_base_url = config('app.api_base_url');
         $this->site_url = 'https://tujitume.com/';
-        $this->tujitume_fee = (float) Setting::where('key', 'tujitume_fee')->first()?->value ?? 5;
+        $this->tujitume_fee = Setting::platformFeePercent();
 
         // From the container, so tests can swap in a fixed rate instead of calling the rates API on every request
         $this->converter = app(CurrencyConverter::class);

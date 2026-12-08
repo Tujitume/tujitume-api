@@ -12,7 +12,8 @@
             </ul>
         </div>
         <div class="col-sm-5 col text-right">
-            <a href="{{ route('admin.demo_requests.index') }}" class="btn btn-sm {{ Request::is('admin/demo-requests') ? 'btn-primary' : 'btn-outline-primary' }}">Requests</a>
+            <a href="{{ route('admin.demo_requests.index') }}" class="btn btn-sm {{ Request::is('admin/demo-requests') && request('type') !== 'info' ? 'btn-primary' : 'btn-outline-primary' }}">Demo requests</a>
+            <a href="{{ route('admin.demo_requests.index', ['type' => 'info']) }}" class="btn btn-sm {{ Request::is('admin/demo-requests') && request('type') === 'info' ? 'btn-primary' : 'btn-outline-primary' }}">Inquiries</a>
             <a href="{{ route('admin.demo_requests.templates') }}" class="btn btn-sm {{ Request::is('admin/demo-requests/templates') ? 'btn-primary' : 'btn-outline-primary' }}">Proposal templates</a>
             <a href="{{ route('admin.demo_requests.invites') }}" class="btn btn-sm {{ Request::is('admin/demo-requests/invites') ? 'btn-primary' : 'btn-outline-primary' }}">Sign-up links</a>
         </div>

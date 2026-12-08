@@ -151,7 +151,7 @@ class LiprPaymentService
 
     public function disburse(string $payment_type, array $paymentFields): array
     {
-        $token = $this->liprAuth->authorize();
+        $token = null;
 
         if($payment_type === 'to_mobile') {
             $url   = $this->basePath . '/partners/v1/payments/mobile-money/send';
@@ -180,6 +180,12 @@ class LiprPaymentService
 
         $fields =  $paymentFields;
 
+        // Demo test money never reaches LIPR: the demo ledger answers (or refuses a payment that would mix with real money)
+        if (($demo = \App\Service\Demo\DemoMoney::intercept('POST', $url, $fields)) !== null) {
+            return $demo;
+        }
+
+        $token = $this->liprAuth->authorize();
         $response = $this->post($url, $fields, $token);
         $decoded  = json_decode($response, true);
 

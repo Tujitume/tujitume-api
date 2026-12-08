@@ -7,6 +7,7 @@ use App\Models\DemoRequest;
 use App\Models\ProgramRegistrationInvite;
 use App\Service\DemoRequests\DemoAccountHandoff;
 use App\Service\DemoRequests\DemoRequestService;
+use App\Service\Account\MarketingSubscription;
 use App\Service\Misc\ErrorLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -38,6 +39,8 @@ class DemoRequestController extends Controller
             // Spam controls: a field people never see, and the captcha when one is configured
             'website' => ['nullable', 'string', 'max:200'],
             'captcha_token' => ['nullable', 'string', 'max:4000'],
+            'consent_locale' => ['nullable', 'in:en,sw'],
+            'marketing_opt_in' => ['nullable', 'boolean'],
         ]);
         $data['request_type'] = DemoRequest::normalizeRequestType($data['request_type']);
         $data['email'] = strtolower(trim($data['email']));
@@ -47,10 +50,21 @@ class DemoRequestController extends Controller
             return response()->json(['message' => 'Thank you. Your request was sent. We have emailed you a confirmation and will reply soon.'], 201);
         }
 
+        $consentLocale = $data['consent_locale'] ?? 'en';
+        $marketingOptIn = (bool) ($data['marketing_opt_in'] ?? false);
+
         // Commercial module seam: pilot and proposal requests (their accounts, one open request each)
         $gate = app()->bound('commercial.request_gate') ? app('commercial.request_gate')($data, $request->ip()) : null;
-        if (isset($gate['body'])) return response()->json($gate['body'], $gate['status']);
-        unset($data['website'], $data['captcha_token']);
+        if (isset($gate['body'])) {
+            if ($marketingOptIn && ($gate['status'] ?? 500) >= 200 && ($gate['status'] ?? 500) < 300) {
+                $marketing = app(MarketingSubscription::class);
+                $token = $marketing->recordOptIn($data['email'], $consentLocale, auth('sanctum')->id());
+                $marketing->sendConfirmation($data['email'], $token);
+            }
+
+            return response()->json($gate['body'], $gate['status']);
+        }
+        unset($data['website'], $data['captcha_token'], $data['consent_locale'], $data['marketing_opt_in']);
 
         if (! $gate && ($duplicate = $this->requests->openDuplicate($data['email'], $data['request_type']))) {
             return response()->json([
@@ -61,7 +75,7 @@ class DemoRequestController extends Controller
         }
 
         try {
-            $this->requests->submit($data);
+            $this->requests->submit($data, $consentLocale, $marketingOptIn, auth('sanctum')->id());
 
             return response()->json([
                 'message' => $this->requests->submittedMessage ?? ($data['request_type'] === DemoRequest::TYPE_DEMO
@@ -91,7 +105,8 @@ class DemoRequestController extends Controller
         $r = $invite->demoRequest;
         [$first, $last] = array_pad(preg_split('/\s+/', trim((string) ($invite->name ?? $r?->name)), 2) ?: [], 2, '');
         // What they already gave in their demo account (its owner set a phone and display name on the way in)
-        $demoUser = $r?->trial_user_id && $r->hasTrial() ? \App\Models\Auth\User::find($r->trial_user_id, ['id', 'first_name', 'last_name', 'phone', 'password']) : null;
+        $demoUser = $r?->trial_user_id && $r->hasTrial() ? \App\Models\Auth\User::find($r->trial_user_id, ['id', 'first_name', 'last_name', 'phone', 'password', 'organization_id']) : null;
+        $prefill = app(\App\Service\DemoRequests\InvitePrefill::class)->for($invite, $demoUser);
 
         return response()->json(['data' => [
             'email' => $invite->email,
@@ -100,9 +115,11 @@ class DemoRequestController extends Controller
             'phone' => $demoUser?->phone ?: null,
             // true: the full account keeps the demo's password, so the page does not ask for one
             'password_set' => (bool) ($demoUser?->getAttributes()['password'] ?? null),
-            'org_name' => $r?->org,
+            'org_name' => $prefill['organizationName'] ?? $r?->org,
             'program_industry_id' => $r?->program_industry_id,
             'expires_at' => $invite->expires_at->toIso8601String(),
+            // the rest of the form, keyed by its field names: what their demo and their request already say
+            'prefill' => (object) $prefill,
         ]]);
     }
 
@@ -139,7 +156,11 @@ class DemoRequestController extends Controller
         return is_object($token) && str_starts_with((string) ($token->name ?? ''), DemoAccountHandoff::TOKEN_PREFIX);
     }
 
-    /** POST trial/request-full-access (signed in, demo account): the one-time sign-up link, opened straight away */
+    /**
+     * POST trial/request-full-access (signed in, demo account). Full access goes through a proposal or a pilot (owner,
+     * 2026-12-08), never a sign-up straight from the demo: this only says where to ask (Billing › request). The
+     * one-time sign-up link is sent once the proposal or pilot is accepted and paid.
+     */
     public function requestFullAccess(): JsonResponse
     {
         $r = $this->requests->forTrialUser(Auth::user());
@@ -150,22 +171,9 @@ class DemoRequestController extends Controller
             return response()->json(['message' => 'You are viewing this demo as an admin. Use "Give full access" on the admin page instead.'], 403);
         }
 
-        try {
-            $url = $this->requests->fullAccessFromDemo($r);
-
-            return response()->json([
-                'message' => 'Opening the sign-up for your full account.',
-                'data' => [
-                    'invite_url' => $url,
-                    'full_access_requested_at' => $r->fresh()->full_access_requested_at?->toIso8601String(),
-                ],
-            ]);
-        } catch (\RuntimeException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
-        } catch (\Throwable $e) {
-            ErrorLogService::report($e, ['demo_request_id' => $r->id]);
-
-            return response()->json(['message' => 'Something went wrong, please try again later.'], 500);
-        }
+        return response()->json([
+            'message' => 'Request a proposal or start a pilot to get your full account.',
+            'data' => ['proposal' => '/request/proposal', 'pilot' => '/request/pilot'],
+        ]);
     }
 }

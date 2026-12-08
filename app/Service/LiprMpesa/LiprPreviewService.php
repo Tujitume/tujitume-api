@@ -33,6 +33,12 @@ class LiprPreviewService
             throw new \InvalidArgumentException('Unsupported LIPR preview type.');
         }
 
+        // A demo account's preview comes from the demo ledger (test money has no fees); never from LIPR
+        $demoUrl = '/partners/v1' . self::ENDPOINTS[$type];
+        if (($demo = \App\Service\Demo\DemoMoney::intercept('POST', $demoUrl, $payload)) !== null) {
+            return new Response(new \GuzzleHttp\Psr7\Response(($demo['success'] ?? false) ? 200 : 422, ['Content-Type' => 'application/json'], json_encode($demo)));
+        }
+
         $token = $this->liprAuth->authorize();
         if (!is_string($token) || $token === '') {
             throw new \RuntimeException('Unable to authenticate with LIPR.');

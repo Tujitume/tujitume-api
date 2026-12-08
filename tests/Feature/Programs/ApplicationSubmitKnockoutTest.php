@@ -27,7 +27,7 @@ beforeEach(function () {
 
 function koSubmit($test, string $answer)
 {
-    return $test->actingAs($test->applicantUser, "sanctum")->postJson("/api/v1/programs/{$test->program->id}/applications", [
+    return $test->actingAs($test->applicantUser, "sanctum")->postJson("/api/v1/programs/{$test->program->id}/applications", ['accept_application_terms' => true, 
         'business_id' => $test->business->id, 'startup_name' => 'Shamba Fresh', 'contact_person_name' => 'Amina',
         'contact_person_email' => 'amina@example.test', 'sector' => 'Agriculture', 'headquarters_location' => 'Nakuru, Kenya',
         'total_amount_requested' => 5000, 'current_round_id' => $test->round->id,

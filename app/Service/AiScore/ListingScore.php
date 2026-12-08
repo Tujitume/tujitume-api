@@ -93,6 +93,15 @@ class ListingScore
     {
         $min = null; $max = null; $open = false;
         foreach ($ranges as $range) {
+            // The shared list's codes (config/options.php investment_ranges / turnover_ranges): "10k_100k", "500k_plus"
+            if (preg_match('/^(\d+)(k?)_(?:(\d+)(k?)|(plus))$/', (string) $range, $m)) {
+                $low = (float) $m[1] * ($m[2] === 'k' ? 1000 : 1);
+                $high = ! empty($m[5]) ? INF : (float) $m[3] * ($m[4] === 'k' ? 1000 : 1);
+                $min = $min === null ? $low : min($min, $low);
+                $max = $max === null ? $high : max($max, $high);
+                if ($high === INF) $open = true;
+                continue;
+            }
             $parts = preg_split('/\s*-\s*(?=\D*\d)/', preg_replace('/^[^\d]*/', '', (string) $range));
             $nums = array_values(array_filter(array_map(fn ($p) => preg_replace('/[^\d.]/', '', $p), $parts), 'strlen'));
             if (! $nums) continue;
@@ -108,9 +117,15 @@ class ListingScore
 
     protected function prepareBusinessData( $listing): array
     {
-        [$bizMin, $bizMax] = array_pad(explode('-', $listing->y_turnover ?? '0-0'), 2, 0);
-        if(!$bizMax || $bizMax == 0){
-            $bizMax = $bizMin;
+        // A range code of the shared list ("100k_250k", "500k_plus": the top of an open range is its bottom), or "min-max"
+        if (preg_match('/^\d+k?_(\d+k?|plus)$/', (string) $listing->y_turnover)) {
+            [$bizMin, $bizMax] = self::ranges([$listing->y_turnover]);
+            if ($bizMax === INF) $bizMax = $bizMin;
+        } else {
+            [$bizMin, $bizMax] = array_pad(explode('-', $listing->y_turnover ?? '0-0'), 2, 0);
+            if(!$bizMax || $bizMax == 0){
+                $bizMax = $bizMin;
+            }
         }
 
         return [

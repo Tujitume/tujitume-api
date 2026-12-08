@@ -454,6 +454,10 @@ class CheckoutMpesaController extends Controller
     private function sendInitiatePaymentRequest(array $fields, $token)
     {
         $url = config('services.lipr.base_path') . '/partners/v1/payments/mobile-money/stk';
+        // Demo test money never reaches LIPR: no phone is asked to pay, the demo ledger answers
+        if (($demo = \App\Service\Demo\DemoMoney::intercept('POST', $url, $fields)) !== null) {
+            return $demo;
+        }
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_POST, true);

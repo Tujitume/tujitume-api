@@ -11,7 +11,10 @@ use Illuminate\Database\Eloquent\Model;
 
 class Organization extends Model
 {
-    use HasFactory;
+    use HasFactory, \App\Models\Concerns\NormalizesOptions;
+
+    /** Option fields stored in their one canonical form (config/options.php, NormalizesOptions). */
+    protected array $optionFields = ['organization_type' => 'organization_types', 'legal_structure' => 'legal_structures'];
 
     protected static function newFactory()
     {

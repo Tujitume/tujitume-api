@@ -34,4 +34,12 @@ class Invoice extends Model
 
     public function balanceDueMinor(): int { return max(0, (int) $this->total_minor - (int) $this->amount_paid_minor); }
     public function isPayable(): bool { return in_array($this->status, ['issued', 'overdue'], true) && $this->balanceDueMinor() > 0; }
+
+    /** The emailed link to pay without signing in (customers with no account yet), made on first use */
+    public function payUrl(): string
+    {
+        if (! $this->pay_token) $this->forceFill(['pay_token' => \Illuminate\Support\Str::random(48)])->save();
+
+        return rtrim((string) config('app.app_url'), '/').'/invoice/'.$this->pay_token;
+    }
 }

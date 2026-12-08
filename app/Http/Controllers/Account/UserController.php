@@ -24,6 +24,7 @@ use App\Models\Services\ServiceMessages;
 use App\Models\Services\Services;
 use App\Models\Services\Smilestones;
 use App\Service\Account\AccountDeletionEligibilityService;
+use App\Service\Account\ActionAcknowledgement;
 use App\Service\Account\CalculateUserFunds;
 use App\Service\Misc\ErrorLogService;
 use App\Service\Organization\TeamMemberList;
@@ -639,6 +640,8 @@ class UserController extends Controller
             'image' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'phone' => [$owner ? 'nullable' : 'required', 'string', 'max:20'],
             'password' => ['required', 'confirmed', Password::min(8)->mixedCase()->numbers()],
+            'accept_terms' => ['required', 'accepted'],
+            'consent_locale' => ['nullable', 'in:en,sw'],
         ]);
 
         try {
@@ -680,6 +683,10 @@ class UserController extends Controller
                         'invitation_token_hash' => null,
                         'invitation_expires_at' => null,
                     ]);
+                    ActionAcknowledgement::record($user->id, 'account_activation', ($data['consent_locale'] ?? 'en') === 'sw' ? ActionAcknowledgement::ACCOUNT_STATEMENT_SW : ActionAcknowledgement::ACCOUNT_STATEMENT, [
+                        'terms' => ['url' => 'https://tujitume.com/terms', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                        'privacy' => ['url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                    ], 'user', $user->id);
 
                     return [
                         'external' => true,
@@ -706,6 +713,10 @@ class UserController extends Controller
                     'invitation_token_hash' => null,
                     'invitation_expires_at' => null,
                 ]);
+                ActionAcknowledgement::record($membership->user_id, 'account_activation', ($data['consent_locale'] ?? 'en') === 'sw' ? ActionAcknowledgement::ACCOUNT_STATEMENT_SW : ActionAcknowledgement::ACCOUNT_STATEMENT, [
+                    'terms' => ['url' => 'https://tujitume.com/terms', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                    'privacy' => ['url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                ], 'user', $membership->user_id);
 
                 return $membership->fresh(['user.organizationRole.role']);
             });

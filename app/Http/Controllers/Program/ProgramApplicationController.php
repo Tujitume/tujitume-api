@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Program;
 
+use App\Support\Options;
 use App\Support\ApiContract;
 use App\Support\ListShapes;
 
@@ -25,6 +26,7 @@ use App\Service\Program\RoundMatchScore;
 use App\Service\Program\KnockoutEvaluator;
 use App\Service\Program\RoundHelperService;
 use App\Service\Program\RoundHistoryService;
+use App\Service\Account\ActionAcknowledgement;
 use App\Service\Misc\ErrorLogService;
 use App\Service\Notification\NotificationService;
 use Illuminate\Http\Request;
@@ -233,6 +235,7 @@ class ProgramApplicationController extends Controller
 
             $programData = [
                 ...$program->toArray(),
+                'organization_name' => $program->owner?->display_name,
                 'accepting_applications' => $closedReason === null,
                 'applications_closed_reason' => $closedReason,
                 'status' => \App\Support\ApiContract::statusMeta('program', $program->status),
@@ -331,6 +334,7 @@ class ProgramApplicationController extends Controller
 
             // Closed once the first round is over and applicants have moved to the next round
             if ($closedReason = $program->applicationsClosedReason()) {
+                DB::rollBack();
                 return response()->json(['message' => $closedReason], 422);
             }
 
@@ -359,6 +363,8 @@ class ProgramApplicationController extends Controller
                 'round_documents' => 'nullable|array',
                 'round_documents.*.document_type' => 'required_with:round_documents|string|max:100',
                 'round_documents.*.file' => 'required_with:round_documents|file|max:20480',
+                'accept_application_terms' => 'accepted',
+                'consent_locale' => 'nullable|in:en,sw',
             ]);
 
             // A business is optional. When one is named it must be the applicant's own (a guest cannot name one).
@@ -386,6 +392,7 @@ class ProgramApplicationController extends Controller
             $validated['current_round_id'] = $program->applicationRound()?->id;
 
             if( !$validated['current_round_id']) {
+                DB::rollBack();
                 return response()->json(['message' => 'No round exists for the program.'], 422);
             }
 
@@ -429,6 +436,7 @@ class ProgramApplicationController extends Controller
             $missing = $knockoutQuestionIds->diff($answeredIds);
 
             if ($missing->isNotEmpty()) {
+                DB::rollBack();
                 return response()->json([
                     'message' => 'All knockout questions must be answered.', 'missing_question_ids' => $missing->values(),
                     'round_answers_raw' => $request->input('round_answers'),
@@ -468,8 +476,43 @@ class ProgramApplicationController extends Controller
             }
 
             $application = ProgramApplication::create(
-                Arr::except($validated, ['round_answers', 'round_documents'])
+                Arr::except($validated, ['round_answers', 'round_documents', 'accept_application_terms', 'consent_locale'])
             );
+
+            $termsUrl = $program->application_terms_url ?: 'https://tujitume.com/terms';
+            $privacyUrl = $program->privacy_notice_url ?: 'https://tujitume.com/privacy-policy';
+            $swahili = ($validated['consent_locale'] ?? 'en') === 'sw';
+            ActionAcknowledgement::record(
+                $applicantId,
+                'program_application_submission',
+                $swahili ? ActionAcknowledgement::APPLICATION_STATEMENT_SW : ActionAcknowledgement::APPLICATION_STATEMENT,
+                [['type' => 'application_terms', 'url' => $termsUrl, 'version' => $program->application_terms_url ? ($program->application_terms_version ?: 'unversioned') : ActionAcknowledgement::TUJITUME_POLICY_VERSION]],
+                'program_application',
+                $application->id
+            );
+            $organizationName = $program->owner?->display_name ?: ($swahili ? 'mwenye programu' : 'the program owner');
+            $sharingNotice = $swahili
+                ? "Ombi lako na nyaraka zake zitashirikiwa na {$organizationName} ili kutathmini na kusimamia ombi lako."
+                : "Your application and supporting documents will be shared with {$organizationName} to assess and administer your application.";
+            ActionAcknowledgement::record(
+                $applicantId,
+                'program_application_sharing_notice',
+                $sharingNotice,
+                [['type' => 'privacy_notice', 'url' => $privacyUrl, 'version' => $program->privacy_notice_url ? ($program->privacy_notice_version ?: 'unversioned') : ActionAcknowledgement::TUJITUME_POLICY_VERSION]],
+                'program_application',
+                $application->id
+            );
+            $aiNotice = $program->applicationRound()?->ai_review_disclosure;
+            if ($aiNotice) {
+                ActionAcknowledgement::record(
+                    $applicantId,
+                    'program_application_ai_notice',
+                    $aiNotice,
+                    [['type' => 'privacy_notice', 'url' => $privacyUrl, 'version' => $program->privacy_notice_url ? ($program->privacy_notice_version ?: 'unversioned') : ActionAcknowledgement::TUJITUME_POLICY_VERSION]],
+                    'program_application',
+                    $application->id
+                );
+            }
 
             $doc_path = "files/programApps/{$program->id}/rounds/{$application->current_round_id}";
 
@@ -498,6 +541,7 @@ class ProgramApplicationController extends Controller
                 ->whereIn('question_id', $ko_questionIds)->count();
 
             if($answered < count($ko_questionIds)) {
+                DB::rollBack();
                 return response()->json(['message' => 'All knockout questions must be answered.'], 422);
             }
 
@@ -791,7 +835,7 @@ class ProgramApplicationController extends Controller
     {
         try{
             $request->validate([
-                'planning_mode' => 'required|in:locked,hybrid',
+                'planning_mode' => ['required', Options::in('planning_modes')],
             ]);
 
             if(!$application){

@@ -2,6 +2,7 @@
 
 namespace App\Service\Account;
 
+use App\Support\Options;
 use App\Http\Resources\User\UserResource;
 use App\Models\Auth\OrganizationUserRole;
 use App\Models\Auth\Role;
@@ -31,7 +32,7 @@ class RegisterService
         $data = $request->validate([
             'first_name' => ['required', 'string', 'max:255'],
             'last_name' => ['required', 'string', 'max:255'],
-            'gender' => ['nullable', 'in:Male,Female,Other'],
+            'gender' => ['nullable', \App\Support\Options::rule('genders')],
             'dob' => ['nullable', 'date'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', Password::min(8)->mixedCase()->numbers()],
@@ -103,7 +104,7 @@ class RegisterService
         $data = $request->validate([
             'first_name' => ['required', 'string', 'max:255'],
             'last_name' => ['required', 'string', 'max:255'],
-            'gender' => ['required', 'in:Male,Female,Other'],
+            'gender' => ['required', \App\Support\Options::rule('genders')],
             'dob' => ['required', 'date'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', Password::min(8)->mixedCase()->numbers()],
@@ -184,7 +185,7 @@ class RegisterService
             'first_name' => ['required', 'string', 'max:255'],
             'last_name' => ['required', 'string', 'max:255'],
             'display_name' => ['nullable', 'string', 'max:255'],
-            'gender' => ['required', 'in:Male,Female,Other'],
+            'gender' => ['required', \App\Support\Options::rule('genders')],
             'dob' => ['required', 'date'],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', Password::min(8)->mixedCase()->numbers()],
@@ -195,7 +196,7 @@ class RegisterService
             'image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,gif,svg', 'max:2048'],
 
             // SP profile
-            'supplier_type' => ['required', 'in:material_goods,business_service,labor'],
+            'supplier_type' => ['required', Options::in('supplier_types')],
             'bio' => ['nullable', 'string', 'max:1000'],
             'region' => ['nullable', 'string', 'max:100'],
             'service_areas' => ['nullable', 'array'],
@@ -296,7 +297,7 @@ class RegisterService
             'org_name' => ['required', 'string', 'max:255'],
             'org_display_name' => ['required', 'string', 'max:255'],
             'org_legal_name' => ['required', 'string', 'max:255'],
-            'organization_type' => ['required', 'in:company,ngo,foundation,government,cooperative,other'],
+            'organization_type' => ['required', \App\Support\Options::rule('organization_types')],
             'year_established' => ['required', 'integer', 'min:1800', 'max:'.date('Y')],
             'org_email' => ['required', 'email'],
             'org_phone' => ['required', 'string', 'max:50'],
@@ -324,6 +325,8 @@ class RegisterService
                 'max:100',
                 'unique:workspaces,slug',
                 'regex:/^[a-z0-9\-]+$/',
+                // "request-…" is the placeholder of an unpaid request account
+                'not_regex:/^request-/',
                 // Names the platform uses for its own addresses (www, api, ...) cannot be taken
                 \Illuminate\Validation\Rule::notIn(\App\Service\Organization\WorkspaceDirectory::RESERVED_SLUGS),
             ],
@@ -417,6 +420,14 @@ class RegisterService
 
             DB::commit();
 
+            // A customer who paid their first invoice before having an account: their contract (with its invoices and
+            // payments) moves to the new organization and the credits start. Never breaks the sign-up.
+            try {
+                app(\App\Modules\Commercial\Pricing\ContractService::class)->linkAfterSignUp($user->fresh());
+            } catch (\Throwable $e) {
+                ErrorLogService::report($e, ['area' => 'commercial.link_after_sign_up', 'user_id' => $user->id]);
+            }
+
             return response()->json([
                 'message' => 'Organization registered successfully.',
                 'user' => new UserResource($user->load('organizationRoles.role')),
@@ -455,7 +466,7 @@ class RegisterService
 
             // The capital organization
             'org_name' => ['required', 'string', 'max:255'],
-            'org_type' => ['required', 'string', 'max:255'],
+            'org_type' => ['required', \App\Support\Options::rule('capital_org_types')],
             'inv_range' => ['required', 'array', 'min:1'],
             'inv_range.*' => ['string', 'max:100'],
             'sectors' => ['required', 'array', 'min:1'],
@@ -762,7 +773,7 @@ class RegisterService
     {
         $data = $request->validate([
             // External reviewer invitations do not collect these provider registration details.
-            'gender' => ['required', 'in:Male,Female,Other'],
+            'gender' => ['required', \App\Support\Options::rule('genders')],
             'dob' => ['required', 'date'],
             'display_name' => ['nullable', 'string', 'max:255'],
             'phone' => ['nullable', 'string', 'max:50'],
@@ -772,7 +783,7 @@ class RegisterService
             'image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,gif,svg', 'max:2048'],
 
             // Service provider profile
-            'supplier_type' => ['required', 'in:material_goods,business_service,labor'],
+            'supplier_type' => ['required', Options::in('supplier_types')],
             'bio' => ['nullable', 'string', 'max:1000'],
             'region' => ['nullable', 'string', 'max:100'],
             'service_areas' => ['nullable', 'array'],

@@ -8,7 +8,10 @@ use Illuminate\Database\Eloquent\Model;
 
 class InvestorProfile extends Model
 {
-    use HasFactory;
+    use HasFactory, \App\Models\Concerns\NormalizesOptions;
+
+    /** Option fields stored in their one canonical form (config/options.php, NormalizesOptions). */
+    protected array $optionFields = ['inv_range' => 'investment_ranges', 'turnover_range' => 'turnover_ranges', 'stage' => 'business_stages', 'interested_sectors' => 'sectors', 'social_impact_areas' => 'impact_areas'];
     
     protected $guarded = [];
 

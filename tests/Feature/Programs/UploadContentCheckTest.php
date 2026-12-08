@@ -32,7 +32,7 @@ beforeEach(function () {
 
 function applyWithFiles($test, array $extra)
 {
-    return $test->actingAs($test->applicantUser, "sanctum")->post("/api/v1/programs/{$test->program->id}/applications", $extra + [
+    return $test->actingAs($test->applicantUser, "sanctum")->post("/api/v1/programs/{$test->program->id}/applications", $extra + ['accept_application_terms' => true, 
         'contact_person_name' => 'Amina Otieno', 'contact_person_email' => 'amina@example.test', 'total_amount_requested' => 1,
     ], ['Accept' => 'application/json']);
 }

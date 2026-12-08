@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Program;
 
+use App\Support\Options;
 use App\Http\Controllers\Controller;
 use App\Models\Programs\ProgramMilestone;
 use App\Models\Programs\MilestoneBudgetItem;
@@ -277,7 +278,7 @@ class ProgramSupplierController extends Controller
                     'nullable',
                     Rule::exists('milestone_suppliers', 'id')->where('milestone_id', $milestone->id),
                 ],
-                'purpose_type' => 'nullable|in:capex,opex,services,mixed',
+                'purpose_type' => ['nullable', Options::in('purpose_types')],
             ]);
 
             // Auto-calculate total_cost

@@ -72,13 +72,31 @@ class PaymentRecorder
     private function afterPaid(Invoice $invoice, Payment $payment): void
     {
         $admins = $invoice->organization_id ? OrgAccess::accountAdmins((int) $invoice->organization_id) : collect();
-        app(CommercialNotifier::class)->customer('commercial.payment_received', $admins, ['number' => $invoice->number, 'amount' => Money::minor((int) $payment->amount_minor, $payment->currency)->format()]);
+        $amount = ['number' => $invoice->number, 'amount' => Money::minor((int) $payment->amount_minor, $payment->currency)->format()];
+        $byRequest = $invoice->organization_id && (bool) \App\Models\Organizations\Organization::whereKey($invoice->organization_id)->value('opened_by_request');
+        if ($invoice->organization_id && ! ($byRequest && $invoice->kind === 'first')) {
+            app(CommercialNotifier::class)->customer('commercial.payment_received', $admins, $amount);
+        } elseif ($invoice->organization_id) {
+            // An account opened by a request paid its first invoice: the dashboard opens now; say so with a sign-in link
+            app(CommercialNotifier::class)->customer('commercial.payment_received', $admins, $amount + ['pay_url' => $invoice->payUrl()]);
+            if ($invoice->status === 'paid' && ($contract = Contract::find($invoice->contract_id))) app(\App\Modules\Commercial\Pricing\CustomerAccount::class)->accountReadyAfterPayment($contract);
+        } else {
+            // No account yet (a demo customer paying from the emailed link): the receipt goes to the billing address and,
+            // once the first invoice is fully paid, the link to open their full account (owner: no account until payment)
+            $contract = Contract::find($invoice->contract_id);
+            $opens = $invoice->status === 'paid' && $invoice->kind === 'first';
+            if ($contract?->billing_email) {
+                app(CommercialNotifier::class)->customer('commercial.payment_received', [$contract->billing_email], $amount + ['pay_url' => $invoice->payUrl(), 'opens_account' => $opens]);
+            }
+            if ($opens && $contract) app(\App\Modules\Commercial\Pricing\CustomerAccount::class)->openAfterFirstPayment($contract);
+        }
 
         if ($invoice->status !== 'paid') return;
         // AI paused for the overdue invoice continues (the gate decides again)
         if (! $invoice->bundle_option_id) {
             // The first invoice paid: the rest of the period's credits after the starter ones
-            if ($invoice->kind === 'first' && ($contract = Contract::find($invoice->contract_id))) app(AllotmentService::class)->allotIncluded($contract);
+            // (no account yet: the credits start when their account is linked)
+            if ($invoice->kind === 'first' && ($contract = Contract::find($invoice->contract_id)) && $contract->organization_id) app(AllotmentService::class)->allotIncluded($contract);
             if ($invoice->organization_id) app(PausedWork::class)->resume((int) $invoice->organization_id);
 
             return;

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Program;
 
+use App\Support\Options;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Program\Monitoring\MECheckpointResource;
 use App\Http\Resources\Program\Monitoring\MESubmissionResource;
@@ -80,8 +81,8 @@ class MEController extends Controller
         try {
             $validated = $request->validate([
                 'checkpoint_name'          => 'required|string|max:255',
-                'type'                     => 'required|in:monitoring,reporting,meeting,site_visit,milestone_review,financial_audit,kpi_assessment,impact_evaluation,disbursement_approval,closure_review',
-                'respondent'               => 'sometimes|in:applicant,organization,site_visit_officer',
+                'type'                     => ['required', Options::in('mne_types')],
+                'respondent'               => ['sometimes', Options::in('checkpoint_respondents')],
                 'due_date'                 => 'nullable|date',
                 'requirement'              => 'nullable|string',
                 'checkpoint_description'   => 'nullable|string|max:500',
@@ -278,8 +279,8 @@ class MEController extends Controller
         try {
             $validated = $request->validate([
                 'checkpoint_name'          => 'sometimes|string|max:255',
-                'type'                     => 'sometimes|in:monitoring,reporting,meeting,site_visit,milestone_review,financial_audit,kpi_assessment,impact_evaluation,disbursement_approval,closure_review',
-                'respondent'               => 'sometimes|in:applicant,organization,site_visit_officer',
+                'type'                     => ['sometimes', Options::in('mne_types')],
+                'respondent'               => ['sometimes', Options::in('checkpoint_respondents')],
                 'due_date'                 => 'nullable|date',
                 'requirement'              => 'nullable|string',
                 'checkpoint_description'  => 'sometimes|nullable|string|max:500',

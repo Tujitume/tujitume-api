@@ -27,6 +27,12 @@ class AiReviewRunner
     public function run(ApplicationAiReview $review): array
     {
         $this->metered = null;
+        // Last guard for a review queued some other way: a demo's applicants are never sent to the AI
+        if (\App\Service\Demo\DemoWorld::isDemoRound($review->round)) {
+            $review->update(['status' => ApplicationAiReview::STATUS_FAILED, 'error' => 'AI review does not run in a demo.', 'attempts' => 99]);
+
+            return ['release' => null];
+        }
         $result = $this->process($review);
         // Commercial module seam: one usage event per run (never fails the review; the hook swallows its own errors)
         if ($this->metered !== null && app()->bound('commercial.ai_review_meter')) {

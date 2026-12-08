@@ -3,6 +3,7 @@
 namespace App\Modules\Commercial\Intake;
 
 use App\Models\Auth\User;
+use App\Service\Account\ActionAcknowledgement;
 use App\Models\Organizations\Organization;
 use App\Modules\Commercial\Billing\InvoiceNumbering;
 use App\Modules\Commercial\Models\Lead;
@@ -99,18 +100,21 @@ class CustomerRequests
     }
 
     /** @param array $answers from RequestForm::validate */
-    public function submit(string $type, User $user, int $orgId, array $answers): Lead
+    public function submit(string $type, User $user, int $orgId, array $answers, string $consentLocale = 'en'): Lead
     {
-        return $this->locked($type, $orgId, function () use ($type, $user, $orgId, $answers) {
+        return $this->locked($type, $orgId, function () use ($type, $user, $orgId, $answers, $consentLocale) {
             $lead = $this->writable($type, $user, $orgId);
             $updated = $lead->form_submitted_at !== null;
-            DB::transaction(function () use ($lead, $type, $user, $answers, $updated) {
+            DB::transaction(function () use ($lead, $type, $user, $answers, $updated, $consentLocale) {
                 $before = $lead->only(['qualification', 'contact_email', 'org_name']);
                 $lead->update($this->columns($answers) + [
                     'qualification' => ['form' => $type, 'version' => 2, 'answers' => $answers], 'draft' => null, 'draft_saved_at' => null,
                     'form_submitted_at' => now(), 'requested_by_user_id' => $user->id, 'consent_at' => $lead->consent_at ?? now(),
                 ]);
                 Audit::record($updated ? 'lead.form_updated' : 'lead.form_submitted', $lead, $before, $lead->only(['contact_email', 'org_name']), ['user', $user->id]);
+                ActionAcknowledgement::record($user->id, 'enquiry_privacy_notice', $consentLocale === 'sw' ? ActionAcknowledgement::ENQUIRY_NOTICE_SW : ActionAcknowledgement::ENQUIRY_NOTICE, [
+                    ['type' => 'privacy_policy', 'url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                ], 'commercial_lead', $lead->id);
                 $this->scopes->refresh($lead);
             });
             $this->updateOrganization($orgId, $answers);
@@ -180,8 +184,26 @@ class CustomerRequests
             'can_start_new' => $state === 'active',
             'submitted_at' => $closed ? null : $lead?->form_submitted_at?->toIso8601String(),
             'draft_saved_at' => $closed ? null : $lead?->draft_saved_at?->toIso8601String(),
+            'first_invoice' => $lead && ! $closed && $state === 'active' ? $this->firstInvoice($lead) : null,
             'proposal' => $proposal ? ['number' => $proposal->number, 'url' => ProposalService::shareUrl($proposal), 'valid_until' => $proposal->valid_until?->toDateString(), 'status' => $proposal->status] : null,
         ];
+    }
+
+    /**
+     * A customer with no account yet (a demo customer) pays the first invoice from its link before their full account
+     * opens: the request page shows it until then (owner, 2026-12-08). Null once they have an account.
+     */
+    private function firstInvoice(Lead $lead): ?array
+    {
+        $invoice = \App\Modules\Commercial\Models\Invoice::where('kind', 'first')->whereIn('status', ['issued', 'overdue', 'paid'])
+            ->where(fn ($q) => $q->whereNull('organization_id')->orWhereIn('organization_id', \App\Models\Organizations\Organization::where('opened_by_request', true)->select('id')))
+            ->whereIn('contract_id', \App\Modules\Commercial\Models\Contract::where('lead_id', $lead->id)->select('id'))->latest('id')->first();
+        if (! $invoice) return null;
+        $rate = $invoice->fx_rate_snapshot !== null ? (string) $invoice->fx_rate_snapshot : null;
+
+        return ['number' => $invoice->number, 'paid' => $invoice->status === 'paid', 'due_date' => $invoice->due_date?->toDateString(),
+            'opens' => $invoice->organization_id ? 'dashboard' : 'account',
+            'total' => \App\Modules\Commercial\Support\MoneyView::of((int) $invoice->total_minor, $rate, $invoice->currency), 'url' => $invoice->payUrl()];
     }
 
     /** Columns staff search and reply by (their lengths are shorter than the form's). */

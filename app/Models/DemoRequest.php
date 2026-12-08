@@ -86,16 +86,23 @@ class DemoRequest extends Model
     public function statusLabel(): string
     {
         return match ($this->status) {
-            self::STATUS_TRIAL_ACTIVE => 'Trial active',
+            self::STATUS_TRIAL_ACTIVE => $this->demoHasEnded() ? 'Demo closed' : 'Demo active',
             self::STATUS_PROPOSAL_SENT => 'Proposal sent',
             self::STATUS_REJECTED => 'Rejected',
-            self::STATUS_FULL_ACCESS_REQUESTED => 'Full access requested',
+            self::STATUS_FULL_ACCESS_REQUESTED => $this->demoHasEnded() ? 'Full access requested · Demo closed' : 'Full access requested',
             self::STATUS_REGISTERED => 'Registered, awaiting payment',
             self::STATUS_CONVERTED => 'Full access (paid)',
-            self::STATUS_EXPIRED => 'Trial ended, data deleted',
-            self::STATUS_CLOSED => 'Closed',
+            self::STATUS_EXPIRED => 'Demo closed, data deleted',
+            self::STATUS_CLOSED => 'Demo closed',
             default => 'Pending review',
         };
+    }
+
+    /** The demo is unavailable even during the few minutes before the cleanup sweep records it as expired. */
+    public function demoHasEnded(): bool
+    {
+        return $this->trial_closed_at !== null
+            || ($this->trial_expires_at !== null && now()->gte($this->trial_expires_at));
     }
 
     /** The requester's zone (their device, sent with the form), else the platform default. */

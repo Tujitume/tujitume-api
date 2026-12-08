@@ -68,9 +68,6 @@ class LiprW2W
             'authorized_by' => $milestone->application->program_owner_id,
         ]) : null;
 
-        $liprAuth = new LiprAuthService();
-        $token = $liprAuth->authorize();
-
         $base_path = config('services.lipr.base_path');
         $url = $base_path . "/partners/v1/wallets/transfer";
 
@@ -87,23 +84,32 @@ class LiprW2W
             "narration" => $options['narration'] ?? 'Mobile Money Transfer',
         ];
 
+        // Demo test money is moved by the demo ledger and never reaches LIPR (or is refused when it would mix with real money)
+        $demo = \App\Service\Demo\DemoMoney::intercept('POST', $url, $fields);
+        $token = $demo === null ? (new LiprAuthService())->authorize() : null;
+
         $fields_string = json_encode($fields);
         //open connection
-        $ch = curl_init();
-        curl_setopt($ch,CURLOPT_URL, $url);
-        curl_setopt($ch,CURLOPT_POST, true);
-        curl_setopt($ch,CURLOPT_POSTFIELDS, $fields_string);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, array(
-            "Authorization: Bearer ".$token,
-            "Cache-Control: no-cache",
-            'Content-Type: application/json'
-        ));
-        curl_setopt($ch,CURLOPT_RETURNTRANSFER, true);
-        $result = curl_exec($ch);
-        $result = json_decode($result, true);
+        if ($demo !== null) {
+            $result = $demo;
+            $err = '';
+        } else {
+            $ch = curl_init();
+            curl_setopt($ch,CURLOPT_URL, $url);
+            curl_setopt($ch,CURLOPT_POST, true);
+            curl_setopt($ch,CURLOPT_POSTFIELDS, $fields_string);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, array(
+                "Authorization: Bearer ".$token,
+                "Cache-Control: no-cache",
+                'Content-Type: application/json'
+            ));
+            curl_setopt($ch,CURLOPT_RETURNTRANSFER, true);
+            $result = curl_exec($ch);
+            $result = json_decode($result, true);
 
-        $err = curl_error($ch);
-        curl_close($ch);
+            $err = curl_error($ch);
+            curl_close($ch);
+        }
 
         if ($err){
             return [ 'success' => false, 'message' => $err ];
@@ -151,9 +157,6 @@ class LiprW2W
             ];
         }
 
-        $liprAuth = new LiprAuthService();
-        $token = $liprAuth->authorize();
-
         $base_path = config('services.lipr.base_path');
         $url = $base_path . "/partners/v1/wallets/transfer";
 
@@ -170,23 +173,32 @@ class LiprW2W
             "narration" => 'Mobile Money Transfer',
         ];
 
+        // Demo test money is moved by the demo ledger and never reaches LIPR (or is refused when it would mix with real money)
+        $demo = \App\Service\Demo\DemoMoney::intercept('POST', $url, $fields);
+        $token = $demo === null ? (new LiprAuthService())->authorize() : null;
+
         $fields_string = json_encode($fields);
         //open connection
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $fields_string);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, array(
-            "Authorization: Bearer " . $token,
-            "Cache-Control: no-cache",
-            'Content-Type: application/json'
-        ));
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        $result = curl_exec($ch);
-        $result = json_decode($result, true);
+        if ($demo !== null) {
+            $result = $demo;
+            $err = '';
+        } else {
+            $ch = curl_init();
+            curl_setopt($ch, CURLOPT_URL, $url);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $fields_string);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, array(
+                "Authorization: Bearer " . $token,
+                "Cache-Control: no-cache",
+                'Content-Type: application/json'
+            ));
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            $result = curl_exec($ch);
+            $result = json_decode($result, true);
 
-        $err = curl_error($ch);
-        curl_close($ch);
+            $err = curl_error($ch);
+            curl_close($ch);
+        }
 
         if ($err) {
             return ['success' => false, 'message' => $err];

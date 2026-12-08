@@ -17,6 +17,8 @@ namespace App\Modules\Commercial\Support;
  *   commercial.request_gate      fn(array $data, ?string $ip): ?array    DemoRequestController::store (null: not handled; ['proceed' => true]; or ['status', 'body'] to answer)
  *   commercial.lead_from_demo    fn(DemoRequest): ?array                 DemoRequestService::submit (['lead_id', 'emailed', 'message']: the customer was sent their link)
  *   commercial.request_status    fn(int[] $demoRequestIds): array        admin Demo Requests pages (by id: ['url', 'reference', 'step'] of requests handled in Commercial)
+ *   commercial.lead_for_demo     fn(DemoRequest, string $kind, ?int $adminId): array  admin demo page: the team starts a proposal / pilot for a demo's person (['lead_id', 'url'])
+ *   commercial.leads_for_demo    fn(DemoRequest): array                  admin demo page: proposals / pilots for that demo's person (['url', 'reference', 'source', 'step'])
  *   commercial.todo_count        fn(): int                               admin menu badge (requests, or approvals with four eyes, waiting for staff)
  *   commercial.invitation_info   fn(OrganizationUserRole): ?array        UserController invitation page (['password_only', 'next', 'can_resend'])
  *   commercial.invitation_resend fn(OrganizationUserRole): bool          UserController, a new link for an expired one
@@ -33,6 +35,8 @@ final class Hooks
     public const REQUEST_GATE = 'commercial.request_gate';
     public const LEAD_FROM_DEMO = 'commercial.lead_from_demo';
     public const REQUEST_STATUS = 'commercial.request_status';
+    public const LEAD_FOR_DEMO = 'commercial.lead_for_demo';
+    public const LEADS_FOR_DEMO = 'commercial.leads_for_demo';
     public const TODO_COUNT = 'commercial.todo_count';
     public const INVITATION_INFO = 'commercial.invitation_info';
     public const INVITATION_RESEND = 'commercial.invitation_resend';

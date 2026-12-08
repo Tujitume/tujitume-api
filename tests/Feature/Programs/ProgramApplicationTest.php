@@ -5,12 +5,42 @@ uses(Tests\Feature\Programs\ProgramTestCase::class);
 describe('Application endpoints', function () {
     function applicationPayload($businessId): array
     {
-        return ['business_id' => $businessId, 'startup_name' => 'GreenField Agri', 'contact_person_name' => 'Amina Wanjiku', 'contact_person_email' => 'amina@example.test', 'sector' => 'agriculture', 'headquarters_location' => 'Nairobi', 'total_amount_requested' => 10000, 'match_score' => 78.5, 'score_breakdown' => ['sector_alignment' => 30]];
+        return ['business_id' => $businessId, 'startup_name' => 'GreenField Agri', 'contact_person_name' => 'Amina Wanjiku', 'contact_person_email' => 'amina@example.test', 'sector' => 'agriculture', 'headquarters_location' => 'Nairobi', 'total_amount_requested' => 10000, 'match_score' => 78.5, 'score_breakdown' => ['sector_alignment' => 30], 'accept_application_terms' => true];
     }
 
     it('rejects an incomplete guest application request with the standard error envelope', function () {
         $this->actingAsApplicant()->postJson("/api/v1/programs/{$this->program->id}/applications", [])
             ->assertStatus(422)->assertJsonStructure(['message', 'errors']);
+    });
+
+    it('requires application terms acceptance before a submission is created', function () {
+        $payload = applicationPayload(null);
+        unset($payload['accept_application_terms']);
+
+        $this->postJson("/api/v1/programs/{$this->program->id}/applications", $payload)
+            ->assertStatus(422)->assertJsonValidationErrors('accept_application_terms');
+        $this->assertDatabaseMissing('action_acknowledgements', ['action' => 'program_application_submission']);
+    });
+
+    it('records the program policy links and versions used at submission', function () {
+        $this->program->update([
+            'application_terms_url' => 'https://example.org/program-terms',
+            'application_terms_version' => '2026-12',
+            'privacy_notice_url' => 'https://example.org/privacy',
+            'privacy_notice_version' => 'v3',
+        ]);
+        $response = $this->postJson("/api/v1/programs/{$this->program->id}/applications", applicationPayload(null))
+            ->assertCreated();
+        $id = $response->json('data.id');
+        $terms = \Illuminate\Support\Facades\DB::table('action_acknowledgements')
+            ->where('subject_type', 'program_application')->where('subject_id', $id)
+            ->where('action', 'program_application_submission')->first();
+        $sharing = \Illuminate\Support\Facades\DB::table('action_acknowledgements')
+            ->where('subject_type', 'program_application')->where('subject_id', $id)
+            ->where('action', 'program_application_sharing_notice')->first();
+        expect(json_decode($terms->policies, true)[0])->toMatchArray(['url' => 'https://example.org/program-terms', 'version' => '2026-12'])
+            ->and(json_decode($sharing->policies, true)[0])->toMatchArray(['url' => 'https://example.org/privacy', 'version' => 'v3'])
+            ->and($terms->accepted_at)->not->toBeNull();
     });
 
     it('lets an applicant leave sector and place empty, and never stores the words "Not specified"', function () {
@@ -47,6 +77,13 @@ describe('Application endpoints', function () {
         $application = \App\Models\Programs\ProgramApplication::where('program_id', $this->program->id)
             ->where('user_id', $applicant->id)->firstOrFail();
         expect($application->round_status)->toBe('submitted');
+        $this->assertDatabaseHas('action_acknowledgements', [
+            'user_id' => $applicant->id,
+            'action' => 'program_application_submission',
+            'subject_type' => 'program_application',
+            'subject_id' => $application->id,
+            'statement' => \App\Service\Account\ActionAcknowledgement::APPLICATION_STATEMENT,
+        ]);
         $this->assertDatabaseHas('application_round_history', [
             'application_id' => $application->id,
             'round_id' => $application->current_round_id,
@@ -69,6 +106,11 @@ describe('Application endpoints', function () {
             'email' => 'amina@example.test',
             'startup_name' => 'GreenField Agri',
             'round_status' => 'submitted',
+        ]);
+        $this->assertDatabaseHas('action_acknowledgements', [
+            'user_id' => null,
+            'action' => 'program_application_submission',
+            'subject_type' => 'program_application',
         ]);
     });
 

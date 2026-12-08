@@ -26,6 +26,8 @@ use App\Modules\Commercial\Http\Controllers\Org\CommercialMpesaController;
 use App\Modules\Commercial\Http\Controllers\Org\InvoiceController;
 use App\Modules\Commercial\Http\Controllers\Org\RequestController;
 use App\Modules\Commercial\Http\Controllers\Public\IntakeController;
+use App\Modules\Commercial\Http\Controllers\Public\ExpiredDemoRequestController;
+use App\Modules\Commercial\Http\Controllers\Public\PublicInvoiceController;
 use App\Modules\Commercial\Http\Controllers\Public\PublicProposalController;
 use Illuminate\Support\Facades\Route;
 
@@ -39,8 +41,18 @@ Route::middleware(['api', 'commercial.enabled'])->prefix('api/v1/public/commerci
     Route::get('intake-config', [IntakeController::class, 'config'])->middleware('throttle:60,1,commercial-intake');
     Route::get('proposals/{token}', [PublicProposalController::class, 'show'])->middleware('throttle:60,1,commercial-proposal');
     Route::post('proposals/{token}/accept', [PublicProposalController::class, 'accept'])->middleware('throttle:10,1,commercial-accept');
+    // An invoice paid from its emailed link (no account yet)
+    Route::get('invoices/{token}', [PublicInvoiceController::class, 'show'])->middleware('throttle:60,1,commercial-invoice');
+    Route::post('invoices/{token}/mpesa', [PublicInvoiceController::class, 'pay'])->middleware('throttle:6,1,commercial-invoice-pay');
+    Route::post('invoices/{token}/account', [PublicInvoiceController::class, 'account'])->middleware('throttle:10,1,commercial-invoice-account');
     Route::get('files/{type}/{id}', [PublicProposalController::class, 'download'])->whereIn('type', ['proposal', 'invoice'])->whereNumber('id')
         ->middleware('throttle:60,1')->name('commercial.files.download');
+    Route::prefix('expired-demo/requests')->middleware('throttle:30,1,commercial-expired-demo')->group(function () {
+        Route::get('{type}', [ExpiredDemoRequestController::class, 'show'])->whereIn('type', ['pilot', 'proposal']);
+        Route::put('{type}/draft', [ExpiredDemoRequestController::class, 'saveDraft'])->whereIn('type', ['pilot', 'proposal']);
+        Route::delete('{type}/draft', [ExpiredDemoRequestController::class, 'clearDraft'])->whereIn('type', ['pilot', 'proposal']);
+        Route::post('{type}', [ExpiredDemoRequestController::class, 'submit'])->whereIn('type', ['pilot', 'proposal']);
+    });
 });
 
 // ── Organization: Billing & AI usage ────────────────────────────────────────────────────────────

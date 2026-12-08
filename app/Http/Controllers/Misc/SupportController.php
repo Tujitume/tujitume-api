@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Business\Listing;
 use App\Models\DemoRequest;
 use App\Models\Misc\Prospects;
+use App\Service\Account\MarketingSubscription;
 use App\Models\Misc\Reports;
 use App\Models\Services\Services;
 use App\Service\Misc\ErrorLogService;
@@ -20,31 +21,44 @@ class SupportController extends Controller
 {
     public function newsletterSubscribe(string $email)
     {
-        try {
-            $validated = validator(['email' => $email], [
-                'email' => 'required|email|max:255',
-            ])->validate();
+        return response()->json(['message' => 'Use the marketing subscription form and its separate consent choice.'], 410);
+    }
 
-            Prospects::create(['email' => $validated['email']]);
+    public function subscribeMarketing(Request $request, MarketingSubscription $marketing)
+    {
+        $data = $request->validate(['email' => ['required', 'email', 'max:255'], 'accept_marketing' => ['required', 'accepted'], 'consent_locale' => ['nullable', 'in:en,sw']]);
+        $token = $marketing->recordOptIn($data['email'], $data['consent_locale'] ?? 'en', auth('sanctum')->id());
+        $marketing->sendConfirmation($data['email'], $token);
 
-            $this->emailService->send(
-                'Subscribe to Jitume',
-                'subscribe_mail',
-                [],
-                $validated['email'],
-            );
+        return response()->json(['message' => 'Check your email to confirm your subscription. The email also has an unsubscribe link.'], 201);
+    }
 
-            return response()->json([
-                'status'  => 200,
-                'message' => 'Thank you for subscribing! You will receive an email with updates.',
-            ], 200);
+    public function showMarketingConfirmation(string $token)
+    {
+        return view('marketing.confirm', ['token' => $token]);
+    }
 
-        } catch (Exception $e) {
-            ErrorLogService::report($e, ['email' => $email]);
-            return response()->json([
-                'message' => 'Something went wrong, please try again later.'
-            ], 500);
+    public function confirmMarketing(string $token, MarketingSubscription $marketing)
+    {
+        if (! $marketing->confirm($token)) {
+            return response('This confirmation link has expired or was already withdrawn.', 410);
         }
+
+        return response('Your Tujitume email subscription is confirmed.', 200);
+    }
+
+    public function showMarketingUnsubscribe(string $token)
+    {
+        return view('marketing.unsubscribe', ['token' => $token]);
+    }
+
+    public function unsubscribeMarketing(string $token, MarketingSubscription $marketing)
+    {
+        if (! $marketing->withdraw($token)) {
+            return response('This unsubscribe link has expired or was already used.', 410);
+        }
+
+        return response('You have unsubscribed from Tujitume news and promotional emails.', 200);
     }
 
     public function reportListing(Request $request)

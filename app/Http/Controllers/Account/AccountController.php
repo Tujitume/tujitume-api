@@ -308,22 +308,29 @@ class AccountController extends Controller
                 ]
             ];
 
-            $fields_string = json_encode($fields);
-            //open connection
-            $ch = curl_init();
-            curl_setopt($ch,CURLOPT_URL, $url);
-            curl_setopt($ch,CURLOPT_POST, true);
-            curl_setopt($ch,CURLOPT_POSTFIELDS, $fields_string);
-            curl_setopt($ch, CURLOPT_HTTPHEADER, array(
-                "Authorization: Bearer ".$token,
-                "Cache-Control: no-cache",
-                'Content-Type: application/json'
-            ));
-            curl_setopt($ch,CURLOPT_RETURNTRANSFER, true);
-            $result = curl_exec($ch);
-            $curlError = curl_error($ch);
-            curl_close($ch);
-            $result = json_decode((string) $result, true);
+            // Demo test money never reaches LIPR: the demo ledger answers
+            $demo = \App\Service\Demo\DemoMoney::intercept('POST', $url, $fields);
+            if ($demo !== null) {
+                $result = $demo;
+                $curlError = '';
+            } else {
+                $fields_string = json_encode($fields);
+                //open connection
+                $ch = curl_init();
+                curl_setopt($ch,CURLOPT_URL, $url);
+                curl_setopt($ch,CURLOPT_POST, true);
+                curl_setopt($ch,CURLOPT_POSTFIELDS, $fields_string);
+                curl_setopt($ch, CURLOPT_HTTPHEADER, array(
+                    "Authorization: Bearer ".$token,
+                    "Cache-Control: no-cache",
+                    'Content-Type: application/json'
+                ));
+                curl_setopt($ch,CURLOPT_RETURNTRANSFER, true);
+                $result = curl_exec($ch);
+                $curlError = curl_error($ch);
+                curl_close($ch);
+                $result = json_decode((string) $result, true);
+            }
 
             if ($curlError) {
                 ErrorLogService::report(new \Exception('LIPR STK: '.$curlError));

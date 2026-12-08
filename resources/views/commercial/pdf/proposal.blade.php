@@ -1,15 +1,35 @@
-{{-- Customer proposal PDF. Expects $proposal, $organization, $sections (ProposalBuilder::sections: customer whitelist only). --}}
+{{-- Customer proposal PDF, in the app's report look (_style / _head). Expects $proposal, $organization, $sections
+     (ProposalBuilder::sections: customer whitelist only). --}}
 <html><head><meta charset="utf-8">@include('commercial.pdf._style')</head><body>
-<h1>Proposal for {{ $organization }}</h1>
 @php($pilot = \App\Modules\Commercial\Pricing\ProposalBuilder::isPilot($proposal))
-<div class="muted">{{ $proposal->number }} · version {{ $proposal->version }} · valid until {{ $proposal->valid_until?->format('j M Y') }} · prices in {{ $proposal->currency }}</div>
+@include('commercial.pdf._head', ['title' => 'Proposal', 'facts' => [
+    'Prepared for' => $organization,
+    'Proposal' => $proposal->number,
+    'Version' => (string) $proposal->version,
+    'Valid until' => $proposal->valid_until?->format('j M Y'),
+    'Prices in' => $proposal->currency,
+    'Kind' => $pilot ? 'Pilot' : 'Full account',
+]])
+
+@if($proposal->status === 'accepted' && $proposal->accepted_at)
+    {{-- Accepted: a clean round seal with the day --}}
+    <div class="stamp">
+        <div class="ring"></div>
+        <table class="seal"><tr><td>
+            <div class="top">PROPOSAL</div>
+            <div class="word">ACCEPTED</div>
+            <div class="rule"></div>
+            <div class="who">{{ $proposal->accepted_at->timezone('Africa/Nairobi')->format('j M Y') }}</div>
+        </td></tr></table>
+    </div>
+@endif
 
 @foreach($sections as $section)
     <h2>{{ $section['title'] }}</h2>
     @if(!empty($section['body']))<p>{!! nl2br(e($section['body'])) !!}</p>@endif
     @if(!empty($section['lines']))
-        <table>
-            <thead><tr><th>Item</th><th class="right">Normal price</th><th class="right">{{ $pilot ? 'Pilot price' : 'Introductory price' }}</th></tr></thead>
+        <table class="grid">
+            <thead><tr><th>Item</th><th class="right" style="width:24%">Normal price</th><th class="right" style="width:24%">{{ $pilot ? 'Pilot price' : 'Introductory price' }}</th></tr></thead>
             <tbody>
             @foreach($section['lines'] as $line)
                 <tr>
@@ -18,7 +38,7 @@
                     <td class="right">
                         @if(!empty($line['pilot_price']))
                             {{ $line['pilot_price']['display'] }}@if(!empty($line['pilot_price']['kes_display']))<br><span class="kes">{{ $line['pilot_price']['kes_display'] }}</span>@endif
-                            <br><span class="badge">until {{ \Carbon\Carbon::parse($line['pilot_price_expires_at'])->format('j M Y') }}</span>
+                            <br><span class="muted">until {{ \Carbon\Carbon::parse($line['pilot_price_expires_at'])->format('j M Y') }}</span>
                         @else — @endif
                     </td>
                 </tr>
@@ -27,13 +47,13 @@
         </table>
     @endif
     @if(!empty($section['items']))
-        <table><tbody>
+        <table class="grid"><tbody>
         @foreach($section['items'] as $item)
-            <tr><td style="width:38%" class="muted">{{ $item['label'] }}</td><td>{{ $item['value'] }}</td></tr>
+            <tr><td class="label">{{ $item['label'] }}</td><td>{{ $item['value'] }}</td></tr>
         @endforeach
         </tbody></table>
     @endif
 @endforeach
 
-<p class="muted" style="margin-top:18px">AI usage is not unlimited: it is governed by the credits and controls above. KES amounts are shown for convenience at the exchange rate of the proposal date; prices are in USD.</p>
+<p class="note">AI usage is not unlimited: it is governed by the credits and controls above. KES amounts are shown for convenience at the exchange rate of the proposal date; prices are in {{ $proposal->currency }}.</p>
 </body></html>

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Program\Rounds;
 
+use App\Support\Options;
 use App\Http\Controllers\Controller;
 use App\Models\ApplicationRoundHistory;
 use App\Models\Programs\Program;
@@ -603,7 +604,7 @@ class ProgramRoundController extends Controller
                 'announcement_date' => 'nullable|date|after:close_date',
 
                 // Scoring rubric
-                'rubric_mode' => 'nullable|in:weighted,simple_total,pass_fail',
+                'rubric_mode' => ['nullable', Options::in('rubric_modes')],
                 // Criteria can be added after the questions exist (they are required to publish, not to save)
                 'scoring_criteria' => 'nullable|array',
 
@@ -627,17 +628,17 @@ class ProgramRoundController extends Controller
                 'required_documents' => 'nullable|array',
 
                 // Reviewer settings
-                'assignment_type' => 'nullable|in:owner_only,internal,external',
-                'assignment_method' => 'nullable|in:manual,round_robin,load_balanced',
+                'assignment_type' => ['nullable', Options::in('round_assignment_types')],
+                'assignment_method' => ['nullable', Options::in('round_assignment_methods')],
                 // Share applications out by the coaches' expertise (round robin / load balanced only)
                 'match_expertise' => 'sometimes|boolean',
                 'min_reviewers_required' => 'nullable|integer|min:1',
 
                 // Advancement settings
-                'advancement_mode' => 'nullable|in:manual,score_threshold,fixed_quota',
+                'advancement_mode' => ['nullable', Options::in('advancement_modes')],
                 'score_threshold' => 'nullable|numeric|min:0|max:100',
                 'max_advancing' => 'nullable|integer|min:1',
-                'tie_breaker_rule' => 'nullable|in:allow_over_cap,secondary_metric,manual',
+                'tie_breaker_rule' => ['nullable', Options::in('tie_rules')],
             ] + app(\App\Service\AiReview\AiRoundSettings::class)->rules());
             $aiChanges = app(\App\Service\AiReview\AiRoundSettings::class)->apply($validated, null, $request, $program);
 
@@ -748,7 +749,7 @@ class ProgramRoundController extends Controller
                 'closes_at' => 'sometimes|nullable|date',
                 'review_period_end' => 'nullable|date',
                 'announcement_date' => 'nullable|date',
-                'rubric_mode' => 'sometimes|in:weighted,simple_total,pass_fail',
+                'rubric_mode' => ['sometimes', Options::in('rubric_modes')],
                 // Criteria can be added after the questions exist (they are required to publish, not to save)
                 'scoring_criteria' => 'nullable|array',
 
@@ -771,14 +772,14 @@ class ProgramRoundController extends Controller
                 'knockout_questions.*.disqualify_if' => 'required|string|max:100',
 
                 'required_documents' => 'nullable|array',
-                'assignment_type' => 'sometimes|in:owner_only,internal,external,both',
-                'assignment_method' => 'sometimes|in:manual,round_robin,load_balanced',
+                'assignment_type' => ['sometimes', Options::in('round_assignment_types')],
+                'assignment_method' => ['sometimes', Options::in('round_assignment_methods')],
                 'match_expertise' => 'sometimes|boolean',
                 'min_reviewers_required' => 'nullable|integer|min:1',
-                'advancement_mode' => 'sometimes|in:manual,score_threshold,fixed_quota',
+                'advancement_mode' => ['sometimes', Options::in('advancement_modes')],
                 'score_threshold' => 'nullable|numeric|min:0|max:100',
                 'max_advancing' => 'nullable|integer|min:1',
-                'tie_breaker_rule' => 'nullable|in:allow_over_cap,secondary_metric,manual',
+                'tie_breaker_rule' => ['nullable', Options::in('tie_rules')],
             ] + app(\App\Service\AiReview\AiRoundSettings::class)->rules());
             $aiChanges = app(\App\Service\AiReview\AiRoundSettings::class)->apply($validated, $round, $request);
 

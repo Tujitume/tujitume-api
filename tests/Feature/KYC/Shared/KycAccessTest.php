@@ -34,3 +34,23 @@ it('rejects unsafe, oversized, and malformed person document uploads', function 
     $this->withHeader('Accept', 'application/json')->post('/api/v1/kyc/documents', ['document_type' => 'proof_of_address', 'file' => UploadedFile::fake()->create('large.pdf', 10241, 'application/pdf')])->assertUnprocessable();
     $this->withHeader('Accept', 'application/json')->post('/api/v1/kyc/documents', ['document_type' => 'person_identity', 'file' => UploadedFile::fake()->create('id.pdf', 10, 'application/pdf')])->assertUnprocessable();
 });
+
+it('records the verification document privacy notice with the uploader and document', function () {
+    Storage::fake('kyc');
+    $user = User::factory()->create(['user_type_id' => 1]);
+    $this->actingAs($user, 'sanctum')->postJson('/api/v1/kyc')->assertCreated();
+    $documentId = $this->actingAs($user, 'sanctum')->withHeader('Accept', 'application/json')
+        ->post('/api/v1/kyc/documents', [
+            'document_type' => 'id_passport_copy',
+            'consent_locale' => 'sw',
+            'file' => UploadedFile::fake()->create('identity.pdf', 20, 'application/pdf'),
+        ])->assertCreated()->json('data.id');
+
+    $this->assertDatabaseHas('action_acknowledgements', [
+        'user_id' => $user->id,
+        'action' => 'kyc_document_privacy_notice',
+        'subject_type' => 'kyc_document',
+        'subject_id' => $documentId,
+        'statement' => \App\Service\Account\ActionAcknowledgement::KYC_DOCUMENT_NOTICE_SW,
+    ]);
+});

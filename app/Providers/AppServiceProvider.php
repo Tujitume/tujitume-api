@@ -103,6 +103,20 @@ class AppServiceProvider extends ServiceProvider
             }
         });
 
+        // Nothing is ever sent to a .invalid address (made-up people of demo accounts, ended demos): they are dropped
+        // from every message, and a message left with nobody to go to is not sent
+        Event::listen(MessageSending::class, function (MessageSending $event) {
+            $message = $event->message;
+            $keep = fn (array $list) => array_values(array_filter($list, fn ($address) => ! str_ends_with(strtolower($address->getAddress()), '.invalid')));
+            $to = $keep($message->getTo());
+            if (count($to) !== count($message->getTo())) $message->to(...$to);
+            if (count($cc = $keep($message->getCc())) !== count($message->getCc())) $message->cc(...$cc);
+            if (count($bcc = $keep($message->getBcc())) !== count($message->getBcc())) $message->bcc(...$bcc);
+            if (! $message->getTo() && ! $message->getCc() && ! $message->getBcc()) {
+                return false;
+            }
+        });
+
         // Email templates write their links as {{ $app_url }}dashboard/...: the address of whoever the email is
         // going to (their organisation's workspace when they work inside one, else the main site, with a
         // trailing slash). The recipients are already on the message when the template renders, in a web

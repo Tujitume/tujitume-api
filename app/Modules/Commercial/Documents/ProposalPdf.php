@@ -15,11 +15,30 @@ class ProposalPdf
         ]);
     }
 
+    /** Bumped when the PDF's look changes, so files made in an older look are made again (2: report look + stamp). */
+    public const LAYOUT = 3;
+
+    /** The stored file of this proposal in the current look and state (an accepted proposal's file carries the stamp). */
+    public function ensure(Proposal $proposal): string
+    {
+        $path = $proposal->pdf_path;
+        if ($path && $path === $this->pathFor($proposal) && Pdf::disk()->exists($path)) return $path;
+
+        return $this->store($proposal);
+    }
+
     public function store(Proposal $proposal): string
     {
-        $path = Pdf::put("commercial/proposals/{$proposal->number}-v{$proposal->version}.pdf", $this->bytes($proposal));
+        $path = Pdf::put($this->pathFor($proposal), $this->bytes($proposal));
         $proposal->update(['pdf_path' => $path]);
 
         return $path;
+    }
+
+    private function pathFor(Proposal $proposal): string
+    {
+        $state = $proposal->status === 'accepted' ? '-accepted' : '';
+
+        return "commercial/proposals/{$proposal->number}-v{$proposal->version}{$state}-l".self::LAYOUT.'.pdf';
     }
 }

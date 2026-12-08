@@ -47,6 +47,10 @@ class Kernel extends HttpKernel
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
             //\App\Http\Middleware\TrackUserSession::class,
             \App\Http\Middleware\ParseMultipartFormData::class,
+            // A demo whose end has passed can do nothing more (from the exact moment, before the cleanup runs)
+            \App\Http\Middleware\DemoEnded::class,
+            // A signed-in demo account never reaches a payment provider (test money only)
+            \App\Http\Middleware\DemoMoneyGuard::class,
         ],
     ];
 

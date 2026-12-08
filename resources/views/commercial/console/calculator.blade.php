@@ -44,7 +44,7 @@
             ${field('start', 'Start', i.pilot_start || '', { type: 'date' })}${field('end', 'End', i.pilot_end || '', { type: 'date' })}
             ${select('control', 'When AI credits run out', [['', 'Choose'], ...CONTROLS], i.control_mode || '')}
             ${usd('cap', 'Monthly cap for extra AI use (USD)', i.monthly_cap_minor, { box: 'cap' })}</div>
-            <h6 class="mt-3 mb-2">Extra lines, priced on their own</h6><div id="cl">${(i.integrations || []).map((l) => lineRow('integrations', l)).join('')}${(i.custom_development || []).map((l) => lineRow('custom_development', l)).join('')}${(i.support_addons || []).filter((l) => l.is_recurring !== false).map((l) => lineRow('support_addons', l)).join('')}</div>
+            <h6 class="mt-3 mb-2">Extra integrations, priced on their own</h6><div id="cl">${(i.integrations || []).map((l) => lineRow('integrations', l)).join('')}${(i.custom_development || []).map((l) => lineRow('custom_development', l)).join('')}${(i.support_addons || []).filter((l) => l.is_recurring !== false).map((l) => lineRow('support_addons', l)).join('')}</div>
             <button type="button" class="btn btn-sm btn-outline-secondary" data-add>Add a line</button>
             <div id="cn" class="mt-3"></div></div>
         ${more('Advanced (filled in automatically)', `<h6>Work and capacity</h6><div class="cc-grid">

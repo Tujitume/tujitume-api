@@ -8,9 +8,11 @@ use App\Http\Requests\Kyc\UploadKycDocumentRequest;
 use App\Http\Resources\ApiResponseResource;
 use App\Http\Resources\Kyc\KycVerificationResource;
 use App\Models\Kyc\KycDocument;
+use App\Service\Account\ActionAcknowledgement;
 use App\Services\Kyc\KycService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Auth;
 
@@ -84,7 +86,14 @@ class KycController extends Controller
         Storage::disk('kyc')->putFileAs($verification->id, $file, basename($path));
         try {
             $existing = KycDocument::where('kyc_verification_id', $verification->id)->where('document_type', $request->document_type)->where('kyc_person_id', $personId)->first();
-            $document = KycDocument::updateOrCreate(['kyc_verification_id' => $verification->id, 'document_type' => $request->document_type, 'kyc_person_id' => $personId], ['disk' => 'kyc', 'path' => $path, 'original_filename' => $file->getClientOriginalName(), 'mime_type' => $file->getMimeType(), 'file_size' => $file->getSize(), 'uploaded_at' => now()]);
+            $document = DB::transaction(function () use ($verification, $request, $personId, $path, $file): KycDocument {
+                $document = KycDocument::updateOrCreate(['kyc_verification_id' => $verification->id, 'document_type' => $request->document_type, 'kyc_person_id' => $personId], ['disk' => 'kyc', 'path' => $path, 'original_filename' => $file->getClientOriginalName(), 'mime_type' => $file->getMimeType(), 'file_size' => $file->getSize(), 'uploaded_at' => now()]);
+                ActionAcknowledgement::record($request->user()->id, 'kyc_document_privacy_notice', $request->input('consent_locale') === 'sw' ? ActionAcknowledgement::KYC_DOCUMENT_NOTICE_SW : ActionAcknowledgement::KYC_DOCUMENT_NOTICE, [
+                    ['type' => 'privacy_policy', 'url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                ], 'kyc_document', $document->id);
+
+                return $document;
+            });
             if ($existing) {
                 Storage::disk('kyc')->delete($existing->path);
             }

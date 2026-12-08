@@ -15,7 +15,7 @@ function invPrefsSignUp(array $overrides = []): array
     return array_merge([
         'user_type_id' => 2,
         'first_name' => 'Wanjiru', 'last_name' => 'Kamau', 'gender' => 'Female', 'dob' => '1990-04-02',
-        'email' => 'wanjiru.investor@tujitume.test', 'password' => 'Investor#2026', 'password_confirmation' => 'Investor#2026',
+        'email' => 'wanjiru.investor@tujitume.test', 'password' => 'Investor#2026', 'password_confirmation' => 'Investor#2026', 'accept_terms' => true,
         'inv_range' => ['KES 250,000 - 500,000', 'KES 500,000+'],
         'turnover_range' => ['KES 100,000 - 250,000'],
         'interested_sectors' => ['Agriculture', 'Renewable Energy'],
@@ -82,11 +82,11 @@ it('lets an investor change their preferences, and only an investor', function (
     $body = collect(invPrefsSignUp())->only(['inv_range', 'turnover_range', 'interested_sectors', 'stage', 'regions_focus', 'social_impact_areas', 'past_investment'])->all();
 
     $this->actingAs($investor, 'sanctum')->patchJson('/api/v1/users/me/investor-preferences', $body)->assertOk();
-    expect($investor->fresh()->investor_profile->stage)->toBe(['Seed', 'Growth']);
+    expect($investor->fresh()->investor_profile->stage)->toBe(['seed', 'growth']); // stored in the shared list's form (config/options.php)
 
     $this->actingAs($investor, 'sanctum')->patchJson('/api/v1/users/me/investor-preferences', ['stage' => ['Idea']] + $body)->assertOk();
     expect(InvestorProfile::where('user_id', $investor->id)->count())->toBe(1)
-        ->and($investor->fresh()->investor_profile->stage)->toBe(['Idea']);
+        ->and($investor->fresh()->investor_profile->stage)->toBe(['idea']);
 
     $this->actingAs($investor, 'sanctum')->patchJson('/api/v1/users/me/investor-preferences', ['stage' => []] + $body)->assertStatus(422);
 

@@ -33,7 +33,7 @@ function moderationSays(array $flags): void
 
 function applyWithPhoto($test)
 {
-    return $test->actingAs($test->applicantUser, 'sanctum')->post("/api/v1/programs/{$test->program->id}/applications", [
+    return $test->actingAs($test->applicantUser, 'sanctum')->post("/api/v1/programs/{$test->program->id}/applications", ['accept_application_terms' => true, 
         'contact_person_name' => 'Amina Otieno', 'contact_person_email' => 'amina@example.test', 'total_amount_requested' => 1,
         'round_answers' => [['question_id' => $test->question->id, 'files' => [UploadedFile::fake()->image('shop.jpg')]]],
     ], ['Accept' => 'application/json']);

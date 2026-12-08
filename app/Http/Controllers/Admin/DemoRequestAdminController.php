@@ -14,8 +14,10 @@ use App\Service\DemoRequests\ProposalQuote;
 use App\Service\DemoRequests\DemoRequestService;
 use App\Service\Misc\ErrorLogService;
 use App\Service\Notification\RecipientUrl;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Admin › Demo Requests: review landing-page requests (approve a demo → 7-day account, reject with a reason,
@@ -29,7 +31,6 @@ class DemoRequestAdminController extends Controller
         'pending' => [DemoRequest::STATUS_PENDING],
         // A registered request's demo is already deleted (the full account replaced it): it sits with Full access
         'trials' => [DemoRequest::STATUS_TRIAL_ACTIVE, DemoRequest::STATUS_FULL_ACCESS_REQUESTED],
-        'answered' => [DemoRequest::STATUS_PROPOSAL_SENT],
         'converted' => [DemoRequest::STATUS_REGISTERED, DemoRequest::STATUS_CONVERTED],
         'closed' => [DemoRequest::STATUS_REJECTED, DemoRequest::STATUS_EXPIRED, DemoRequest::STATUS_CLOSED],
         'all' => [],
@@ -44,22 +45,23 @@ class DemoRequestAdminController extends Controller
     {
         $status = $request->query('status', 'pending');
         abort_unless(array_key_exists($status, self::TABS), 404);
-        $type = $request->query('type');
+        // Book a Demo only (owner, 2026-12-07): pilot and proposal requests are leads in Commercial. General inquiries
+        // stay one click away (?type=info), as nothing else handles them.
+        $type = $request->query('type') === DemoRequest::TYPE_INFO ? DemoRequest::TYPE_INFO : DemoRequest::TYPE_DEMO;
         $search = trim((string) $request->query('q', ''));
 
         $demoRequests = DemoRequest::query()
             ->with('programIndustry')
+            ->where('request_type', $type)
             ->when(self::TABS[$status] !== [], fn ($q) => $q->whereIn('status', self::TABS[$status]))
-            ->when(in_array($type, DemoRequest::REQUEST_TYPES, true), fn ($q) => $q->where('request_type', $type))
             ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q->where('name', 'like', "%{$search}%")
                 ->orWhere('org', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%")))
             ->orderByDesc('id')
             ->paginate(25)
             ->withQueryString();
 
-        $counts = collect(self::TABS)->map(fn ($statuses) => $statuses === []
-            ? DemoRequest::count()
-            : DemoRequest::whereIn('status', $statuses)->count());
+        $counts = collect(self::TABS)->map(fn ($statuses) => DemoRequest::where('request_type', $type)
+            ->when($statuses !== [], fn ($q) => $q->whereIn('status', $statuses))->count());
 
         $handled = $this->handledInCommercial($demoRequests->pluck('id')->all());
 
@@ -96,9 +98,41 @@ class DemoRequestAdminController extends Controller
         $quoteSummary = $quote ? ProposalQuote::summary($quote) : null;
 
         $handled = $this->handledInCommercial([$demoRequest->id])[$demoRequest->id] ?? null;
+        // Proposals and pilots the team started in Commercial for this demo's person
+        $commercialLeads = $this->commercialLeadsFor($demoRequest);
 
         return view('admin.demo_requests.show', compact('demoRequest', 'trial', 'invites', 'convertedUser', 'template',
-            'quotes', 'quote', 'quoteTotals', 'quoteDates', 'quoteSummary', 'handled'));
+            'quotes', 'quote', 'quoteTotals', 'quoteDates', 'quoteSummary', 'handled', 'commercialLeads'));
+    }
+
+    /**
+     * POST demo-requests/{id}/commercial/{pilot|proposal}: the team starts a proposal or a pilot in Commercial for a demo's
+     * person (they liked the demo). Opens (or reuses) a lead on the demo's email and account and opens it in Commercial,
+     * where it is scoped, priced, drafted and sent like any other. Nothing is emailed to the customer here.
+     */
+    public function startCommercial(DemoRequest $demoRequest, string $kind)
+    {
+        if ($demoRequest->request_type !== DemoRequest::TYPE_DEMO) {
+            return back()->with('error', 'Only a demo request can start a proposal or pilot here.');
+        }
+        if (! app()->bound('commercial.lead_for_demo')) {
+            return back()->with('error', 'The Commercial module is switched off.');
+        }
+        try {
+            $lead = app('commercial.lead_for_demo')($demoRequest, $kind, Auth::guard('admin')->id());
+        } catch (\Throwable $e) {
+            ErrorLogService::report($e, ['area' => 'admin.demo_requests.commercial', 'demo_request_id' => $demoRequest->id]);
+
+            return back()->with('error', 'Could not open the '.$kind.' in Commercial. Please try again.');
+        }
+
+        return redirect()->away($lead['url']);
+    }
+
+    /** @return array<int, array{url: string, reference: string, source: string, status: string}> */
+    private function commercialLeadsFor(DemoRequest $demoRequest): array
+    {
+        return app()->bound('commercial.leads_for_demo') ? app('commercial.leads_for_demo')($demoRequest) : [];
     }
 
     /** Commercial module seam: pilot and proposal requests it handles, by request id (['url', 'reference', 'step']). */
@@ -155,10 +189,14 @@ class DemoRequestAdminController extends Controller
 
     public function extend(Request $request, DemoRequest $demoRequest)
     {
-        $data = $request->validate(['days' => ['required', 'integer', 'min:1', 'max:30']]);
+        $data = $request->validate(['ends_at' => ['required', 'date_format:Y-m-d\\TH:i']]);
+        $endsAt = Carbon::createFromFormat('Y-m-d\\TH:i', $data['ends_at'], $demoRequest->displayTimezone())->utc();
+        if ($endsAt->lte(now())) {
+            throw ValidationException::withMessages(['ends_at' => 'Choose a future date and time, or use End demo now.']);
+        }
 
-        return $this->act(fn () => $this->requests->extendTrial($demoRequest, (int) $data['days']),
-            'The demo was extended by '.$data['days'].' day(s).');
+        return $this->act(fn () => $this->requests->setTrialExpiry($demoRequest, $endsAt),
+            'The demo now ends '.$demoRequest->onRequesterClock($endsAt).'.');
     }
 
     public function endTrial(DemoRequest $demoRequest)

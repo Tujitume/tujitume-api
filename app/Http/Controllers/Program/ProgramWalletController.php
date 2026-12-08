@@ -319,6 +319,11 @@ class ProgramWalletController extends Controller
     // HELPER METHODS
     public function PostApiHelper($fields, $url, $token)
     {
+        // Demo test money never reaches LIPR: the demo ledger answers (or refuses a payment that would mix with real money)
+        if (($demo = \App\Service\Demo\DemoMoney::intercept('POST', $url, (array) $fields)) !== null) {
+            return json_encode($demo);
+        }
+
         $fields_string = json_encode($fields);
         //open connection
         $ch = curl_init();

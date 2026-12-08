@@ -5,11 +5,20 @@
         <div class="content container-fluid">
             @include('admin.demo_requests._tabs', ['pageTitle' => 'Demo Requests'])
 
-            @php($tabLabels = ['pending' => 'Pending', 'trials' => 'Demo accounts', 'answered' => 'Proposal sent', 'converted' => 'Full access', 'closed' => 'Closed', 'all' => 'All'])
+            {{-- Book a Demo only: Start a Pilot and Request a Proposal are leads in Commercial; general inquiries via ?type=info --}}
+            @if($type === 'info')
+                <p class="text-muted">General inquiries from the website form. <a href="{{ route('admin.demo_requests.index') }}">Back to demo requests</a></p>
+            @else
+                <p class="text-muted">Book a Demo requests and their 7-day demo accounts. Pilots and proposals are handled in <a href="{{ url('/admin/commercial') }}">Commercial</a>.</p>
+            @endif
+
+            @php($tabLabels = $type === 'info'
+                ? ['pending' => 'Pending', 'closed' => 'Closed', 'all' => 'All']
+                : ['pending' => 'Pending', 'trials' => 'Demo accounts', 'converted' => 'Full access', 'closed' => 'Closed', 'all' => 'All'])
             <ul class="nav nav-tabs mb-3">
                 @foreach($tabLabels as $key => $label)
                     <li class="nav-item">
-                        <a class="nav-link {{ $status === $key ? 'active' : '' }}" href="{{ route('admin.demo_requests.index', array_filter(['status' => $key, 'type' => $type, 'q' => $search])) }}">
+                        <a class="nav-link {{ $status === $key ? 'active' : '' }}" href="{{ route('admin.demo_requests.index', array_filter(['status' => $key, 'type' => $type === 'info' ? 'info' : null, 'q' => $search])) }}">
                             {{ $label }} <span class="badge {{ $key === 'pending' ? 'badge-warning' : 'badge-light' }}">{{ $counts[$key] ?? 0 }}</span>
                         </a>
                     </li>
@@ -19,12 +28,7 @@
             <form method="GET" class="form-inline mb-3">
                 <input type="hidden" name="status" value="{{ $status }}">
                 <input type="search" name="q" value="{{ $search }}" class="form-control form-control-sm mr-2" placeholder="Search name, organization, email" style="min-width:260px">
-                <select name="type" class="form-control form-control-sm mr-2">
-                    <option value="">All request types</option>
-                    @foreach(['demo' => 'Book a Demo', 'proposal' => 'Request a Proposal', 'pilot' => 'Start a Pilot', 'info' => 'General Inquiry'] as $value => $label)
-                        <option value="{{ $value }}" @selected($type === $value)>{{ $label }}</option>
-                    @endforeach
-                </select>
+                @if($type === 'info')<input type="hidden" name="type" value="info">@endif
                 <button class="btn btn-sm btn-outline-primary">Filter</button>
             </form>
 
@@ -35,7 +39,6 @@
                             <thead>
                                 <tr>
                                     <th>Requester</th>
-                                    <th>Request</th>
                                     <th>Program type</th>
                                     <th>Received (UTC)</th>
                                     <th>Status</th>
@@ -50,14 +53,20 @@
                                             <strong>{{ $r->name }}</strong> · {{ $r->org }}
                                             <div class="text-muted small">{{ $r->email }}</div>
                                         </td>
-                                        <td>{{ $r->requestTypeLabel() }}</td>
                                         <td>{{ $r->programIndustry?->name ?? '—' }}</td>
                                         <td>{{ $r->created_at?->utc()->format('Y-m-d H:i') }}</td>
                                         <td>
                                             @include('admin.demo_requests._status', ['r' => $r])
                                             @isset($handled[$r->id])<div class="text-muted small mt-1">{{ $handled[$r->id]['step'] }}</div>@endisset
                                         </td>
-                                        <td>{{ $r->hasTrial() ? $r->trial_expires_at?->utc()->format('Y-m-d H:i') : '—' }}</td>
+                                        <td>
+                                            @if($r->trial_expires_at)
+                                                {{ $r->trial_expires_at->utc()->format('Y-m-d H:i') }}
+                                                @if($r->demoHasEnded())<div class="text-muted small">Closed</div>@endif
+                                            @else
+                                                —
+                                            @endif
+                                        </td>
                                         <td class="text-right">
                                             @isset($handled[$r->id])
                                                 <a class="btn btn-sm btn-primary" href="{{ $handled[$r->id]['url'] }}">Open in Commercial</a>
@@ -66,7 +75,7 @@
                                         </td>
                                     </tr>
                                 @empty
-                                    <tr><td colspan="7" class="text-center text-muted">No requests here.</td></tr>
+                                    <tr><td colspan="6" class="text-center text-muted">No requests here.</td></tr>
                                 @endforelse
                             </tbody>
                         </table>

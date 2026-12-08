@@ -46,8 +46,7 @@ class WalletController extends Controller
                 $rate = $converter->KesToUsd();
             }
             
-            $tujitume_fee = (float) Setting::where('key', 'tujitume_fee')->first()?->value ?? 3.0;
-            $tujitume_fee = (float) ($tujitume_fee / 100);
+            $tujitume_fee = Setting::platformFeePercent() / 100;
             return response()->json([
                 'rate' => $rate ?? 'Unable to load rate.',
                 'tujitume_fee' => $tujitume_fee
@@ -124,9 +123,11 @@ class WalletController extends Controller
     {
         try {
             $id = Auth::id();
-            // A 7-day demo account never gets a real wallet: full access is a fresh account with its own
-            if (\App\Models\Organizations\Organization::whereKey(Auth::user()?->organization_id)->where('is_trial', true)->exists()) {
-                return response()->json(['message' => 'A demo account cannot set up a wallet. Get full access to set one up.'], 403);
+            // A 7-day demo account never gets a real wallet: it gets demo wallets with test money (DemoMoney), never at LIPR
+            if (\App\Service\Demo\DemoMoney::isDemoUser(Auth::user())) {
+                $wallet = \App\Service\Demo\DemoMoney::openForUser(User::find($id));
+
+                return response()->json(['message' => 'Demo wallet created. Deposit test money to try it.', 'wallet' => ['success' => true, 'wallet' => ['account' => $wallet, 'demo' => true]]], 200);
             }
             $user = User::select('lipr_wallet')->where('id', $id)->first();
             if($user->lipr_wallet != null){
@@ -171,6 +172,9 @@ class WalletController extends Controller
     // stripe O n b o a r d i n g
     public function stripeOnboardingInitiate($id) {
         try{
+            if (\App\Service\Demo\DemoMoney::active()) {
+                return response()->json(['message' => 'Card payments are switched off in a demo account: it uses test money only.'], 403);
+            }
             $seller = User::find($id);
 
             $role = null;
@@ -497,6 +501,9 @@ class WalletController extends Controller
         if (!Auth::check()) {
             return response()->json(['message' => 'Unauthorized!'], 401);
         }
+        if (\App\Service\Demo\DemoMoney::active()) {
+            return response()->json(['message' => 'Card payments are switched off in a demo account: it uses test money only.'], 403);
+        }
         $user = Auth::user();
 
         $isOrganizationUser = $user->user_type_id === 4;
@@ -588,6 +595,11 @@ class WalletController extends Controller
 
     public function PostApiHelper($fields, $url, $token)
     {
+        // Demo test money never reaches LIPR: the demo ledger answers (or refuses a payment that would mix with real money)
+        if (($demo = \App\Service\Demo\DemoMoney::intercept('POST', $url, (array) $fields)) !== null) {
+            return json_encode($demo);
+        }
+
         $fields_string = json_encode($fields);
         //open connection
         $ch = curl_init();

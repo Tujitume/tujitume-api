@@ -10,9 +10,22 @@
             ${pager(r.data.pagination, '#/proposals?' + new URLSearchParams({ status: q.status || '' }) + '&')}</div>`;
     }
 
-    const previewHtml = (sections) => sections.map((s) => `<h6 class="mt-3 mb-1">${esc(s.title)}</h6>${s.body ? `<p class="small mb-1" style="white-space:pre-line">${esc(s.body)}</p>` : ''}
-        ${(s.lines || []).map((l) => `<div class="small d-flex justify-content-between" style="gap:1rem"><span>${esc(l.description)}</span><span class="text-right text-nowrap">${esc(l.normal_price?.display)}${l.pilot_price ? `<br>pilot ${esc(l.pilot_price.display)} until ${esc(day(l.pilot_price_expires_at))}` : ''}<br><span class="text-muted">${esc(l.normal_price?.kes_display || '')}</span></span></div>`).join('')}
-        ${s.items?.length ? dl(s.items.map((i) => [i.label, i.value])) : ''}`).join('');
+    // What the customer reads, laid out like the proposal PDF: logo and title, the brand band, grid tables, and the app's
+    // round stamp laid over the corner (it takes no space) once accepted.
+    const previewHtml = (p) => {
+        const facts = [['Prepared for', p.org_name], ['Proposal', p.number], ['Version', p.version], ['Valid until', day(p.valid_until)], ['Prices in', p.currency], ['Kind', p.pilot ? 'Pilot' : 'Full account']];
+        const price = (m) => m ? `${esc(m.display)}${m.kes_display ? `<div class="cc-sub">${esc(m.kes_display)}</div>` : ''}` : '—';
+        const stamp = p.status.value === 'accepted' ? `<div class="cc-stamp" title="${esc([day(p.accepted_at), p.accepted_by].filter(Boolean).join(' · '))}"><i class="cc-ring"></i>
+            <div><div class="t">PROPOSAL</div><div class="w">ACCEPTED</div><div class="r"></div><div class="t">${esc(day(p.accepted_at))}</div></div></div>` : '';
+        return `<div class="cc-doc">${stamp}
+            <div class="cc-doc-head"><img src="/images/logo.png" alt="Tujitume"><span>Proposal</span></div>
+            <div class="cc-band">${facts.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v ?? '—')}</b></div>`).join('')}</div>
+            ${p.customer_preview.map((s) => `<h6>${esc(s.title)}</h6>${s.body ? `<p class="small mb-2" style="white-space:pre-line">${esc(s.body)}</p>` : ''}
+                ${s.lines?.length ? `<table class="cc-gt"><thead><tr><th>Item</th><th class="text-right">Normal price</th><th class="text-right">${p.pilot ? 'Pilot price' : 'Introductory price'}</th></tr></thead><tbody>
+                    ${s.lines.map((l) => `<tr><td>${esc(l.description)}</td><td class="text-right text-nowrap">${price(l.normal_price)}</td><td class="text-right text-nowrap">${l.pilot_price ? `${price(l.pilot_price)}<div class="cc-sub">until ${esc(day(l.pilot_price_expires_at))}</div>` : '—'}</td></tr>`).join('')}</tbody></table>` : ''}
+                ${s.items?.length ? `<table class="cc-gt">${s.items.map((i) => `<tr><td class="k">${esc(i.label)}</td><td style="white-space:pre-line">${esc(i.value ?? '')}</td></tr>`).join('')}</table>` : ''}`).join('')}
+        </div>`;
+    };
 
     async function proposalPage(id) {
         const { data: p } = await api('/proposals/' + id);
@@ -36,8 +49,8 @@
         <div class="cc-card cc-next ${['sent', 'superseded'].includes(st) ? 'cc-wait' : ''} mt-2"><div class="d-flex justify-content-between flex-wrap"><div><h4 class="mb-1">${esc(p.number)} v${p.version} · <a href="#/leads/${p.lead_id}">${esc(p.org_name)}</a></h4><div>${esc(said)}</div><div class="cc-sub">Valid until ${esc(day(p.valid_until))}</div></div><div>${badge(p.status)}</div></div>
             <div class="d-flex flex-wrap mt-3" style="gap:.5rem">${buttons.join('')}</div>
             ${st === 'sent' ? `<details class="cc-sec mt-3"><summary>They accepted another way (email, signed PDF)?</summary><form id="ac" class="cc-grid mt-2">${field('name', 'Who accepted', p.contact.name || '', { attrs: 'required' })}${field('title', 'Their role', p.contact.role || '')}${field('email', 'Their email', p.contact.email || '', { type: 'email' })}${select('first_payment', 'How they start', [['trial', 'Trial: part of the credits until the first invoice is paid'], ['pay_now', 'Pay the first invoice first, credits after']], 'trial')}<div><button class="btn btn-sm btn-success mt-3">Record the acceptance</button></div></form></details>` : ''}</div>
-        <div class="row"><div class="col-lg-7"><div class="cc-card"><h5>What the customer reads</h5>${previewHtml(p.customer_preview)}</div></div>
-        <div class="col-lg-5">
+        <div class="cc-split"><div class="cc-pane"><div class="cc-card"><h5>What the customer reads</h5>${previewHtml(p)}</div></div>
+        <div class="cc-pane">
             ${violations.length ? `<div class="cc-card"><h5>Price checks</h5>${violations.map((v) => `<div class="small mb-1">${sev(v.severity)} ${esc(v.message)}</div>`).join('')}</div>` : ''}
             ${more('Internal details (staff only)', `${dl([['Subscription margin', pct(internal.margin_snapshot?.subscription)], ['Pilot price margin', internal.margin_snapshot?.pilot_subscription ? pct(internal.margin_snapshot.pilot_subscription) : null], ['Setup margin', pct(internal.margin_snapshot?.implementation)], ['When AI credits run out', controlLabel(p.control_mode)]])}
                 ${internal.concessions?.length ? '<h6>Exceptions on record</h6>' + internal.concessions.map((c) => `<div class="small mb-1"><strong>${esc((c.violation_code || c.type).replace(/_/g, ' '))}</strong>: ${esc(c.reason)}${c.strategic_reason ? ' ' + esc(c.strategic_reason) : ''} <span class="cc-sub">until ${esc(day(c.expires_at))}${single() ? '' : ' · ' + esc(c.status)}</span></div>`).join('') : ''}

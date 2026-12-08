@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Program;
 
+use App\Support\Options;
 use App\Http\Controllers\Controller;
 use App\Models\Auth\User;
 use App\Models\Capital\CapitalProfile;
@@ -197,13 +198,17 @@ class ProgramController extends Controller
             $validated = $request->validate([
                 'program_title' => 'required|string|max:255',
                 'program_description' => 'nullable|string|max:500',
+                'application_terms_url' => 'nullable|url:http,https|max:2048',
+                'application_terms_version' => 'nullable|string|max:120',
+                'privacy_notice_url' => 'nullable|url:http,https|max:2048',
+                'privacy_notice_version' => 'nullable|string|max:120',
                 'program_industry_id' => 'required|exists:program_industries,id',
                 'organization_id' => 'sometimes|exists:organizations,id',
                 'total_program_amount' => 'required|numeric|min:0',
                 'available_amount' => 'nullable|numeric|min:0',
                 'funding_per_business' => 'required|numeric|min:0',
-                'disbursement_type' => 'nullable|in:supplier,hybrid,beneficiary',
-                'program_type' => 'required|in:single_round,multi_round',
+                'disbursement_type' => ['nullable', Options::in('disbursement_types')],
+                'program_type' => ['required', Options::in('program_types')],
                 'total_rounds' => 'nullable|integer|min:1|max:10',
                 'max_awardees' => 'nullable|integer|min:1',
                 'currency' => 'nullable|string|max:3',
@@ -223,14 +228,14 @@ class ProgramController extends Controller
                 'application_round.close_date' => 'nullable|date',
                 'application_round.review_period_end' => 'nullable|date',
                 'application_round.announcement_date' => 'nullable|date',
-                'application_round.rubric_mode' => 'nullable|in:weighted,simple_total,pass_fail',
+                'application_round.rubric_mode' => ['nullable', Options::in('rubric_modes')],
                 'application_round.scoring_criteria' => 'nullable|array',
-                'application_round.advancement_mode' => 'nullable|in:manual,score_threshold,fixed_quota',
+                'application_round.advancement_mode' => ['nullable', Options::in('advancement_modes')],
                 'application_round.score_threshold' => 'nullable|numeric|min:0|max:100',
                 'application_round.max_advancing' => 'nullable|integer|min:1',
-                'application_round.tie_breaker_rule' => 'nullable|in:allow_over_cap,secondary_metric,manual',
-                'application_round.assignment_type' => 'nullable|in:owner_only,internal,external,both',
-                'application_round.assignment_method' => 'nullable|in:manual,round_robin,load_balanced',
+                'application_round.tie_breaker_rule' => ['nullable', Options::in('tie_rules')],
+                'application_round.assignment_type' => ['nullable', Options::in('round_assignment_types')],
+                'application_round.assignment_method' => ['nullable', Options::in('round_assignment_methods')],
                 'application_round.min_reviewers_required' => 'nullable|integer|min:1',
                 'application_round.required_documents' => 'nullable|array',
                 'application_round.knockout_questions' => 'nullable|array',
@@ -532,12 +537,16 @@ class ProgramController extends Controller
             $validated = $request->validate([
                 'program_title' => 'sometimes|required|string|max:255',
                 'program_description' => 'sometimes|nullable|string|max:500',
+                'application_terms_url' => 'sometimes|nullable|url:http,https|max:2048',
+                'application_terms_version' => 'sometimes|nullable|string|max:120',
+                'privacy_notice_url' => 'sometimes|nullable|url:http,https|max:2048',
+                'privacy_notice_version' => 'sometimes|nullable|string|max:120',
                 'program_industry_id' => 'sometimes|required|exists:program_industries,id',
                 'total_program_amount' => 'sometimes|required|numeric|min:0',
                 'available_amount' => 'sometimes|nullable|numeric|min:0',
                 'funding_per_business' => 'sometimes|required|numeric|min:0',
-                'disbursement_type' => 'sometimes|nullable|in:supplier,hybrid,beneficiary',
-                'program_type' => 'sometimes|required|in:single_round,multi_round',
+                'disbursement_type' => ['sometimes', 'nullable', Options::in('disbursement_types')],
+                'program_type' => ['sometimes', 'required', Options::in('program_types')],
                 'total_rounds' => 'sometimes|required|integer|min:1|max:10',
                 'max_awardees' => 'sometimes|nullable|integer|min:1',
                 'currency' => 'sometimes|nullable|string|max:3',

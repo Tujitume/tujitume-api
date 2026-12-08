@@ -46,6 +46,10 @@ class OrganizationWalletLipr
 
     protected function post(string $path, array $fields): array
     {
+        if (($demo = \App\Service\Demo\DemoMoney::intercept('POST', $path, $fields)) !== null) {
+            return $demo;
+        }
+
         $ch = curl_init(rtrim((string) config('services.lipr.base_path'), '/') . $path);
         curl_setopt_array($ch, [
             CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($fields), CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30,

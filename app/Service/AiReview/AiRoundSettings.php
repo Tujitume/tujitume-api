@@ -2,6 +2,7 @@
 
 namespace App\Service\AiReview;
 
+use App\Support\Options;
 use App\Models\Programs\Ai\ApplicationAiFinding;
 use App\Models\Programs\Program;
 use App\Models\Programs\Rounds\ProgramRound;
@@ -16,7 +17,7 @@ class AiRoundSettings
     public function rules(): array
     {
         return [
-            'review_method' => 'sometimes|in:manual,ai_assisted,ai_only',
+            'review_method' => ['sometimes', Options::in('review_methods')],
             'confirm_ai_only' => 'sometimes|boolean',
             'ai_review_config' => 'nullable|array',
             'ai_review_config.dimensions' => 'nullable|array',

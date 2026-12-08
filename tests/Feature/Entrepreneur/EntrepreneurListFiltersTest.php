@@ -205,7 +205,7 @@ class EntrepreneurListFiltersTest extends ProgramTestCase
         $this->assertSame(['status', 'timing', 'sector', 'region', 'stage', 'provider', 'requested', 'allocation', 'pool', 'stillOpen', 'applied', 'ends'], array_keys($schema));
         $this->assertSame(['pending' => 1, 'approved' => 1, 'rejected' => 1], self::counts($schema['status']));
         $this->assertSame(['open' => 1, 'closingSoon' => 1, 'upcoming' => 0, 'closed' => 1], self::counts($schema['timing']));
-        $this->assertEquals(['Energy' => 2, 'Agriculture' => 1, 'Health' => 1], self::counts($schema['sector']));
+        $this->assertEquals(['Energy' => 2, 'Agriculture' => 1, 'Healthcare' => 1], self::counts($schema['sector']));
         $this->assertSame('Baobab Capital', collect($schema['provider']['options'])->firstWhere('value', (string) $fundB->id)['label']);
         $this->assertSame([100, 4000], [$schema['requested']['min'], $schema['requested']['max']]);
         $this->assertContains('next7Days', $schema['ends']['presets']);

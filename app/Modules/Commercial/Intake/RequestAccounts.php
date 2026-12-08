@@ -31,6 +31,9 @@ use Illuminate\Support\Str;
  */
 class RequestAccounts
 {
+    /** The workspace address of an account opened by a request, until its first invoice is paid */
+    public const PLACEHOLDER = 'request-';
+
     public const TYPE_OF_REQUEST = [DemoRequest::TYPE_PILOT => 'pilot', DemoRequest::TYPE_PROPOSAL => 'proposal'];
 
     public function __construct(private LeadService $leads = new LeadService())
@@ -280,7 +283,10 @@ class RequestAccounts
             $org = Organization::create(['owner_user_id' => $user->id, 'name' => $lead->org_name, 'legal_name' => $lead->org_name, 'organization_type' => 'other', 'email' => $email,
                 'program_industry_id' => $r?->program_industry_id ?: ProgramIndustry::where('url', 'other')->value('id'), 'focus_sectors' => [], 'operating_countries' => [], 'target_regions' => [],
                 'financial_year_start_month' => 1, 'status' => 'pending_verification']);
-            $slug = $this->uniqueSlug($lead->org_name);
+            // Only the request form, outside the dashboard, until the first invoice is paid (RequestOnly)
+            $org->forceFill(['opened_by_request' => true])->save();
+            // No real address until the first invoice is paid: a placeholder holds the place (claimWorkspace)
+            $slug = self::PLACEHOLDER.Str::lower(Str::random(10));
             Workspace::create(['organization_id' => $org->id, 'name' => $lead->org_name, 'slug' => $slug, 'subdomain' => $slug, 'domain_status' => 'pending', 'workspace_status' => 'pending_verification']);
             $user->update(['organization_id' => $org->id]);
             // The owner's membership starts pending: choosing a password makes it active
@@ -295,12 +301,30 @@ class RequestAccounts
         return [$user, $token];
     }
 
+    /**
+     * The first invoice of an account opened by a request is paid: it now owns a workspace address made from its name
+     * ("sitijewelry", or "sitijewelry-2" when taken). Until then it held only a placeholder, so an unpaid request never
+     * takes a name someone else may pay for first (owner, 2026-12-08). Returns the address, or null when it had one.
+     */
+    public function claimWorkspace(Organization $org): ?string
+    {
+        $workspace = Workspace::where('organization_id', $org->id)->first();
+        if (! $workspace || ! str_starts_with((string) $workspace->slug, self::PLACEHOLDER)) return null;
+        $slug = $this->uniqueSlug($org->display_name ?: $org->name);
+        $workspace->update(['slug' => $slug, 'subdomain' => $slug]);
+
+        return $slug;
+    }
+
     private function uniqueSlug(string $org): string
     {
         $base = trim(substr(Str::slug($org) ?: 'organization', 0, 60), '-');
-        $slug = $base;
-        while (Workspace::where('slug', $slug)->exists() || in_array($slug, WorkspaceDirectory::RESERVED_SLUGS, true)) $slug = $base.'-'.Str::lower(Str::random(4));
+        $taken = fn (string $slug) => str_starts_with($slug, self::PLACEHOLDER) || Workspace::where('slug', $slug)->exists() || in_array($slug, WorkspaceDirectory::RESERVED_SLUGS, true);
+        for ($n = 1; $n <= 50; $n++) {
+            $slug = $n === 1 ? $base : $base.'-'.$n;
+            if (! $taken($slug)) return $slug;
+        }
 
-        return $slug;
+        return $base.'-'.Str::lower(Str::random(4));
     }
 }

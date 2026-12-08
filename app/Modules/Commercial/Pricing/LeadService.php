@@ -35,6 +35,51 @@ class LeadService
         return $lead;
     }
 
+    /**
+     * The team starts a proposal or a pilot for the person behind a demo (owner, 2026-12-07: the demo convinced them).
+     * One open lead per kind: an open one is reused. It is tied to the demo's account, so the customer sees it in their
+     * Billing page; nothing is emailed here — the team scopes, prices and sends the proposal from Commercial.
+     * @return array{lead_id:int,url:string,created:bool}
+     */
+    public function forDemo(DemoRequest $demo, string $kind, ?int $adminId): array
+    {
+        $source = ['pilot' => 'start_pilot', 'proposal' => 'request_proposal'][$kind] ?? throw new \DomainException('invalid_kind');
+        if ($demo->request_type !== DemoRequest::TYPE_DEMO) throw new \DomainException('not_a_demo');
+        $email = strtolower(trim((string) $demo->email));
+        $userId = $demo->trial_user_id && \App\Models\Auth\User::whereKey($demo->trial_user_id)->exists() ? (int) $demo->trial_user_id : null;
+
+        $lead = Lead::where('source', $source)->whereIn('status', Lead::OPEN_STATUSES)
+            ->where(fn ($q) => $q->whereRaw('LOWER(contact_email) = ?', [$email])->when($userId, fn ($q) => $q->orWhere('account_user_id', $userId)))
+            ->latest('id')->first();
+        $created = ! $lead;
+        if (! $lead) {
+            $lead = Lead::create([
+                'reference' => InvoiceNumbering::next('LEAD'), 'source' => $source, 'org_name' => mb_substr((string) ($demo->org ?: $demo->name), 0, 190),
+                'contact_name' => mb_substr((string) $demo->name, 0, 120), 'contact_email' => $email,
+                'qualification' => ['program' => ['type' => $demo->programIndustry?->name], 'from_demo_request_id' => $demo->id],
+                'notes' => $demo->notes ?? null, 'status' => 'new', 'account_user_id' => $userId, 'consent_at' => now(),
+            ]);
+            Audit::record('lead.started_from_demo', $lead, null, ['demo_request_id' => $demo->id, 'kind' => $kind], ['admin', $adminId]);
+        }
+
+        return ['lead_id' => $lead->id, 'url' => url('/admin/commercial').'#/leads/'.$lead->id, 'created' => $created];
+    }
+
+    /** Proposals and pilots for the person behind a demo (its email or its account). */
+    public function ofDemo(DemoRequest $demo): array
+    {
+        $email = strtolower(trim((string) $demo->email));
+        $leads = Lead::where(fn ($q) => $q->whereRaw('LOWER(contact_email) = ?', [$email])
+            ->when($demo->trial_user_id, fn ($q) => $q->orWhere('account_user_id', $demo->trial_user_id)))
+            ->whereIn('source', array_keys(self::SOURCES))->latest('id')->get();
+        $steps = NextStep::ofMany($leads);
+
+        return $leads->map(fn (Lead $l) => [
+            'url' => url('/admin/commercial').'#/leads/'.$l->id, 'reference' => $l->reference,
+            'source' => self::SOURCES[$l->source] ?? $l->source, 'step' => $steps[$l->id]['label'] ?? $l->status,
+        ])->all();
+    }
+
     public function transition(Lead $lead, string $status, ?string $reason = null): Lead
     {
         if (! in_array($status, Lead::STATUSES, true)) throw new \DomainException('invalid_status');

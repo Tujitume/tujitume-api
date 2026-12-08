@@ -56,7 +56,7 @@ class OrganizationController extends Controller
             // Organization
             'organization_type' => [
                 'required',
-                'in:company,ngo,foundation,government,cooperative,other',
+                \App\Support\Options::rule('organization_types'),
             ],
 
             // Industry
@@ -215,7 +215,7 @@ class OrganizationController extends Controller
 
             'organization_type' => [
                 'sometimes',
-                'in:company,ngo,foundation,government,cooperative,other',
+                \App\Support\Options::rule('organization_types'),
             ],
 
             'program_industry_id' => [

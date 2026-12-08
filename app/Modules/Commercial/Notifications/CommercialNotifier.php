@@ -152,12 +152,16 @@ class CommercialNotifier
                 'action_label' => 'View credits', 'action_url' => $billing.'?tab=credits'],
             'commercial.invoice_issued' => [
                 'subject' => 'Invoice '.$v('number').' from Tujitume', 'title' => 'New invoice',
-                'lines' => ['Invoice '.$v('number').' for '.$v('total').' ('.$v('total_kes').') is due on '.$v('due_date').'.', 'You can pay it with M-Pesa in Billing & AI usage.'],
-                'action_label' => 'View invoice', 'action_url' => $billing.'?tab=invoices'],
+                'lines' => isset($d['pay_url'])
+                    ? array_merge(['Invoice '.$v('number').' for '.$v('total').' ('.$v('total_kes').') is due on '.$v('due_date').'.', 'Pay it with M-Pesa from the link below; no sign-in is needed.'],
+                        ! empty($d['opens_account']) ? ['Once it is paid we email you the link to open your full Tujitume account. Your plan is the one in the proposal you accepted.'] : [])
+                    : ['Invoice '.$v('number').' for '.$v('total').' ('.$v('total_kes').') is due on '.$v('due_date').'.', 'You can pay it with M-Pesa in Billing & AI usage.'],
+                'action_label' => isset($d['pay_url']) ? 'Pay the invoice' : 'View invoice', 'action_url' => $d['pay_url'] ?? $billing.'?tab=invoices'],
             'commercial.payment_received' => [
                 'subject' => 'Payment received for '.$v('number'), 'title' => 'Payment received',
-                'lines' => ['We received '.$v('amount').' for invoice '.$v('number').'. Thank you.'],
-                'action_label' => 'View invoices', 'action_url' => $billing.'?tab=invoices'],
+                'lines' => array_merge(['We received '.$v('amount').' for invoice '.$v('number').'. Thank you.'],
+                    ! empty($d['opens_account']) ? ['Next, create your full Tujitume account from your invoice page: the button is at the bottom, and the details you already gave us are filled in for you. Your demo account is closed now.'] : []),
+                'action_label' => ! empty($d['opens_account']) ? 'Open the invoice to create your account' : (isset($d['pay_url']) ? 'View the invoice' : 'View invoices'), 'action_url' => $d['pay_url'] ?? $billing.'?tab=invoices'],
             'commercial.pilot_discount_expiring' => [
                 'subject' => 'Your pilot price ends on '.$v('expiry'), 'title' => 'Pilot price ending',
                 'lines' => ['Your pilot subscription price of '.$v('pilot').' ends on '.$v('expiry').'.', 'From then on the normal price of '.$v('normal').' applies.'],

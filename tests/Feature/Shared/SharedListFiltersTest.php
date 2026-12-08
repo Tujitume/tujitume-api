@@ -146,7 +146,7 @@ class SharedListFiltersTest extends TestCase
         $schema = $this->schema($url);
         $this->assertSame(['sector', 'goal', 'location', 'stage', 'score', 'amount', 'raised', 'investors', 'liked', 'listed'], $schema->keys()->all());
         $this->assertSame(['under-1k', '1k-10k', '10k-50k', '50k-100k', 'over-100k'], collect($schema['goal']['options'])->pluck('value')->all());
-        $this->assertEquals(['Seed' => 1, 'Growth' => 1], collect($schema['stage']['options'])->pluck('count', 'value')->all());
+        $this->assertEquals(['seed' => 1, 'growth' => 1], collect($schema['stage']['options'])->pluck('count', 'value')->all());
         $this->assertSame([5000, 200000], [$schema['amount']['min'], $schema['amount']['max']]);
         $this->assertSame([0, 9], [$schema['investors']['min'], $schema['investors']['max']]);
         $this->assertSame([['value' => 'yes', 'count' => 1], ['value' => 'no', 'count' => 2]], $schema['liked']['options']);
@@ -156,7 +156,7 @@ class SharedListFiltersTest extends TestCase
         $names = fn (array $filters) => collect($this->fetch($url, ['export' => 1, 'filters' => $filters])->json('data.items'))->pluck('listing.name')->sort()->values()->all();
         $this->assertSame(['Solar', 'Water'], $names(['sector' => ['Energy']]));
         $this->assertSame(['Water'], $names(['goal' => ['10k-50k']]));
-        $this->assertSame(['Growth'], collect($this->fetch($url, ['export' => 1, 'filters' => ['stage' => ['Growth']]])->json('data.items'))->pluck('listing.stage')->all());
+        $this->assertSame(['growth'], collect($this->fetch($url, ['export' => 1, 'filters' => ['stage' => ['growth']]])->json('data.items'))->pluck('listing.stage')->all());
         $this->assertSame(['Solar', 'Water'], $names(['amount' => '10000~']));
         $this->assertSame(['Solar'], $names(['raised' => '10000~']));
         $this->assertSame(['Farm', 'Solar'], $names(['investors' => '1~']));

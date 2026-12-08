@@ -21,7 +21,10 @@ class Listing extends Model
     /** What an old percentage-like fee became (the amount the form suggests) */
     public const DEFAULT_INVESTORS_FEE = 500;
 
-    use HasFactory;
+    use HasFactory, \App\Models\Concerns\NormalizesOptions;
+
+    /** Option fields stored in their one canonical form (config/options.php, NormalizesOptions). */
+    protected array $optionFields = ['stage' => 'business_stages', 'y_turnover' => 'turnover_ranges', 'business_type' => 'legal_structures', 'social_impact_areas' => 'impact_areas'];
 
 
     protected $guarded = [];

@@ -34,7 +34,7 @@ it('tells the coach a new application was assigned on submit', function () {
     $coach = noticeCoach($this, 1);
     $business = Listing::create(['user_id' => $this->applicantUser->id, 'name' => 'Shamba Fresh']);
 
-    $this->actingAs($this->applicantUser, 'sanctum')->postJson("/api/v1/programs/{$this->program->id}/applications", [
+    $this->actingAs($this->applicantUser, 'sanctum')->postJson("/api/v1/programs/{$this->program->id}/applications", ['accept_application_terms' => true, 
         'business_id' => $business->id, 'startup_name' => 'Shamba Fresh', 'contact_person_name' => 'Amina',
         'contact_person_email' => 'amina@example.test', 'sector' => 'Agriculture', 'headquarters_location' => 'Nakuru',
         'total_amount_requested' => 5000, 'current_round_id' => $this->round->id, 'round_answers' => [],

@@ -49,7 +49,7 @@ class ProposalQuoteTest extends TestCase
         $this->assertSame(4000.0, $totals['first_invoice']);
         $this->assertSame(2500.0 + 12 * 1500, $totals['first_year_total']);
         $this->assertStringContainsString('First invoice: USD 4,000.00', ProposalQuote::summary($quote));
-        $this->actingAs($this->admin, 'admin')->get(route('admin.demo_requests.show', $this->request))
+        $this->legacyView()
             ->assertOk()->assertSee('Proposal terms (internal calculator)')->assertSee('USD 4,000.00')->assertSee('Put the terms in the message');
     }
 
@@ -123,7 +123,7 @@ class ProposalQuoteTest extends TestCase
         $this->assertStringContainsString('20% off the subscription for the first 3 months (USD 1,200.00 a month)', $body);
         $this->assertStringContainsString('- First invoice: USD 3,700.00', $body);
         $this->assertStringNotContainsString('[', $body);
-        $this->actingAs($this->admin, 'admin')->get(route('admin.demo_requests.show', $this->request))->assertOk()->assertSee('First invoice: USD 3,700.00');
+        $this->legacyView()->assertOk()->assertSee('First invoice: USD 3,700.00');
 
         // A template saved before {terms} existed still gets the terms, before the sign-off
         \App\Service\DemoRequests\DemoRequestMailer::saveTemplate('pilot', 'Pilot for {org}', "Hi {name},\n\nOld text.\n\nKind regards,\nThe team");
@@ -134,7 +134,7 @@ class ProposalQuoteTest extends TestCase
     public function test_a_demo_request_has_no_calculator(): void
     {
         $this->request->update(['request_type' => DemoRequest::TYPE_DEMO]);
-        $this->actingAs($this->admin, 'admin')->get(route('admin.demo_requests.show', $this->request))
+        $this->legacyView()
             ->assertOk()->assertDontSee('Proposal terms (internal calculator)');
     }
 
@@ -142,5 +142,13 @@ class ProposalQuoteTest extends TestCase
     {
         $this->post(route('admin.demo_requests.quote', $this->request), [])->assertRedirect();
         $this->assertSame(0, $this->request->quotes()->count());
+    }
+
+    /** The admin page of a request Commercial does not handle (an older one): only those keep the calculator and email */
+    private function legacyView()
+    {
+        $this->app->forgetInstance(\App\Modules\Commercial\Support\Hooks::REQUEST_STATUS);
+
+        return $this->actingAs($this->admin, 'admin')->get(route('admin.demo_requests.show', $this->request));
     }
 }

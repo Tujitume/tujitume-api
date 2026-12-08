@@ -49,14 +49,14 @@ class RequestController extends Controller
 
     public function submit(Request $request, string $type)
     {
-        $request->validate(['answers' => 'required|array']);
+        $request->validate(['answers' => 'required|array', 'consent_locale' => 'nullable|in:en,sw']);
         if (! filter_var($request->input('acknowledged'), FILTER_VALIDATE_BOOLEAN)) {
             return $this->fail('acknowledgement_required', 'Please confirm that you have checked your answers.', 422);
         }
         [$answers, $errors] = RequestForm::validate($type, (array) $request->input('answers'));
         if ($errors) return $this->fail('validation_failed', 'Please check the form.', 422, ['fields' => $errors]);
         try {
-            $this->requests->submit($type, $request->user(), $this->org($request), $answers);
+            $this->requests->submit($type, $request->user(), $this->org($request), $answers, $request->input('consent_locale', 'en'));
         } catch (\DomainException $e) {
             return $this->domain($e);
         }

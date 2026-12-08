@@ -17,7 +17,10 @@ use Illuminate\Database\Eloquent\Model;
 
 class ProgramApplication extends Model
 {
-    use HasFactory;
+    use HasFactory, \App\Models\Concerns\NormalizesOptions;
+
+    // The business stage and impact areas an applicant gives are saved in the shared lists' form (config/options.php)
+    protected array $optionFields = ['stage' => 'business_stages', 'social_impact_areas' => 'impact_areas'];
 
     protected static function newFactory() { return \Database\Factories\ProgramApplicationFactory::new(); }
 

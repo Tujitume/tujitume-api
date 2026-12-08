@@ -19,14 +19,8 @@ return new class extends Migration
             $table->string('name');
             $table->string('display_name')->nullable();
             $table->string('legal_name')->nullable();
-            $table->enum('organization_type', [
-                'company',
-                'ngo',
-                'foundation',
-                'government',
-                'cooperative',
-                'other'
-            ])->default('company');
+            // One of config/options.php organization_types (was an enum; see 2026_12_07_000101)
+            $table->string('organization_type', 40)->default('other');
             $table->year('year_established')->nullable();
             $table->text('description')->nullable();
 

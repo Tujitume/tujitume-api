@@ -15,7 +15,12 @@ class ProgramRegistrationInvite extends Model
 {
     public const VALID_DAYS = 14;
 
+    /** After payment the link stays usable until the account is made (owner, 2026-12-08) */
+    public const PAID_VALID_DAYS = 365;
+
     protected $guarded = [];
+
+    protected $hidden = ['token_hash', 'token_encrypted'];
 
     protected $casts = [
         'expires_at' => 'datetime',
@@ -25,7 +30,7 @@ class ProgramRegistrationInvite extends Model
     ];
 
     /** Creates an invite and returns [invite, plain token]. Earlier unused invites for the same email are revoked. */
-    public static function issue(string $email, ?string $name = null, ?int $demoRequestId = null, ?int $adminId = null): array
+    public static function issue(string $email, ?string $name = null, ?int $demoRequestId = null, ?int $adminId = null, ?int $validDays = null): array
     {
         $email = strtolower(trim($email));
         static::query()->whereRaw('LOWER(email) = ?', [$email])->whereNull('used_at')->whereNull('revoked_at')
@@ -36,7 +41,9 @@ class ProgramRegistrationInvite extends Model
             'email' => $email,
             'name' => $name,
             'token_hash' => hash('sha256', $token),
-            'expires_at' => now()->addDays(self::VALID_DAYS),
+            // kept so the paid invoice page can show the same link again until the account is made
+            'token_encrypted' => \Illuminate\Support\Facades\Crypt::encryptString($token),
+            'expires_at' => now()->addDays($validDays ?? self::VALID_DAYS),
             'demo_request_id' => $demoRequestId,
             'created_by_admin_id' => $adminId,
         ]);
@@ -73,6 +80,17 @@ class ProgramRegistrationInvite extends Model
     public static function urlFor(string $token): string
     {
         return rtrim((string) config('app.app_url'), '/').'/auth/create/program?invite='.$token;
+    }
+
+    /** The link again (invites made before the token was kept have none) */
+    public function url(): ?string
+    {
+        if (! $this->token_encrypted) return null;
+        try {
+            return self::urlFor(\Illuminate\Support\Facades\Crypt::decryptString($this->token_encrypted));
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     public function demoRequest(): BelongsTo

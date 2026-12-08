@@ -30,7 +30,7 @@
 												<tr>											
 													<!-- <th>Image</th> -->
 													<th>Email</th>
-													<th>Action</th>
+											<th>Marketing consent (UTC)</th>
 													
 												</tr>
 										
@@ -49,9 +49,7 @@
 													</td>
 
 													<td>
-													<a  type="button" class=" text-dark btn btn-outline-warning py-1 font-weight-bold small">
-														Unsubscribe
-													</a>
+											{{ $l->consent_at }}
 													</td>		
 												</tr>
 						

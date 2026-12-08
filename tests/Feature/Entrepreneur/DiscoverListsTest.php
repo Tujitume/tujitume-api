@@ -165,7 +165,7 @@ class DiscoverListsTest extends ProgramTestCase
         $schema = $this->schema($url);
         $this->assertSame(['timing', 'sector', 'region', 'stage', 'provider', 'allocation', 'pool', 'applied', 'saved', 'ends', 'starts'], array_keys($schema));
         $this->assertSame(['open' => 1, 'closingSoon' => 1, 'upcoming' => 1, 'closed' => 1], self::counts($schema['timing']));
-        $this->assertEquals(['Agriculture' => 2, 'Energy' => 2, 'Health' => 1], self::counts($schema['sector']));
+        $this->assertEquals(['Agriculture' => 2, 'Energy' => 2, 'Healthcare' => 1], self::counts($schema['sector']));
         $this->assertSame('Baobab Capital', collect($schema['provider']['options'])->firstWhere('value', (string) $fundB->id)['label']);
         $this->assertSame([1000, 5000], [$schema['allocation']['min'], $schema['allocation']['max']]);
         $this->assertContains('next30Days', $schema['ends']['presets']);

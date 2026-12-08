@@ -40,9 +40,12 @@ class CommercialMpesaService
     }
 
     /** @return array{payment:Payment} */
-    public function initiate(Invoice $invoice, string $phone, User $user): Payment
+    /** $user is null when paid from the emailed link (no account yet) */
+    public function initiate(Invoice $invoice, string $phone, ?User $user = null): Payment
     {
         if (! $invoice->isPayable()) throw new \DomainException('invoice_not_payable');
+        // A demo account has test money only: Tujitume invoices are never paid from one
+        if (\App\Service\Demo\DemoMoney::active()) throw new \DomainException('mpesa_unavailable:Invoices cannot be paid from a demo account.');
         if (self::onSandbox() && ! config('commercial.mpesa.allow_sandbox')) {
             ErrorLogService::report(new \RuntimeException('Commercial M-Pesa refused: LIPR is the sandbox (no prompt on the phone). Set the live LIPR_* values in .env.'),
                 ['area' => 'commercial.mpesa', 'invoice_id' => $invoice->id]);
@@ -85,7 +88,7 @@ class CommercialMpesaService
         return Payment::create([
             'invoice_id' => $invoice->id, 'organization_id' => $invoice->organization_id, 'amount_minor' => $invoice->balanceDueMinor(),
             'currency' => $invoice->currency, 'amount_kes' => $kes, 'method' => 'mpesa', 'reference' => $reference, 'phone' => $phone,
-            'status' => 'pending', 'initiated_by_user_id' => $user->id, 'meta' => ['request_id' => $requestId, 'fx_rate' => (string) $rate],
+            'status' => 'pending', 'initiated_by_user_id' => $user?->id, 'meta' => ['request_id' => $requestId, 'fx_rate' => (string) $rate],
         ]);
     }
 

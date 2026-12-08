@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Program;
 
+use App\Support\Options;
 use App\Http\Controllers\Controller;
 use App\Models\Auth\User;
 use App\Models\Programs\ProgramMilestone;
@@ -255,7 +256,7 @@ class SupplierDirectoryController extends Controller
                 'supplier_type' => 'nullable|string|max:100',
                 'user_id' => 'nullable|integer|exists:users,id',
                 // Payment Method
-                'payment_method' => 'required|in:mpesa_mobile,mpesa_lipr,mpesa_paybill,mpesa_till,bank_transfer,other',
+                'payment_method' => ['required', Options::in('payout_methods')],
 
                 // LIPR
                 'lipr_wallet' => [
@@ -423,7 +424,7 @@ class SupplierDirectoryController extends Controller
                 'supplier_type' => 'nullable|string|max:100',
 
                 // Payment Method
-                'payment_method' => 'nullable|in:mpesa_lipr,mpesa_paybill,mpesa_till,mpesa_mobile,bank_transfer,other',
+                'payment_method' => ['nullable', Options::in('payout_methods')],
 
                 // LIPR Details
                 'lipr_wallet' => 'nullable|string|max:30',

@@ -70,17 +70,11 @@ class SocialController extends Controller
                 ], 422);
             }
 
-            [$first_name, $last_name] = $this->parseName($socialUser->name);
-
             $user = User::where('email', $socialUser->email)->first();
 
             if (!$user) {
-                $user = User::create([
-                    'first_name' => $first_name,
-                    'last_name' => $last_name,
-                    'email' => $socialUser->email,
-                    'password' => bcrypt(str()->random(32))
-                ]);
+                // This legacy callback has no Terms acceptance step. New accounts use the registration form.
+                return response()->json(['message' => 'Create your account from the registration form and accept the Tujitume Terms before using social sign-in.'], 409);
             }
 
             // TODO: replace with sanctum token

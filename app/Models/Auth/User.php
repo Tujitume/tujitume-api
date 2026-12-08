@@ -24,7 +24,10 @@ use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
 {
-    use HasApiTokens, HasFactory, Notifiable;
+    use HasApiTokens, HasFactory, Notifiable, \App\Models\Concerns\NormalizesOptions;
+
+    /** Option fields stored in their one canonical form (config/options.php, NormalizesOptions). */
+    protected array $optionFields = ['gender' => 'genders', 'inv_range' => 'investment_ranges', 'turnover_range' => 'turnover_ranges'];
 
     protected static function newFactory()
     {

@@ -8,6 +8,8 @@ use App\Models\DemoRequest;
 use App\Models\Organizations\Organization;
 use App\Models\Organizations\Workspace;
 use App\Models\ProgramRegistrationInvite;
+use App\Service\Account\ActionAcknowledgement;
+use App\Service\Account\MarketingSubscription;
 use App\Service\Misc\ErrorLogService;
 use App\Service\Notification\RecipientUrl;
 use Illuminate\Support\Facades\DB;
@@ -59,9 +61,20 @@ class DemoRequestService
         };
     }
 
-    public function submit(array $data): DemoRequest
+    public function submit(array $data, string $consentLocale = 'en', bool $marketingOptIn = false, ?int $actorId = null): DemoRequest
     {
-        $request = DemoRequest::create($data + ['status' => DemoRequest::STATUS_PENDING]);
+        $marketingToken = null;
+        $request = DB::transaction(function () use ($data, $consentLocale, $marketingOptIn, $actorId, &$marketingToken): DemoRequest {
+            $request = DemoRequest::create($data + ['status' => DemoRequest::STATUS_PENDING]);
+            ActionAcknowledgement::record($actorId, 'enquiry_privacy_notice', $consentLocale === 'sw' ? ActionAcknowledgement::ENQUIRY_NOTICE_SW : ActionAcknowledgement::ENQUIRY_NOTICE, [
+                ['type' => 'privacy_policy', 'url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+            ], 'demo_request', $request->id);
+            if ($marketingOptIn) {
+                $marketingToken = app(MarketingSubscription::class)->recordOptIn($request->email, $consentLocale, $actorId);
+            }
+
+            return $request;
+        });
         $request->load('programIndustry');
 
         // Commercial module seam: a "Start a Pilot" / "Request a Proposal" request opens a lead and an account, and the
@@ -71,6 +84,7 @@ class DemoRequestService
 
         if (empty($lead['emailed'])) $this->mailer->received($request);
         $this->mailer->teamNotice($request, $lead['lead_id'] ?? null, ! empty($lead['emailed']));
+        if ($marketingToken) app(MarketingSubscription::class)->sendConfirmation($request->email, $marketingToken);
 
         return $request;
     }
@@ -84,7 +98,7 @@ class DemoRequestService
         $link = $this->trials->create($r);
         $r->update(['reviewed_by_admin_id' => $adminId, 'reviewed_at' => now(), 'rejection_reason' => null]);
 
-        $this->mailer->trialReady($r->fresh(), $link, $this->fullAccessLink($r));
+        $this->mailer->trialReady($r->fresh(), $link);
     }
 
     public function resendAccess(DemoRequest $r): bool
@@ -92,7 +106,7 @@ class DemoRequestService
         $link = $this->trials->resendAccess($r);
         if (! $link) return false;
 
-        return $this->mailer->trialReady($r, $link, $this->fullAccessLink($r));
+        return $this->mailer->trialReady($r, $link);
     }
 
     public function reject(DemoRequest $r, string $reason, int $adminId): void
@@ -142,6 +156,12 @@ class DemoRequestService
         $this->trials->extend($r, $days);
     }
 
+    public function setTrialExpiry(DemoRequest $r, \DateTimeInterface $expiresAt): void
+    {
+        if (! $r->hasTrial()) throw new \RuntimeException('This request has no running trial.');
+        $this->trials->setExpiry($r, $expiresAt);
+    }
+
     public function endTrialNow(DemoRequest $r): void
     {
         if (! $r->hasTrial()) throw new \RuntimeException('This request has no running trial.');
@@ -164,44 +184,18 @@ class DemoRequestService
      * The "full access" link in the demo-ready email: a one-time sign-up link, issued without asking for full access
      * yet (the demo still ends on time unless they use it or press Get full access). A new one replaces the earlier one.
      */
-    private function fullAccessLink(DemoRequest $r): string
-    {
-        [, $token] = ProgramRegistrationInvite::issue($r->email, $r->name, $r->id);
-
-        return ProgramRegistrationInvite::urlFor($token);
-    }
-
-    /**
-     * "Get full access" inside the demo: the one-time sign-up link the demo then opens straight away (no email).
-     * The team is told. @return string the link to /auth/create/program
-     */
-    public function fullAccessFromDemo(DemoRequest $r): string
-    {
-        if (! $r->hasTrial()) {
-            throw new \RuntimeException('This demo has ended.');
-        }
-
-        [, $token] = ProgramRegistrationInvite::issue($r->email, $r->name, $r->id);
-        $first = $r->full_access_requested_at === null;
-        $r->update(['full_access_requested_at' => $r->full_access_requested_at ?? now(), 'status' => DemoRequest::STATUS_FULL_ACCESS_REQUESTED]);
-        if ($first) {
-            $this->mailer->teamNoticeFullAccess($r);
-        }
-
-        return ProgramRegistrationInvite::urlFor($token);
-    }
-
     /**
      * "Give full access" in the admin: emails the requester a one-time link to /auth/create/program. Sending again
      * replaces the earlier link.
      */
-    public function grantFullAccess(DemoRequest $r, ?int $adminId = null, bool $hasAgreement = false): ProgramRegistrationInvite
+    public function grantFullAccess(DemoRequest $r, ?int $adminId = null, bool $hasAgreement = false, bool $email = true): ProgramRegistrationInvite
     {
         if (! in_array($r->status, [...DemoRequest::TRIAL_STATUSES, DemoRequest::STATUS_PENDING, DemoRequest::STATUS_PROPOSAL_SENT], true)) {
             throw new \RuntimeException('Full access can only be given to an open request.');
         }
 
-        [$invite, $token] = ProgramRegistrationInvite::issue($r->email, $r->name, $r->id, $adminId);
+        // After payment (a signed proposal) the link stays usable until the account is made
+        [$invite, $token] = ProgramRegistrationInvite::issue($r->email, $r->name, $r->id, $adminId, $hasAgreement ? ProgramRegistrationInvite::PAID_VALID_DAYS : null);
 
         $r->update([
             'full_access_requested_at' => $r->full_access_requested_at ?? now(),
@@ -209,7 +203,7 @@ class DemoRequestService
                 ? DemoRequest::STATUS_FULL_ACCESS_REQUESTED : $r->status,
         ]);
 
-        $this->mailer->registrationInvite($r->email, $r->name, ProgramRegistrationInvite::urlFor($token), $invite->expires_at, $r, $hasAgreement);
+        if ($email) $this->mailer->registrationInvite($r->email, $r->name, ProgramRegistrationInvite::urlFor($token), $invite->expires_at, $r, $hasAgreement);
         if (! $adminId && ! $hasAgreement) {
             $this->mailer->teamNoticeFullAccess($r);
         }
@@ -322,6 +316,9 @@ class DemoRequestService
             ->get()
             ->each(function (DemoRequest $r) use (&$closed) {
                 if ($r->status !== DemoRequest::STATUS_TRIAL_ACTIVE && $this->hasOpenInvite($r)) return;
+                // Opening the ended-demo proposal handoff creates an attributed Commercial draft. Keep only that
+                // locked account identity available until the request is resolved; it still cannot sign in.
+                if ($this->hasOpenCommercialRequest($r)) return;
 
                 try {
                     $final = $r->status === DemoRequest::STATUS_REGISTERED ? DemoRequest::STATUS_REGISTERED : DemoRequest::STATUS_EXPIRED;
@@ -341,5 +338,13 @@ class DemoRequestService
         return ProgramRegistrationInvite::where('demo_request_id', $r->id)
             ->whereNull('used_at')->whereNull('revoked_at')->where('expires_at', '>', now())
             ->exists();
+    }
+
+    private function hasOpenCommercialRequest(DemoRequest $r): bool
+    {
+        if (! config('commercial.enabled') || ! $r->trial_user_id || ! class_exists(\App\Modules\Commercial\Models\Lead::class)) return false;
+
+        return \App\Modules\Commercial\Models\Lead::where('account_user_id', $r->trial_user_id)
+            ->whereIn('status', \App\Modules\Commercial\Models\Lead::OPEN_STATUSES)->exists();
     }
 }

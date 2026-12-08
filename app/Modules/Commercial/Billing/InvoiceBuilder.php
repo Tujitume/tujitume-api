@@ -113,12 +113,18 @@ class InvoiceBuilder
         });
         $invoice->refresh();
         Audit::record('invoice.issued', $invoice, null, ['number' => $invoice->number, 'total_minor' => $invoice->total_minor]);
-        if ($invoice->organization_id) {
-            $rate = $invoice->fx_rate_snapshot !== null ? (string) $invoice->fx_rate_snapshot : null;
-            app(CommercialNotifier::class)->customer('commercial.invoice_issued', OrgAccess::accountAdmins((int) $invoice->organization_id), [
-                'number' => $invoice->number, 'total' => Money::minor((int) $invoice->total_minor)->format(),
-                'total_kes' => MoneyView::of((int) $invoice->total_minor, $rate)['kes_display'] ?? '—', 'due_date' => $invoice->due_date?->toDateString(),
-            ]);
+        $rate = $invoice->fx_rate_snapshot !== null ? (string) $invoice->fx_rate_snapshot : null;
+        $data = ['number' => $invoice->number, 'total' => Money::minor((int) $invoice->total_minor)->format(),
+            'total_kes' => MoneyView::of((int) $invoice->total_minor, $rate)['kes_display'] ?? '—', 'due_date' => $invoice->due_date?->toDateString()];
+        $requestOnly = $invoice->organization_id && \App\Modules\Commercial\Intake\RequestOnly::forOrganization((int) $invoice->organization_id);
+        if ($invoice->organization_id && ! $requestOnly) {
+            app(CommercialNotifier::class)->customer('commercial.invoice_issued', OrgAccess::accountAdmins((int) $invoice->organization_id), $data);
+        } else {
+            // No dashboard yet (a demo customer, or an account opened by a request): pay from the emailed link; the
+            // full account (or the dashboard) opens once the first invoice is paid
+            $email = Contract::whereKey($invoice->contract_id)->value('billing_email');
+            $to = $email ? [$email] : ($invoice->organization_id ? OrgAccess::accountAdmins((int) $invoice->organization_id) : []);
+            app(CommercialNotifier::class)->customer('commercial.invoice_issued', $to, $data + ['pay_url' => $invoice->payUrl(), 'opens_account' => $invoice->kind === 'first']);
         }
 
         return $invoice;

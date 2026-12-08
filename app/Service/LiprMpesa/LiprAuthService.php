@@ -8,6 +8,11 @@ class LiprAuthService
 {
     public function authorize()
     {
+        // A demo account never reaches LIPR (test money only): a dummy token, so nothing could be paid with it
+        if (\App\Service\Demo\DemoMoney::active()) {
+            return \App\Service\Demo\DemoMoney::DUMMY_TOKEN;
+        }
+
         try {
 
             $base_path = config('services.lipr.base_path');
@@ -51,11 +56,14 @@ class LiprAuthService
     {
         try {
 
-            $token = $this->authorize();
-
             $base_path = config('services.lipr.base_path');
 
             $endpoint = $base_path . "partners/v1/app_transactions/{$transactionId}";
+            if (($demo = \App\Service\Demo\DemoMoney::intercept('GET', $endpoint)) !== null) {
+                return response()->json(['data' => $demo], 200);
+            }
+
+            $token = $this->authorize();
 
             $response = Http::timeout(30)
                 ->withToken($token)->acceptJson()->get($endpoint);

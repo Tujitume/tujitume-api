@@ -110,11 +110,18 @@ class MpesaTransfer
     # H E L P E R
     private function sendRequest(array $fields)
     {
-        $liprAuth = new LiprAuthService();
-        $token = $liprAuth->authorize();
-
         $base_path = config('services.lipr.base_path');
         $url = $base_path . "/partners/v1/payments/disburse";
+
+        // Demo test money never reaches LIPR: the demo ledger answers (or refuses a payment that would mix with real money)
+        if (($demo = \App\Service\Demo\DemoMoney::intercept('POST', $url, $fields)) !== null) {
+            return ($demo['success'] ?? false)
+                ? ['success' => true, 'data' => $demo]
+                : ['success' => false, 'errors' => [$demo['message'] ?? 'Transfer failed.']];
+        }
+
+        $liprAuth = new LiprAuthService();
+        $token = $liprAuth->authorize();
 
         $response = Http::withToken($token)
             ->acceptJson()->timeout(30)->post($url, $fields);

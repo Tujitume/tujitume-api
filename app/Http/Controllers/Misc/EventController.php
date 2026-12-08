@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Misc;
 
+use App\Support\Options;
 use App\Http\Controllers\Controller;
 use App\Models\Misc\Event;
 use App\Service\Misc\ErrorLogService;
@@ -51,7 +52,7 @@ class EventController extends Controller
             // Validate the request
             $validated = $request->validate([
                 'event_name'     => 'required|string|max:255',
-                'event_type'     => 'required|string|max:255',
+                'event_type'     => ['required', 'string', 'max:255', Options::rule('event_types')],
                 'sector'         => 'required|string|max:255',
                 'start_date'     => 'required|date',
                 'end_date'       => 'required|date|after:start_date',
@@ -182,7 +183,7 @@ class EventController extends Controller
             // Validate request
             $validated = $request->validate([
                 'event_name'     => 'required|string|max:255',
-                'event_type'     => 'required|string|max:255',
+                'event_type'     => ['required', 'string', 'max:255', Options::rule('event_types')],
                 'sector'         => 'required|string|max:255',
                 'cover_image'       => 'image|max:2048', // max 2MB
                 'brochure'          => 'nullable|file|mimes:pdf|max:5120', // max 5MB

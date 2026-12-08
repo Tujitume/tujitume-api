@@ -5,6 +5,7 @@ namespace App\Modules\Commercial;
 use App\Models\Auth\OrganizationUserRole;
 use App\Models\Auth\User;
 use App\Models\DemoRequest;
+use App\Modules\Commercial\Pricing\LeadService;
 use App\Modules\Commercial\Console\CommercialStaff;
 use App\Modules\Commercial\Console\CommercialTask;
 use App\Modules\Commercial\Credits\AllotmentService;
@@ -99,6 +100,9 @@ class CommercialServiceProvider extends ServiceProvider
         $this->app->instance(Hooks::REQUEST_GATE, $safe(fn (array $data, ?string $ip) => app(RequestAccounts::class)->gate($data, $ip)));
         $this->app->instance(Hooks::LEAD_FROM_DEMO, $safe(fn (DemoRequest $r) => app(RequestAccounts::class)->fromRequest($r)));
         $this->app->instance(Hooks::REQUEST_STATUS, $safe(fn (array $ids) => NextStep::ofRequests($ids), []));
+        // From a demo: the team starts a proposal or pilot for its person (not wrapped in $safe: the admin must see a failure)
+        $this->app->instance(Hooks::LEAD_FOR_DEMO, fn (DemoRequest $r, string $kind, ?int $adminId) => app(LeadService::class)->forDemo($r, $kind, $adminId));
+        $this->app->instance(Hooks::LEADS_FOR_DEMO, $safe(fn (DemoRequest $r) => app(LeadService::class)->ofDemo($r), []));
         $this->app->instance(Hooks::TODO_COUNT, $safe(fn () => StaffAccess::single() ? NextStep::todoCount() : Approval::whereNull('decision')->count(), 0));
         $this->app->instance(Hooks::INVITATION_INFO, $safe(fn (OrganizationUserRole $m) => app(RequestAccounts::class)->invitationInfo($m)));
         $this->app->instance(Hooks::INVITATION_RESEND, $safe(fn (OrganizationUserRole $m) => app(RequestAccounts::class)->resend($m), false));

@@ -48,10 +48,17 @@ class RetrieveBalanceService
             ];
         }
 
-        $token = $liprAuth->authorize();
-
         $base_path = config('services.lipr.base_path');
         $endpoint = $base_path . "/partners/v1/wallets/";
+
+        // A demo wallet's test balance comes from the demo ledger; never from LIPR
+        if (($demo = \App\Service\Demo\DemoMoney::intercept('GET', $endpoint . $wallet_id)) !== null) {
+            return ($demo['success'] ?? false)
+                ? ['success' => true, 'message' => $demo['message'] ?? null, 'data' => $demo['data'] ?? null]
+                : ['success' => false, 'message' => $demo['message'] ?? 'Wallet not available', 'balance' => 'N/A'];
+        }
+
+        $token = $liprAuth->authorize();
 
         $curl = curl_init();
         curl_setopt_array($curl, array(

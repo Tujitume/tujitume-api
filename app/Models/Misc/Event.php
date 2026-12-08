@@ -13,6 +13,15 @@ class Event extends Model
     use HasFactory;
     protected $guarded = [];
 
+    /**
+     * Events made by a 7-day demo account live only inside that demo (owner, 2026-12-07: a demo is "a dead universe"):
+     * nobody else ever sees them, anywhere (Browse Events, links, admin lists). The demo's own people see them.
+     */
+    protected static function booted(): void
+    {
+        static::addGlobalScope('outside_demos', fn ($query) => \App\Service\Demo\DemoWorld::within($query));
+    }
+
     protected $casts = [
         'tags' => 'array',
     ];

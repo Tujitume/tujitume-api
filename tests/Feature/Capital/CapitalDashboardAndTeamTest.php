@@ -65,7 +65,7 @@ describe('Capital team', function () {
         $token = str_repeat('a', 64);
         $eve->forceFill(['invitation_token_hash' => hash('sha256', $token)])->save();
         $this->app['auth']->forgetGuards();
-        $this->postJson('/api/v1/organization-invitations/accept', ['token' => $token, 'display_name' => 'Eve', 'phone' => '0700000000', 'password' => 'Secret123', 'password_confirmation' => 'Secret123'])->assertOk();
+        $this->postJson('/api/v1/organization-invitations/accept', ['token' => $token, 'display_name' => 'Eve', 'phone' => '0700000000', 'password' => 'Secret123', 'password_confirmation' => 'Secret123', 'accept_terms' => true])->assertOk();
         expect($eve->fresh()->password)->not->toBeNull()->and($eve->fresh()->invitation_token_hash)->toBeNull();
 
         // the team member works on the owner's offers

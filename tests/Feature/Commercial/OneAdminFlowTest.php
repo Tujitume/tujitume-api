@@ -183,9 +183,14 @@ it('runs a customer from the website form to a paid invoice with three admin act
     $lead = Lead::sole();
     $user = User::findOrFail($lead->account_user_id);
     \App\Models\Auth\OrganizationUserRole::where('user_id', $user->id)->update(['invitation_token_hash' => hash('sha256', str_repeat('t', 64))]);
-    $this->postJson('/api/v1/organization-invitations/accept', ['token' => str_repeat('t', 64), 'password' => 'Secret123', 'password_confirmation' => 'Secret123'])->assertOk();
-    $filled = $this->actingAs($user->fresh(), 'sanctum')->getJson('/api/v1/commercial/org/requests/proposal')->assertOk()->json('data.answers');
-    $this->postJson('/api/v1/commercial/org/requests/proposal', ['acknowledged' => true, 'answers' => $filled + ['orgType' => 'ngo', 'country' => 'Kenya', 'role' => 'Director', 'period' => '12m', 'basis' => 'typical',
+    $this->postJson('/api/v1/organization-invitations/accept', ['token' => str_repeat('t', 64), 'password' => 'Secret123', 'password_confirmation' => 'Secret123', 'accept_terms' => true])->assertOk();
+    // No dashboard until the first invoice is paid: the customer works through the request-only key (owner, 2026-12-08)
+    $this->actingAs($user->fresh(), 'sanctum')->getJson('/api/v1/commercial/org/requests/proposal')->assertForbidden()->assertJsonPath('code', 'request_only');
+    $this->app['auth']->forgetGuards();
+    $key = \App\Modules\Commercial\Intake\ExpiredDemoAccess::issue($user->fresh());
+    $req = fn () => $this->withToken($key)->getJson('/api/v1/public/commercial/expired-demo/requests/proposal')->assertOk();
+    $filled = $req()->json('data.answers');
+    $this->withToken($key)->postJson('/api/v1/public/commercial/expired-demo/requests/proposal', ['acknowledged' => true, 'answers' => $filled + ['orgType' => 'ngo', 'country' => 'Kenya', 'role' => 'Director', 'period' => '12m', 'basis' => 'typical',
         'programs' => 2, 'applications' => 1200, 'workflows' => ['intake', 'scoring'], 'reviewMode' => 'assisted', 'readiness' => 'pilot', 'initialScope' => 'one', 'initialApps' => 300, 'initialMonths' => 3, 'success' => 'Faster']])->assertCreated();
     expect(collect(CommercialNotifier::$sent)->where('event', 'commercial.new_lead')->count())->toBe(1);
 
@@ -198,13 +203,17 @@ it('runs a customer from the website form to a paid invoice with three admin act
     $p = Proposal::find($id);
     expect($p->approved_by)->toBe($this->admin->id)->and(Approval::where('subject_type', 'proposal')->where('subject_id', $id)->sole()->decision)->toBe('approved');
     expect(collect(CommercialNotifier::$sent)->pluck('event')->all())->toContain('commercial.proposal_ready')->not->toContain('commercial.proposal_pending_approval')->not->toContain('commercial.proposal_decided');
-    $this->actingAs($user->fresh(), 'sanctum')->getJson('/api/v1/commercial/org/ai-status')->assertJsonPath('data.request.state', 'proposal_sent')->assertJsonPath('data.request.proposal.number', $p->number);
+    $this->app['auth']->forgetGuards();
+    $req()->assertJsonPath('data.state', 'proposal_sent')->assertJsonPath('data.proposal.number', $p->number);
+    $this->withHeaders(['Authorization' => '']);
 
     // customer accepts: the contract is prepared and linked to their account
     $this->postJson("/api/v1/public/commercial/proposals/{$p->share_token}/accept", ['name' => 'Jo Doe', 'email' => 'jo@acme.org', 'agree' => true])->assertOk();
     $contract = Contract::where('proposal_id', $id)->sole();
     expect($contract->organization_id)->toBe($user->fresh()->organization_id)->and($contract->billing_email)->toBe('jo@acme.org')->and($contract->status)->toBe('pending');
-    $this->actingAs($user->fresh(), 'sanctum')->getJson('/api/v1/commercial/org/ai-status')->assertOk()->assertJsonPath('data.request.state', 'accepted')->assertJsonPath('data.request.proposal.status', 'accepted');
+    $this->app['auth']->forgetGuards();
+    $req()->assertJsonPath('data.state', 'accepted')->assertJsonPath('data.proposal.status', 'accepted');
+    $this->withHeaders(['Authorization' => '']);
     $notice = collect(CommercialNotifier::$sent)->where('event', 'commercial.proposal_accepted')->first();
     expect(implode(' ', $notice['lines']))->toContain('press Launch')->toContain('already use their Tujitume account');
 
@@ -215,14 +224,20 @@ it('runs a customer from the website form to a paid invoice with three admin act
     $s->postJson("{$this->api}/contracts/{$contract->id}/launch")->assertOk();
     $invoice = Invoice::where('contract_id', $contract->id)->sole();
     expect($invoice->total_minor)->toBe($input['implementation_fee_minor'] + $input['subscription']['proposed_minor'])->and($invoice->status)->toBe('issued');
-    $this->actingAs($user->fresh(), 'sanctum')->getJson('/api/v1/commercial/org/ai-status')->assertOk()->assertJsonPath('data.request', null);
+    // Their request page now shows the first invoice to pay from its link
+    $this->app['auth']->forgetGuards();
+    $req()->assertJsonPath('data.state', 'active')->assertJsonPath('data.first_invoice.paid', false)->assertJsonPath('data.first_invoice.opens', 'dashboard');
+    expect($invoice->fresh()->pay_token)->not->toBeNull();
+    $this->withHeaders(['Authorization' => '']);
     $s = $this->actingAsStaff($this->admin);
 
     // admin 3: the payment
     $s->postJson("{$this->api}/invoices/{$invoice->id}/payments", ['method' => 'bank', 'amount_minor' => $invoice->total_minor, 'currency' => 'USD', 'reference' => 'BANK-1', 'paid_at' => '2026-12-02'])->assertCreated();
     expect($invoice->fresh()->status)->toBe('paid');
     $s->getJson("{$this->api}/leads/{$lead->id}")->assertJsonPath('data.next_step.key', 'running')->assertJsonPath('data.proposals_count', 1);
-    $this->actingAs($user->fresh(), 'sanctum')->getJson('/api/v1/commercial/org/requests/proposal')->assertJsonPath('data.state', 'active')->assertJsonPath('data.can_start_new', true);
+    // Paid: the dashboard opens
+    $this->app['auth']->forgetGuards();
+    $this->actingAs($user->fresh(), 'sanctum')->getJson('/api/v1/commercial/org/requests/proposal')->assertOk()->assertJsonPath('data.state', 'active')->assertJsonPath('data.can_start_new', true);
     $this->getJson('/api/v1/commercial/org/billing/overview')->assertOk();
 });
 

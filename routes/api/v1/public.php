@@ -58,6 +58,8 @@ Route::get('program/reject-invitation/{email}', [ProgramController::class, 'reje
     ->middleware('signed');
 Route::get('/home/capital-offers', [CapitalController::class, 'index']);
 Route::get('program-industries', [ProgramIndustryController::class, 'index']);
+// Every shared dropdown list of the app (config/options.php)
+Route::get('options', [\App\Http\Controllers\Misc\OptionsController::class, 'index']);
 Route::get('registration/availability/{field}', [ValidationController::class, 'checkAvailability'])
     ->middleware('throttle:public');
 
@@ -103,6 +105,11 @@ Route::middleware('throttle:public')->group(function () {
 });
 
 Route::get('JitumeSubscribeEmail/{email}', [SupportController::class, 'newsletterSubscribe']);
+Route::post('marketing/subscriptions', [SupportController::class, 'subscribeMarketing'])->middleware('throttle:10,1,marketing-subscribe');
+Route::get('marketing/confirm/{token}', [SupportController::class, 'showMarketingConfirmation'])->where('token', '[A-Za-z0-9]{64}');
+Route::post('marketing/confirm/{token}', [SupportController::class, 'confirmMarketing'])->where('token', '[A-Za-z0-9]{64}');
+Route::get('marketing/unsubscribe/{token}', [SupportController::class, 'showMarketingUnsubscribe'])->where('token', '[A-Za-z0-9]{64}');
+Route::post('marketing/unsubscribe/{token}', [SupportController::class, 'unsubscribeMarketing'])->where('token', '[A-Za-z0-9]{64}');
 Route::post('submitReport', [SupportController::class, 'reportListing']);
 // Landing-page "Get in touch" form → admin review (Demo Requests in the admin) → 7-day demo account / proposal email
 Route::post('contact/request-demo', [\App\Http\Controllers\Misc\DemoRequestController::class, 'store'])->middleware('throttle:10,1,request-demo');

@@ -70,6 +70,12 @@ class OrganizationWalletController extends Controller
             if (filled($organization->lipr_wallet)) {
                 return response()->json(['message' => 'The organization wallet is already set up.', 'data' => OrgWallet::summary($organization)]);
             }
+            // A demo organization's wallet is a demo wallet (KSh 0 until they deposit test money), never a LIPR account
+            if ($organization->is_trial) {
+                \App\Service\Demo\DemoMoney::openForOrganization($organization);
+
+                return response()->json(['message' => 'Demo organization wallet created. Deposit test money to try it.', 'data' => OrgWallet::summary($organization->fresh())]);
+            }
             if (! $this->kycVerified($organization)) {
                 throw new RuntimeException("Verify your organization's KYC first; the organization wallet needs it.", 422);
             }
@@ -169,6 +175,9 @@ class OrganizationWalletController extends Controller
 
     private function kycVerified(Organization $organization): bool
     {
+        // A demo can do everything with its test money; verification is done on the real account
+        if ($organization->is_trial) return true;
+
         return KycVerification::where('organization_id', $organization->id)->where('verification_type', 'organization')->where('status', 'verified')->exists();
     }
 

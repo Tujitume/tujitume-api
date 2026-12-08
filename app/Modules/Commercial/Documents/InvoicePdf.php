@@ -20,8 +20,10 @@ class InvoicePdf
 
     public function ensure(Invoice $invoice): string
     {
-        if ($invoice->pdf_path && Pdf::disk()->exists($invoice->pdf_path) && $invoice->status !== 'paid') return $invoice->pdf_path;
-        $path = Pdf::put('commercial/invoices/'.($invoice->number ?: 'draft-'.$invoice->id).'-'.$invoice->status.'.pdf', $this->bytes($invoice));
+        // A file made in an older look (without the current layout tag) is made again
+        $current = $invoice->pdf_path && str_ends_with($invoice->pdf_path, '-l'.ProposalPdf::LAYOUT.'.pdf');
+        if ($current && Pdf::disk()->exists($invoice->pdf_path) && $invoice->status !== 'paid') return $invoice->pdf_path;
+        $path = Pdf::put('commercial/invoices/'.($invoice->number ?: 'draft-'.$invoice->id).'-'.$invoice->status.'-l'.ProposalPdf::LAYOUT.'.pdf', $this->bytes($invoice));
         $invoice->update(['pdf_path' => $path]);
 
         return $path;

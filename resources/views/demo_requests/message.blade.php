@@ -1,7 +1,8 @@
 {{-- Every email of the demo-request flow (DemoRequestMailer). Text is escaped; $body is plain text whose line breaks
      are kept (an admin-written proposal). Expects $title and optionally:
      $greeting, $paragraphs (list of strings), $details (label => value), $body, $button_href + $button_label,
-     $secondary_text + $secondary_href + $secondary_label (a smaller second link), $footnote. --}}
+     $secondary_text + $secondary_href + $secondary_label (a smaller second link) or $secondary_links (list of
+     label/href, joined with "or"), $footnote. --}}
 <div style="max-width:720px;margin:auto;margin-top:2rem;background-color:white;border-radius:1.25rem;border:1px solid #e5e7eb;overflow:hidden;">
     @include('programs.partials.brand_header', ['title' => $title])
 
@@ -38,6 +39,14 @@
             <p style="text-align:center;margin:1.5rem 0 0.5rem;font-size:13px;color:#374151;">
                 {{ $secondary_text ?? '' }}
                 <a href="{{ $secondary_href }}" style="color:#14532d;font-weight:700;">{{ $secondary_label }}</a>
+            </p>
+        @elseif(!empty($secondary_links))
+            <p style="text-align:center;margin:1.5rem 0 0.5rem;font-size:13px;color:#374151;">
+                {{ $secondary_text ?? '' }}
+                @foreach($secondary_links as $i => $link)
+                    @if($i > 0) or @endif
+                    <a href="{{ $link['href'] }}" style="color:#14532d;font-weight:700;">{{ $link['label'] }}</a>
+                @endforeach
             </p>
         @endif
 

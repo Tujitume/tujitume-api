@@ -96,12 +96,18 @@ it('emails the sign-up link by itself when the customer accepts, and never break
     expect($links())->toBe(1);
 });
 
-it('gives a demo customer who accepts the link to their real organization', function () {
+it('gives a demo customer the link to their real organization only once the first invoice is paid', function () {
     $user = User::factory()->create(['user_type_id' => 4, 'email' => 'jo@neworg.org']);
     $demo = Organization::factory()->create(['name' => 'New Org', 'owner_user_id' => $user->id, 'is_trial' => true]);
     $user->forceFill(['organization_id' => $demo->id])->save();
     \App\Models\DemoRequest::create(['name' => 'Jo', 'org' => 'New Org', 'email' => 'jo@neworg.org', 'request_type' => 'demo', 'status' => 'trial_active', 'trial_organization_id' => $demo->id, 'trial_user_id' => $user->id, 'trial_expires_at' => now()->addDays(3)]);
 
+    // Not before payment (owner, 2026-12-08: no account until payment)
+    $this->postJson("{$this->api}/leads/{$this->lead->id}/invite")->assertStatus(409);
+    expect(ProgramRegistrationInvite::where('email', 'jo@neworg.org')->count())->toBe(0);
+
+    $contract = Contract::create(['lead_id' => $this->lead->id, 'proposal_id' => $this->proposal->id, 'status' => 'active', 'currency' => 'USD', 'billing_period' => 'monthly', 'start_date' => '2026-12-01', 'control_mode' => 'admin_approval', 'subscription_minor' => 100]);
+    \App\Modules\Commercial\Models\Invoice::create(['contract_id' => $contract->id, 'kind' => 'first', 'status' => 'paid', 'currency' => 'USD', 'total_minor' => 100, 'amount_paid_minor' => 100]);
     $this->postJson("{$this->api}/leads/{$this->lead->id}/invite")->assertOk();
     expect(ProgramRegistrationInvite::where('email', 'jo@neworg.org')->count())->toBe(1);
 });
@@ -134,4 +140,22 @@ it('refuses an end date before the start, and gives the included credits once a 
     $this->patchJson("{$this->api}/contracts/{$id}", ['end_date' => '2027-04-01'])->assertOk();
     expect(\App\Modules\Commercial\Models\Allotment::where('contract_id', $id)->count())->toBe(1)
         ->and(Contract::find($id)->pilot_end_date->toDateString())->toBe('2027-04-01');
+});
+
+it('says when the customer has only a demo account, which a contract cannot use, and offers the sign-up link', function () {
+    $user = User::factory()->create(['user_type_id' => 4, 'email' => 'jo@neworg.org']);
+    $demo = Organization::factory()->create(['name' => 'New Org', 'owner_user_id' => $user->id, 'is_trial' => true]);
+    $user->forceFill(['organization_id' => $demo->id])->save();
+
+    $id = $this->postJson("{$this->api}/contracts", ['proposal_id' => $this->proposal->id, 'start_date' => '2026-12-01'])->assertCreated()->json('data.id');
+    $this->getJson("{$this->api}/contracts/{$id}")->assertOk()
+        ->assertJsonPath('data.customer.organization', null)
+        ->assertJsonPath('data.customer.demo', true);
+    // Launching sends the first invoice to pay from a link; the demo itself is never linked
+    expect(collect(app(\App\Modules\Commercial\Pricing\ContractService::class)->checklist(Contract::find($id)))->firstWhere('key', 'organization_linked')['pay_first'] ?? false)->toBeTrue();
+
+    // Signing up with the link replaces the demo: the same person, now in a full organization
+    $full = Organization::factory()->create(['name' => 'New Org', 'owner_user_id' => $user->id]);
+    $user->forceFill(['organization_id' => $full->id])->save();
+    $this->getJson("{$this->api}/contracts/{$id}")->assertOk()->assertJsonPath('data.customer.demo', false);
 });

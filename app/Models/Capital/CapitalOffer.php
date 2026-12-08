@@ -9,7 +9,10 @@ use Illuminate\Database\Eloquent\Model;
 
 class CapitalOffer extends Model
 {
-    use HasFactory;
+    use HasFactory, \App\Models\Concerns\NormalizesOptions;
+
+    /** Option fields stored in their one canonical form (config/options.php, NormalizesOptions). */
+    protected array $optionFields = ['startup_stage' => 'business_stages', 'sectors' => 'sectors'];
     protected $guarded = [];
 
     protected $casts = [

@@ -16,12 +16,11 @@ final class RequestForm
 {
     public const SOURCES = ['pilot' => 'start_pilot', 'proposal' => 'request_proposal'];
 
-    public const ORG_TYPES = [
-        'foundation' => 'Foundation / grantmaker', 'ngo' => 'NGO / nonprofit', 'enterprise_support' => 'Enterprise support organization',
-        'accelerator' => 'Accelerator / incubator', 'government' => 'Government / public agency', 'corporate' => 'Corporate / CSR team',
-        'financial' => 'Financial institution / SACCO', 'investor' => 'Investment manager', 'other' => 'Other',
-    ];
-
+    /** Organization types: the app's one list (config/options.php organization_types), value => English label. */
+    public static function orgTypes(): array
+    {
+        return array_column(\App\Support\Options::list('organization_types'), 'en', 'value');
+    }
     /** Workflows that move money or check delivery: they open the "Funding, milestones & verification" questions. */
     public const EXECUTION = ['milestones', 'disbursement', 'supplier', 'prerelease', 'midchecks', 'audits'];
 
@@ -201,7 +200,7 @@ final class RequestForm
         return [
             ['key' => 'organisation', 'label' => 'Organization', 'fields' => [
                 self::f('org', 'Organization name', 'text', $req),
-                self::s('orgType', 'Organization type', self::ORG_TYPES, $req),
+                self::s('orgType', 'Organization type', self::orgTypes(), $req + ['optionsList' => 'organization_types']),
                 self::f('country', 'Primary country of operation', 'text', $req),
                 self::f('regions', 'Other countries or regions'),
                 self::f('sector', 'Sectors or communities served', 'text', $full),
@@ -313,7 +312,7 @@ final class RequestForm
         return [
             ['key' => 'organization', 'label' => 'Organization', 'fields' => [
                 self::f('org', 'Organization name', 'text', $req),
-                self::s('orgType', 'Organization type', self::ORG_TYPES, $req),
+                self::s('orgType', 'Organization type', self::orgTypes(), $req + ['optionsList' => 'organization_types']),
                 self::f('country', 'Country', 'text', $req),
                 self::f('sector', 'Sector'),
                 self::f('contact', 'Your name', 'text', $req + ['autocomplete' => 'name']),

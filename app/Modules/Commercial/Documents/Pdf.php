@@ -32,11 +32,37 @@ class Pdf
             $pdf->loadHtml($html);
             $pdf->setPaper('A4');
             $pdf->render();
+            self::footer($pdf);
 
             return (string) $pdf->output();
         } finally {
             restore_error_handler();
         }
+    }
+
+    /** Every page, as the app's PDF exports: a rule, then Printed at · Page x of y · Powered by Tujitume. */
+    private static function footer(Dompdf $pdf): void
+    {
+        $canvas = $pdf->getCanvas();
+        $metrics = $pdf->getFontMetrics();
+        $regular = $metrics->getFont('DejaVu Sans');
+        $bold = $metrics->getFont('DejaVu Sans', 'bold');
+        [$width, $height] = [$canvas->get_width(), $canvas->get_height()];
+        $margin = 34; // 12 mm
+        $y = $height - 30;
+        $muted = [0.392, 0.455, 0.545];
+        $ink = [0.059, 0.09, 0.165];
+        $size = 7;
+
+        $canvas->page_line($margin, $height - 40, $width - $margin, $height - 40, [0.796, 0.835, 0.882], 0.5);
+        $printed = 'Printed at '.now()->timezone('Africa/Nairobi')->format('D, j M Y, H:i');
+        $canvas->page_text($margin, $y, $printed, $regular, $size, $muted);
+        $pageText = 'Page {PAGE_NUM} of {PAGE_COUNT}';
+        $canvas->page_text(($width - $metrics->getTextWidth('Page 00 of 00', $regular, $size)) / 2, $y, $pageText, $regular, $size, $muted);
+        $brandWidth = $metrics->getTextWidth('Tujitume', $bold, $size);
+        $poweredWidth = $metrics->getTextWidth('Powered by ', $regular, $size);
+        $canvas->page_text($width - $margin - $brandWidth - $poweredWidth, $y, 'Powered by ', $regular, $size, $muted);
+        $canvas->page_text($width - $margin - $brandWidth, $y, 'Tujitume', $bold, $size, $ink);
     }
 
     public static function disk()

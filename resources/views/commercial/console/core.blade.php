@@ -94,25 +94,49 @@
     const controlLabel = (v) => (CONTROLS.find((c) => c[0] === v) || [null, '—'])[1];
     const query = () => Object.fromEntries(new URLSearchParams((location.hash.split('?')[1]) || ''));
 
-    // Organization picker: type to search, choose "#id · name"
-    const orgPicker = (label, org) => field('organization', label, org ? '#' + org.id + ' · ' + (org.name || '') : '', { attrs: 'list="cc-orgs" data-org autocomplete="off" placeholder="Type a name or email"', hint: '<datalist id="cc-orgs"></datalist>' });
-    const orgId = (v) => { const m = /^#?(\d+)(?:\s|$)/.exec((v || '').trim()); return m ? +m[1] : null; };
+    // Organization picker: a dropdown of organizations on Tujitume (newest first), with a search box above it that
+    // narrows the list by name, owner email or #id. Empty = not linked yet (it links by itself once they have an account).
+    const ORG_NONE = 'Not linked yet (links by itself once they have an account)';
+    const orgPicker = (label, org) => {
+        const id = 'cc-f' + (++uid); const current = org?.id ? `<option value="${esc(org.id)}" selected>${esc('#' + org.id + ' · ' + (org.name || ''))}</option>` : '';
+        return wrap(id, label, `<input class="form-control form-control-sm mb-1" data-org-q type="search" placeholder="Search by name, email or #id" autocomplete="off" aria-label="Search organizations">
+            <select id="${id}" class="form-control form-control-sm" name="organization" data-org data-current="${esc(org?.id || '')}"><option value="">${esc(ORG_NONE)}</option>${current}</select>`, {});
+    };
+    const orgId = (v) => { const m = /^#?(\d+)(?:\s|$)/.exec(String(v || '').trim()); return m ? +m[1] : null; };
     function bindOrgPicker() {
-        const i = view.querySelector('[data-org]'); if (!i) return; let t;
-        const load = async () => { try { const r = await api('/organizations?' + new URLSearchParams({ q: i.value.startsWith('#') ? '' : i.value })); document.getElementById('cc-orgs').innerHTML = r.data.map((o) => `<option value="${esc('#' + o.id + ' · ' + o.name)}">${esc(o.email || '')}</option>`).join(''); } catch (e) {} };
-        i.oninput = () => { clearTimeout(t); t = setTimeout(load, 300); }; i.onfocus = load;
+        const sel = view.querySelector('[data-org]'); const q = view.querySelector('[data-org-q]'); if (!sel) return; let t;
+        const load = async () => {
+            const keep = sel.value || sel.dataset.current || '';
+            try {
+                const r = await api('/organizations?' + new URLSearchParams({ q: (q?.value || '').replace(/^#/, '').trim() }));
+                const rows = r.data.slice(); const kept = keep && !rows.some((o) => String(o.id) === String(keep)) ? sel.querySelector(`option[value="${CSS.escape(keep)}"]`) : null;
+                sel.innerHTML = `<option value="">${esc(ORG_NONE)}</option>` + (kept ? kept.outerHTML : '')
+                    + rows.map((o) => `<option value="${esc(o.id)}">${esc('#' + o.id + ' · ' + o.name + (o.email ? ' — ' + o.email : ''))}</option>`).join('')
+                    + (rows.length ? '' : '<option value="" disabled>No organization matches</option>');
+                sel.value = keep;
+            } catch (e) {}
+        };
+        if (q) q.oninput = () => { clearTimeout(t); t = setTimeout(load, 300); };
+        load();
     }
 
     // The customer's account: opened by their request, or their own organization
     const accountLine = (c) => {
         if (!c) return '';
         const a = c.account;
+        if (c.demo) {
+            if (!c.first_invoice_paid) return `${esc(c.contact_email || 'The customer')} has only a 7-day demo account. Launching emails the first invoice with a pay link (M-Pesa, no sign-in); once it is paid they get the link to open their full account, which takes over this contract by itself.`;
+            const i = c.invite; const open = i && i.state === 'open'; const was = { used: 'was used', revoked: 'was cancelled', expired: 'expired' };
+            return `First invoice paid. ${esc(c.contact_email || 'The customer')} opens the full account with the sign-up link`
+                + (open ? ` (sent ${esc(day(i.sent_at))}, works until ${esc(day(i.expires_at))})` : i ? ` (the last one ${esc(was[i.state] || 'no longer works')}: send a new one)` : ' (not sent yet)')
+                + '; the contract moves to it by itself.';
+        }
         if (a && !a.claimed) return `Account opened for ${esc(a.email)}; they have not set a password yet${a.link_sent_at ? ` (link sent ${esc(day(a.link_sent_at))})` : ''}.`;
         if (c.organization) return `Uses Tujitume as <strong>${esc(c.organization.name)}</strong>.`;
         if (a) return `Uses Tujitume as ${esc(a.email)}.`;
         return `${esc(c.contact_email || 'The customer')} has no account yet.`;
     };
-    const needsLink = (c) => c && c.lead_id && (c.account ? !c.account.claimed : !c.organization);
+    const needsLink = (c) => c && c.lead_id && (c.demo ? c.first_invoice_paid : (c.account ? !c.account.claimed : !c.organization));
     const linkButton = (c) => needsLink(c) ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-invite="${esc(c.lead_id)}">${c.account?.link_sent_at || c.invite ? 'Send the link again' : 'Send the sign-up link'}</button>` : '';
     const bindLink = () => view.querySelectorAll('[data-invite]').forEach((b) => { b.onclick = () => press(b, () => post('/leads/' + b.dataset.invite + '/invite')); });
 

@@ -20,7 +20,7 @@ beforeEach(function () {
 function applyWithout($test, array $extra = [])
 {
     return $test->actingAs($test->applicantUser, 'sanctum')->postJson("/api/v1/programs/{$test->program->id}/applications", $extra + [
-        'contact_person_name' => 'Amina Otieno', 'contact_person_email' => 'amina@example.test', 'total_amount_requested' => 1000,
+        'contact_person_name' => 'Amina Otieno', 'contact_person_email' => 'amina@example.test', 'total_amount_requested' => 1000, 'accept_application_terms' => true,
     ]);
 }
 

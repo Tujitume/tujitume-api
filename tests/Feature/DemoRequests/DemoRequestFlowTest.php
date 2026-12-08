@@ -50,6 +50,15 @@ class DemoRequestFlowTest extends TestCase
         return $found;
     }
 
+    /** The one-time sign-up link of a demo once its proposal or pilot is accepted and paid ("Give full access") */
+    private function fullAccessToken(DemoRequest $r): string
+    {
+        app(\App\Service\DemoRequests\DemoRequestService::class)->grantFullAccess($r->fresh(), null, true);
+        $this->app['auth']->forgetGuards();
+
+        return $this->tokenIn($this->lastEmailTo($r->email), 'invite');
+    }
+
     private function tokenIn(?\Symfony\Component\Mime\Email $email, string $param): string
     {
         $this->assertNotNull($email);
@@ -89,7 +98,7 @@ class DemoRequestFlowTest extends TestCase
     private function registrationPayload(string $token, string $email): array
     {
         return [
-            'user_type_id' => 4, 'invite_token' => $token,
+            'user_type_id' => 4, 'accept_terms' => true, 'invite_token' => $token,
             'first_name' => 'Jane', 'last_name' => 'Wanjiru', 'email' => $email, 'password' => 'Secret123',
             'org_name' => 'Impala SACCO', 'org_display_name' => 'Impala', 'org_legal_name' => 'Impala SACCO Ltd',
             'organization_type' => 'cooperative', 'year_established' => 2010, 'org_email' => 'info@impala.test',
@@ -109,6 +118,12 @@ class DemoRequestFlowTest extends TestCase
         $this->assertSame('demo', $r->request_type);
         $this->assertSame($this->industryId, (int) $r->program_industry_id);
         $this->assertSame('America/New_York', $r->timezone);
+        $this->assertDatabaseHas('action_acknowledgements', [
+            'action' => 'enquiry_privacy_notice',
+            'subject_type' => 'demo_request',
+            'subject_id' => $r->id,
+            'statement' => \App\Service\Account\ActionAcknowledgement::ENQUIRY_NOTICE,
+        ]);
         $this->assertNotNull($this->lastEmailTo('jane@impala.test'), 'thank-you email to the requester');
         $this->assertNotNull($this->lastEmailTo(config('mail.tujitume.contact_email')), 'notice to the team');
 
@@ -120,6 +135,25 @@ class DemoRequestFlowTest extends TestCase
         // Another kind of request is fine
         $this->submit(['request_type' => 'proposal'])->assertCreated();
         $this->assertSame(2, DemoRequest::count());
+    }
+
+    public function test_marketing_subscription_is_optional_and_logged_separately_from_the_enquiry(): void
+    {
+        $this->submit()->assertCreated();
+        $this->assertDatabaseMissing('prospects', ['email' => 'jane@impala.test']);
+
+        $this->submit(['email' => 'updates@impala.test', 'marketing_opt_in' => true])->assertCreated();
+        $prospect = \App\Models\Misc\Prospects::where('email', 'updates@impala.test')->firstOrFail();
+        $this->assertNotNull($prospect->consent_at);
+        $this->assertDatabaseHas('action_acknowledgements', [
+            'action' => 'marketing_subscription',
+            'subject_type' => 'marketing_prospect',
+            'subject_id' => $prospect->id,
+            'statement' => \App\Service\Account\ActionAcknowledgement::MARKETING_STATEMENT,
+        ]);
+        $marketingEmail = (string) $this->lastEmailTo('updates@impala.test')?->getHtmlBody();
+        $this->assertStringContainsString('/marketing/confirm/', $marketingEmail);
+        $this->assertStringContainsString('/marketing/unsubscribe/', $marketingEmail);
     }
 
     public function test_approving_a_demo_creates_a_hidden_seven_day_account_whose_link_sets_the_password(): void
@@ -137,7 +171,7 @@ class DemoRequestFlowTest extends TestCase
         $this->assertSame($this->industryId, (int) $org->program_industry_id);
         $this->assertTrue(Workspace::where('organization_id', $org->id)->where('slug', 'like', 'impala-sacco-demo-%')->exists());
         $this->assertSame('America/New_York', $user->settings?->timezone ?? \App\Models\Auth\UserSetting::where('user_id', $user->id)->value('timezone'));
-        $this->assertSame(1, Program::where('organization_id', $org->id)->count());
+        $this->assertSame(2, Program::where('organization_id', $org->id)->count());
         $this->assertTrue(BusinessSubscriptions::where('investor_id', $user->id)->where('trial', 1)->exists());
 
         // A demo account's programs never reach applicants, even when published
@@ -153,7 +187,7 @@ class DemoRequestFlowTest extends TestCase
 
         $this->postJson('/api/v1/organization-invitations/accept', [
             'token' => $token, 'display_name' => 'Jane', 'phone' => '0700000000',
-            'password' => 'Secret123', 'password_confirmation' => 'Secret123',
+            'password' => 'Secret123', 'password_confirmation' => 'Secret123', 'accept_terms' => true,
         ])->assertOk();
         $this->assertTrue(Hash::check('Secret123', $user->fresh()->password));
         $this->assertSame('active', OrganizationUserRole::where('user_id', $user->id)->value('status'));
@@ -186,6 +220,9 @@ class DemoRequestFlowTest extends TestCase
         $this->actingAs($admin, 'admin')->post(route('admin.demo_requests.templates.save', 'proposal'), [
             'subject' => 'Proposal for {org}', 'body' => "Hi {name},\nPlan: Gold for {program_type}.",
         ])->assertRedirect();
+        // The admin page drafts the email only for a request Commercial does not handle (an older one): website pilot and
+        // proposal requests are answered from the Commercial console now
+        $this->app->forgetInstance(\App\Modules\Commercial\Support\Hooks::REQUEST_STATUS);
         $this->actingAs($admin, 'admin')->get(route('admin.demo_requests.show', $r))
             ->assertOk()->assertSee('Proposal for Impala SACCO')->assertSee('Plan: Gold for SACCO Housing.');
 
@@ -215,97 +252,66 @@ class DemoRequestFlowTest extends TestCase
         $this->postJson('/api/v1/register', $this->registrationPayload($token, 'new@fund.test') + ['workspace_slug' => 'other'])->assertStatus(403);
     }
 
-    public function test_full_access_from_the_demo_then_payment_opens_the_workspace_and_deletes_the_demo(): void
+    public function test_full_access_from_the_demo_goes_through_a_proposal_then_sign_up_replaces_the_demo(): void
     {
         $r = $this->approvedDemo();
         $trialUser = User::findOrFail($r->trial_user_id);
-        $trialOrgId = $r->trial_organization_id;
 
-        $emailsBefore = count($this->sentEmails());
-        $url = $this->actingAs($trialUser, 'sanctum')->postJson('/api/v1/trial/request-full-access')->assertOk()->json('data.invite_url');
+        // Inside the demo, full access only points to a proposal or a pilot: no sign-up link, nothing changes
+        $this->actingAs($trialUser, 'sanctum')->postJson('/api/v1/trial/request-full-access')->assertOk()
+            ->assertJsonPath('data.proposal', '/request/proposal')->assertJsonPath('data.pilot', '/request/pilot')
+            ->assertJsonMissingPath('data.invite_url');
+        $this->assertSame(0, ProgramRegistrationInvite::count());
+        $this->assertSame('trial_active', $r->fresh()->status);
+
+        // After the proposal is accepted and paid the sign-up link is sent; the same address as the demo is allowed
+        // and the demo account stops being reachable
+        $token = $this->fullAccessToken($r);
         $this->assertSame('full_access_requested', $r->fresh()->status);
-
-        // Opened straight away: no email to the requester, only the team is told
-        $this->assertStringStartsWith('https://tujitume.test/auth/create/program?invite=', $url);
-        $this->assertSame(1, preg_match('/invite=([A-Za-z0-9]{64})/', $url, $m));
-        $token = $m[1];
-        $newEmails = array_slice($this->sentEmails(), $emailsBefore);
-        $this->assertCount(1, $newEmails);
-        $this->assertSame('Full access requested: Impala SACCO', $newEmails[0]->getSubject());
-
-        // Same address as the demo account: allowed; the demo account stops being reachable
-        $this->app['auth']->forgetGuards();
-        $response = $this->postJson('/api/v1/register', $this->registrationPayload($token, 'jane@impala.test'))->assertCreated();
-        $newUserId = $response->json('user.id');
+        $this->postJson('/api/v1/register', $this->registrationPayload($token, 'jane@impala.test'))->assertCreated();
         $this->assertSame('registered', $r->fresh()->status);
-        // The full account replaces the demo at once: no countdown left, the demo and its data are gone
-        $this->assertFalse(Organization::whereKey($trialOrgId)->exists(), 'demo deleted when the full account is created');
-        $this->assertFalse(User::whereKey($trialUser->id)->exists());
-        $this->assertNotNull($r->fresh()->trial_closed_at);
-        $this->assertSame($newUserId, (int) $r->fresh()->converted_user_id);
-        $this->assertTrue(User::whereKey($newUserId)->exists(), 'the new account is untouched');
-
-        // First paid subscription
-        BusinessSubscriptions::create(['plan' => 'gold', 'investor_id' => $newUserId, 'amount' => 29.99, 'method' => 'lipr',
-            'start_date' => now(), 'expire_date' => now()->addDays(30), 'token_remaining' => 30, 'trial' => 0]);
-
-        $r->refresh();
-        $this->assertSame('converted', $r->status);
-        $this->assertNotNull($r->workspace_ready_sent_at);
-        $this->assertSame(0, Program::where('organization_id', $trialOrgId)->count());
-
-        // Later sweeps leave the converted request and the new account alone
-        $this->travelTo(now()->addDays(30));
-        $this->artisan('demo-trials:sweep')->assertSuccessful();
-        $this->assertSame('converted', $r->fresh()->status);
-        $this->assertTrue(User::whereKey($newUserId)->exists());
-
-        $ready = $this->lastEmailTo('jane@impala.test');
-        $this->assertSame('Your Tujitume workspace is ready', $ready->getSubject());
-        $this->assertStringContainsString('https://impala.tujitume.test/login', (string) $ready->getHtmlBody());
-        // The app's sign-in page is /login (there is no /auth/login route)
-        $this->assertStringNotContainsString('/auth/login', (string) $ready->getHtmlBody());
-
-        // Only once
-        BusinessSubscriptions::create(['plan' => 'gold', 'investor_id' => $newUserId, 'amount' => 29.99, 'trial' => 0, 'expire_date' => now()->addDays(60)]);
-        $this->assertSame(1, collect($this->sentEmails())->filter(fn ($m) => $m->getSubject() === 'Your Tujitume workspace is ready')->count());
-    }
-
-    public function test_the_sweep_reminds_then_deletes_a_demo_at_its_exact_end(): void
-    {
-        $r = $this->approvedDemo();
-        $orgId = $r->trial_organization_id;
-
-        $this->travelTo($r->trial_expires_at->copy()->subHours(47));
-        $this->artisan('demo-trials:sweep')->assertSuccessful();
-        $this->assertNotNull($r->fresh()->trial_reminder_sent_at);
-        $this->assertSame('Your Tujitume demo ends soon', $this->lastEmailTo('jane@impala.test')->getSubject());
-
-        $this->travelTo($r->trial_expires_at->copy()->subMinute());
-        $this->artisan('demo-trials:sweep')->assertSuccessful();
-        $this->assertTrue(Organization::whereKey($orgId)->exists());
-
-        $this->travelTo($r->trial_expires_at->copy()->addMinute());
-        $this->artisan('demo-trials:sweep')->assertSuccessful();
-        $this->assertSame('expired', $r->fresh()->status);
-        $this->assertFalse(Organization::whereKey($orgId)->exists());
         $this->assertFalse(User::whereKey($r->trial_user_id)->exists());
-        $this->assertSame('Your Tujitume demo has ended', $this->lastEmailTo('jane@impala.test')->getSubject());
+        $this->assertSame('Set up your Tujitume workspace', $this->lastEmailTo('jane@impala.test')->getSubject());
     }
 
     public function test_a_demo_with_an_open_full_access_link_is_kept_past_its_end(): void
     {
         $r = $this->approvedDemo();
-        $this->actingAs(User::findOrFail($r->trial_user_id), 'sanctum')->postJson('/api/v1/trial/request-full-access')->assertOk();
+        $this->fullAccessToken($r);
 
         $this->travelTo($r->trial_expires_at->copy()->addHour());
         $this->artisan('demo-trials:sweep')->assertSuccessful();
         $this->assertTrue(Organization::whereKey($r->trial_organization_id)->exists());
 
-        $this->travelTo(now()->addDays(ProgramRegistrationInvite::VALID_DAYS));
+        // A link sent after payment lasts until the account is made (a year at most)
+        $this->travelTo(now()->addDays(ProgramRegistrationInvite::PAID_VALID_DAYS));
         $this->artisan('demo-trials:sweep')->assertSuccessful();
         $this->assertSame('expired', $r->fresh()->status);
         $this->assertFalse(Organization::whereKey($r->trial_organization_id)->exists());
+    }
+
+    /** From a demo, the team starts a proposal or pilot in Commercial for that person: one open lead per kind, tied to the demo account. */
+    public function test_the_team_starts_a_proposal_in_commercial_from_a_demo(): void
+    {
+        config(['commercial.enabled' => true]);
+        $r = $this->approvedDemo();
+        $admin = Admin::firstOrFail();
+
+        $first = $this->actingAs($admin, 'admin')->post(route('admin.demo_requests.commercial', [$r, 'proposal']));
+        $lead = \App\Modules\Commercial\Models\Lead::firstOrFail();
+        $first->assertRedirect(url('/admin/commercial').'#/leads/'.$lead->id);
+        $this->assertSame('request_proposal', $lead->source);
+        $this->assertSame((int) $r->trial_user_id, (int) $lead->account_user_id);
+        $this->assertSame(strtolower($r->email), $lead->contact_email);
+        $this->assertNull($lead->organization_id, 'a demo organization is never the customer organization');
+
+        // Again: the open one is reused; a pilot is its own lead
+        $this->actingAs($admin, 'admin')->post(route('admin.demo_requests.commercial', [$r, 'proposal']))->assertRedirect();
+        $this->actingAs($admin, 'admin')->post(route('admin.demo_requests.commercial', [$r, 'pilot']))->assertRedirect();
+        $this->assertSame(1, \App\Modules\Commercial\Models\Lead::where('source', 'request_proposal')->count());
+        $this->assertSame(1, \App\Modules\Commercial\Models\Lead::where('source', 'start_pilot')->count());
+
+        $this->actingAs($admin, 'admin')->get(route('admin.demo_requests.show', $r))->assertOk()->assertSee($lead->reference);
     }
 
     public function test_admin_pages_render(): void
@@ -313,16 +319,30 @@ class DemoRequestFlowTest extends TestCase
         $r = $this->approvedDemo();
         $admin = Admin::firstOrFail();
 
-        foreach (['pending', 'trials', 'answered', 'converted', 'closed', 'all'] as $tab) {
+        foreach (['pending', 'trials', 'converted', 'closed', 'all'] as $tab) {
             $this->actingAs($admin, 'admin')->get(route('admin.demo_requests.index', ['status' => $tab]))->assertOk();
         }
         $this->actingAs($admin, 'admin')->get(route('admin.demo_requests.index', ['status' => 'trials']))->assertSee('Impala SACCO');
         $this->actingAs($admin, 'admin')->get(route('admin.demo_requests.show', $r))->assertOk()->assertSee('Demo account (temporary)');
+
+        // Demo Requests lists Book a Demo only (owner, 2026-12-07); pilots and proposals are leads in Commercial
+        DemoRequest::create(['name' => 'Pilot Person', 'org' => 'Pilot Org Ltd', 'email' => 'pilot@pilot.test', 'request_type' => DemoRequest::TYPE_PILOT, 'status' => DemoRequest::STATUS_PENDING]);
+        $this->actingAs($admin, 'admin')->get(route('admin.demo_requests.index', ['status' => 'all']))->assertOk()->assertSee('Impala SACCO')->assertDontSee('Pilot Org Ltd');
+        $this->actingAs($admin, 'admin')->get(route('admin.demo_requests.index', ['type' => 'info']))->assertOk();
         $this->actingAs($admin, 'admin')->get(route('admin.demo_requests.templates'))->assertOk();
         $this->actingAs($admin, 'admin')->get(route('admin.demo_requests.invites'))->assertOk();
 
-        $this->actingAs($admin, 'admin')->post(route('admin.demo_requests.extend', $r), ['days' => 3])->assertRedirect();
-        $this->assertEqualsWithDelta(now()->addDays(10)->timestamp, $r->fresh()->trial_expires_at->timestamp, 10);
+        $newEnd = now()->addDays(3)->setTimezone($r->displayTimezone())->seconds(0);
+        $this->actingAs($admin, 'admin')->post(route('admin.demo_requests.extend', $r), [
+            'ends_at' => $newEnd->format('Y-m-d\\TH:i'),
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertEqualsWithDelta($newEnd->timestamp, $r->fresh()->trial_expires_at->timestamp, 5);
+
+        $earlierEnd = now()->addHours(6)->setTimezone($r->displayTimezone())->seconds(0);
+        $this->actingAs($admin, 'admin')->post(route('admin.demo_requests.extend', $r), [
+            'ends_at' => $earlierEnd->format('Y-m-d\\TH:i'),
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertEqualsWithDelta($earlierEnd->timestamp, $r->fresh()->trial_expires_at->timestamp, 5);
 
         $this->actingAs($admin, 'admin')->post(route('admin.demo_requests.invites.create'), ['email' => 'cold@lead.test'])->assertRedirect();
         $this->assertTrue(ProgramRegistrationInvite::where('email', 'cold@lead.test')->exists());
@@ -353,15 +373,17 @@ class DemoRequestFlowTest extends TestCase
         $this->assertNull($r->fresh()->full_access_requested_at);
     }
 
-    public function test_a_demo_account_is_not_asked_for_kyc_or_a_wallet(): void
+    /** A demo is never verified, and its wallets hold test money only (DemoMoney; owner 2026-12-07) — never a real LIPR wallet. */
+    public function test_a_demo_account_is_not_asked_for_kyc_and_sets_up_a_test_money_wallet_itself(): void
     {
         $r = $this->approvedDemo();
         $user = User::findOrFail($r->trial_user_id);
 
         $this->actingAs($user, 'sanctum')->postJson('/api/v1/kyc')->assertForbidden();
         $this->actingAs($user, 'sanctum')->postJson('/api/v1/kyc/submit')->assertForbidden();
-        $this->actingAs($user, 'sanctum')->postJson('/api/v1/lipr-onboard')->assertForbidden();
-        $this->assertNull($user->fresh()->lipr_wallet);
+        $this->assertNull($user->fresh()->lipr_wallet, 'a demo starts with no wallet, like a real account');
+        $this->actingAs($user, 'sanctum')->postJson('/api/v1/lipr-onboard')->assertOk();
+        $this->assertStringStartsWith('demo-', (string) $user->fresh()->lipr_wallet);
     }
 
     public function test_the_emails_always_come_from_tujitume_even_to_someone_in_an_organisation(): void
@@ -380,25 +402,29 @@ class DemoRequestFlowTest extends TestCase
         $this->assertStringContainsString('Tujitume', (string) $mail->getHtmlBody());
     }
 
-    public function test_the_demo_ready_email_is_short_has_a_full_access_link_and_the_demo_is_in_shillings(): void
+    public function test_the_demo_ready_email_is_short_points_full_access_to_a_proposal_or_pilot_and_the_demo_is_in_shillings(): void
     {
         $r = $this->approvedDemo();
 
         $ready = $this->lastEmailTo('jane@impala.test');
         $this->assertSame('Your Tujitume demo account is ready', $ready->getSubject());
         $html = (string) $ready->getHtmlBody();
-        $this->assertStringContainsString('Create your full account', $html);
-        $token = $this->tokenIn($ready, 'invite');
-        $this->assertNotNull(ProgramRegistrationInvite::findUsable($token));
-        $this->assertSame('trial_active', $r->fresh()->status, 'the link alone does not ask for full access');
+        // Full access goes through a proposal or a pilot in the demo's own workspace: no account straight from the email
+        $this->assertStringNotContainsString('Create your full account', $html);
+        $this->assertStringNotContainsString('invite=', $html);
+        $this->assertSame(1, preg_match('#href="(https?://[^"/]+)/request/proposal"#', $html, $proposal), 'Request a proposal link');
+        $this->assertStringContainsString($proposal[1].'/request/pilot', $html);
+        $this->assertStringContainsString($proposal[1].'/organization-invitations/accept', $html, 'same workspace as the demo');
+        $this->assertSame(0, ProgramRegistrationInvite::count());
+        $this->assertSame('trial_active', $r->fresh()->status);
 
         $program = Program::where('organization_id', $r->trial_organization_id)->firstOrFail();
         $this->assertSame('KES', $program->currency);
         $this->assertEquals(250000, (float) $program->funding_per_business);
         $this->assertSame('KES', \App\Models\Auth\UserSetting::where('user_id', $r->trial_user_id)->value('currency'));
 
-        // The emailed link signs up the full account
-        $this->app['auth']->forgetGuards();
+        // Once the proposal is accepted and paid, the emailed sign-up link opens the full account
+        $token = $this->fullAccessToken($r);
         $this->postJson('/api/v1/register', $this->registrationPayload($token, 'jane@impala.test'))->assertCreated();
         $this->assertSame('registered', $r->fresh()->status);
     }
@@ -409,9 +435,7 @@ class DemoRequestFlowTest extends TestCase
         $demoUser = User::findOrFail($r->trial_user_id);
         $demoUser->update(['phone' => '+254712345678']);
 
-        $url = $this->actingAs($demoUser, 'sanctum')->postJson('/api/v1/trial/request-full-access')->json('data.invite_url');
-        preg_match('/invite=([A-Za-z0-9]{64})/', $url, $m);
-        $this->app['auth']->forgetGuards();
+        $m = [1 => $this->fullAccessToken($r)];
 
         $this->getJson('/api/v1/program-invites/'.$m[1])->assertOk()
             ->assertJsonPath('data.email', 'jane@impala.test')
@@ -429,9 +453,7 @@ class DemoRequestFlowTest extends TestCase
         $demoUser = User::findOrFail($r->trial_user_id);
         $demoUser->update(['password' => 'DemoPass123']);
 
-        $url = $this->actingAs($demoUser, 'sanctum')->postJson('/api/v1/trial/request-full-access')->json('data.invite_url');
-        preg_match('/invite=([A-Za-z0-9]{64})/', $url, $m);
-        $this->app['auth']->forgetGuards();
+        $m = [1 => $this->fullAccessToken($r)];
         $this->getJson('/api/v1/program-invites/'.$m[1])->assertOk()->assertJsonPath('data.password_set', true);
 
         $payload = $this->registrationPayload($m[1], 'jane@impala.test');
@@ -458,13 +480,34 @@ class DemoRequestFlowTest extends TestCase
         $this->assertFalse(\App\Service\Notification\EmailBrand::forEmail('jane@impala.test')['custom']);
         $this->assertSame('Tujitume', \App\Service\Notification\EmailBrand::forEmail('jane@impala.test')['name']);
 
-        $url = $this->actingAs(User::findOrFail($r->trial_user_id), 'sanctum')->postJson('/api/v1/trial/request-full-access')->json('data.invite_url');
-        preg_match('/invite=([A-Za-z0-9]{64})/', $url, $m);
-        $this->app['auth']->forgetGuards();
+        $m = [1 => $this->fullAccessToken($r)];
         $this->postJson('/api/v1/register', $this->registrationPayload($m[1], 'jane@impala.test'))->assertCreated();
 
         $brand = \App\Service\Notification\EmailBrand::forEmail('jane@impala.test');
         $this->assertTrue($brand['custom']);
         $this->assertSame('Impala SACCO', $brand['name']);
+    }
+
+    public function test_old_direct_sign_up_links_of_demos_are_cancelled_but_admin_and_paid_ones_are_kept(): void
+    {
+        $r = $this->approvedDemo();
+        // Sent before 2026-12-08 with the demo-ready email / the old "Get full access" button
+        [$old, $oldToken] = ProgramRegistrationInvite::issue('old@demo.test', 'Old', $r->id);
+        [$byAdmin] = ProgramRegistrationInvite::issue('admin@demo.test', 'Admin', $r->id, Admin::firstOrFail()->id);
+        [$paid] = ProgramRegistrationInvite::issue('paid@demo.test', 'Paid', $r->id);
+        [$plain] = ProgramRegistrationInvite::issue('plain@fund.test', 'Plain');
+        $lead = \App\Modules\Commercial\Models\Lead::create(['reference' => 'LEAD-R-1', 'source' => 'request_proposal', 'org_name' => 'Paid Org',
+            'contact_name' => 'P', 'contact_email' => 'paid@demo.test', 'status' => 'accepted']);
+        \App\Modules\Commercial\Models\Proposal::create(['lead_id' => $lead->id, 'number' => 'PROP-R-1', 'version' => 1, 'status' => 'accepted',
+            'currency' => 'USD', 'billing_period' => 'monthly', 'control_mode' => 'admin_approval',
+            'credit_terms' => ['usage_period' => 'monthly', 'rollover' => false, 'validity_days' => 31], 'accepted_at' => now(), 'review_after_days' => 60]);
+
+        $this->artisan('demo-trials:revoke-direct-signups')->expectsOutputToContain('1 link(s) would be cancelled')->assertSuccessful();
+        $this->assertNotNull(ProgramRegistrationInvite::findUsable($oldToken), 'a dry run changes nothing');
+
+        $this->artisan('demo-trials:revoke-direct-signups', ['--apply' => true])->expectsOutputToContain('Cancelled 1 link(s)')->assertSuccessful();
+        $this->assertSame('revoked', $old->fresh()->state());
+        foreach ([$byAdmin, $paid, $plain] as $kept) $this->assertSame('open', $kept->fresh()->state(), $kept->email);
+        $this->postJson('/api/v1/register', $this->registrationPayload($oldToken, 'old@demo.test'))->assertStatus(403);
     }
 }

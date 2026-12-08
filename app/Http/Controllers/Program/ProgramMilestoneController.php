@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Program;
 
+use App\Support\Options;
 use App\Http\Controllers\Controller;
 use App\Models\Programs\ProgramApplication;
 use App\Models\Programs\ProgramMilestone;
@@ -68,7 +69,7 @@ class ProgramMilestoneController extends Controller
                 // Required fields
                 'title' => 'required|string|max:500',
                 'amount' => 'required|numeric|min:0',
-                'purpose_type' => 'required|in:capex,opex,services,mixed',
+                'purpose_type' => ['required', Options::in('purpose_types')],
                 'expected_outcomes' => 'required|string',
 
                 // Optional fields
@@ -224,7 +225,7 @@ class ProgramMilestoneController extends Controller
                 'description' => 'required|string',
                 'amount' => 'required|numeric|min:0',
                 'expected_outcomes' => 'nullable|string',
-                'purpose_type' => 'nullable|in:capex,opex,services,mixed',
+                'purpose_type' => ['nullable', Options::in('purpose_types')],
                 'document' => 'nullable|file|mimes:pdf,doc,docx,ppt,pptx',
                 'sequence_order' => 'nullable|integer|min:1',
                 'target_completion_date' => 'nullable|date',
@@ -246,8 +247,8 @@ class ProgramMilestoneController extends Controller
 
                 // Supplier assignment (optional)
                 'supplier_id' => 'nullable|exists:supplier_directories,id',
-                'assignment_type' => 'nullable|in:primary,approved,preferred',
-                'payment_route' => 'nullable|in:direct_to_supplier,split,direct_to_applicant',
+                'assignment_type' => ['nullable', Options::in('supplier_assignment_types')],
+                'payment_route' => ['nullable', Options::in('payment_routes')],
                 'is_locked' => 'nullable|boolean',
             ]);
 
@@ -464,7 +465,7 @@ class ProgramMilestoneController extends Controller
                 // Allow all fields, including the ones only the owner controls
                 $rules = $baseRules + [
                     'amount' => 'sometimes|numeric|min:0',
-                    'purpose_type' => 'nullable|in:capex,opex,services,mixed',
+                    'purpose_type' => ['nullable', Options::in('purpose_types')],
                     'allowed_edits' => 'nullable|array',
                     'verification_questions' => 'sometimes|nullable|array',
                     'verification_questions.*' => 'array:type,questions',

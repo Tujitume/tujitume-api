@@ -9,7 +9,7 @@ class CheckoutAmountCalculator
     protected $tujitume_fee;
 
     public function __construct(){
-        $this->tujitume_fee = (float) Setting::where('key', 'tujitume_fee')->first()?->value ?? 3;
+        $this->tujitume_fee = Setting::platformFeePercent();
         //$this->tujitume_fee_percent = $this->tujitume_fee / 100;
     }
 
@@ -83,12 +83,7 @@ class CheckoutAmountCalculator
         $platformFee = $targetAmount * $platformPercent;
 
         // Paystack gateway percent by channel
-        $gatewayPercent = match ($channel) {
-            'mpesa'      => 0.015,
-            'local_card' => 0.029,
-            'intl_card'  => 0.038,
-            default      => 0.029, // safe fallback
-        };
+        $gatewayPercent = self::gatewayPercent($channel);
 
         // Gross-up for gateway fees, which are charged against the gross payment:
         // charge = (target + platform fee) / (1 - gateway rate).
@@ -114,12 +109,7 @@ class CheckoutAmountCalculator
         $platformFee = $investorPays * $platformPercent;
 
         // Paystack gateway percent by channel
-        $gatewayPercent = match ($channel) {
-            'mpesa'      => 0.015,
-            'local_card' => 0.029,
-            'intl_card'  => 0.038,
-            default      => 0.029,
-        };
+        $gatewayPercent = self::gatewayPercent($channel);
 
         /**
          * Net-down formula
@@ -135,6 +125,13 @@ class CheckoutAmountCalculator
         return round($X, 2);
     }
 
-
+    /**
+     * Paystack's share of a gross payment for a channel: the shared list payment_methods (config/options.php, meta
+     * gateway_fee), the same numbers checkout shows. An unknown channel is charged like a local card.
+     */
+    public static function gatewayPercent(string $channel): float
+    {
+        return (float) \App\Support\Options::meta('payment_methods', $channel, 'gateway_fee',
+            \App\Support\Options::meta('payment_methods', 'local_card', 'gateway_fee', 0.029));
+    }
 }
-

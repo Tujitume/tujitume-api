@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Program\Rounds;
 
+use App\Support\Options;
 use App\Service\Program\ExpertiseMatcher;
 use App\Service\Program\RoundParticipation;
 use App\Service\Program\ReviewerLists;
@@ -935,7 +936,7 @@ class RoundReviewerController extends Controller
             'reviewer_fee' => 'nullable|numeric|min:0',
             'fee_type' => 'nullable|in:flat,per_application',
             'fee_currency' => 'nullable|string|max:10',
-            'reviewer_payment_basis' => 'nullable|in:per_application,flat_round_fee',
+            'reviewer_payment_basis' => ['nullable', Options::in('reviewer_fee_bases')],
             'minimum_apps_to_get_paid' => 'nullable|integer|min:1',
             'reviewer_payment_max_applications' => 'nullable|integer|min:1',
         ]);

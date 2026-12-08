@@ -556,7 +556,7 @@ class AdminController extends Controller
 
     public function prospects()
     {
-        $prospects = Prospects::latest()->get();
+        $prospects = Prospects::whereNotNull('consent_at')->whereNotNull('confirmed_at')->whereNull('withdrawn_at')->latest()->get();
         return view('admin.prospects', compact('prospects'));
     }
 

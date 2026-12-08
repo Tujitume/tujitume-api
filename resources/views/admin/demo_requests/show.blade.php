@@ -67,17 +67,24 @@
                                 </dl>
                                 <p class="small text-muted mb-3">When the demo ends, the account and everything in it are deleted, unless full access was requested and the sign-up link is still open. Programs in a demo account are never shown to applicants.</p>
 
+                                <form method="POST" action="{{ route('admin.demo_requests.extend', $r) }}" class="mb-3">
+                                    @csrf
+                                    <label for="trial-ends-at" class="small font-weight-bold mb-1">Change demo end ({{ $r->displayTimezone() }})</label>
+                                    <div class="form-inline">
+                                        <input id="trial-ends-at" type="datetime-local" name="ends_at"
+                                            value="{{ old('ends_at', $r->trial_expires_at?->copy()->setTimezone($r->displayTimezone())->format('Y-m-d\\TH:i')) }}"
+                                            class="form-control form-control-sm mr-2 @error('ends_at') is-invalid @enderror" required>
+                                        <button class="btn btn-sm btn-outline-primary">Save end date &amp; time</button>
+                                    </div>
+                                    <div class="small text-muted mt-1">Move it earlier or later. The demo remains available until this exact time.</div>
+                                    @error('ends_at')<div class="text-danger small mt-1">{{ $message }}</div>@enderror
+                                </form>
+
                                 <div class="d-flex flex-wrap" style="gap:.5rem">
                                     <form method="POST" action="{{ route('admin.demo_requests.open-account', $r) }}" target="_blank" onsubmit="return confirm(@js('Open the demo account in a new tab, signed in as '.($trial['user']?->email ?? 'its owner').'? That browser tab signs in as the demo account for 2 hours; sign out there when you are done.'));">@csrf<button class="btn btn-sm btn-primary">Open demo account</button></form>
-                                    <form method="POST" action="{{ route('admin.demo_requests.extend', $r) }}" class="form-inline">
-                                        @csrf
-                                        <input type="number" name="days" value="7" min="1" max="30" class="form-control form-control-sm mr-1" style="width:70px">
-                                        <button class="btn btn-sm btn-outline-primary">Extend (days)</button>
-                                    </form>
                                     @unless($trial['password_set'])
                                         <form method="POST" action="{{ route('admin.demo_requests.resend-access', $r) }}">@csrf<button class="btn btn-sm btn-outline-secondary">Resend sign-in link</button></form>
                                     @endunless
-                                    <form method="POST" action="{{ route('admin.demo_requests.full-access', $r) }}" onsubmit="return confirm(@js('Email '.($r->email).' a one-time link to create their full account?'));">@csrf<button class="btn btn-sm btn-success">Give full access</button></form>
                                     <form method="POST" action="{{ route('admin.demo_requests.end-trial', $r) }}" onsubmit="return confirm(@js('Delete the demo account and everything in it now? This cannot be undone.'));">@csrf<button class="btn btn-sm btn-danger">End demo now</button></form>
                                 </div>
                             </div>
@@ -216,6 +223,27 @@
                 </div>
 
                 <div class="col-lg-5">
+                    @if($r->request_type === 'demo')
+                        {{-- Full access goes through Commercial: the team starts a proposal or a pilot for this person --}}
+                        <div class="card" data-qa="admin-demo-commercial">
+                            <div class="card-header"><h5 class="card-title mb-0">Proposal or pilot</h5></div>
+                            <div class="card-body">
+                                <p class="small text-muted">Convinced by the demo? Start their proposal or pilot in Commercial. It is tied to {{ $r->email }}; you scope, price and send it there. Nothing is emailed until you send the proposal.</p>
+                                <div class="d-flex flex-wrap mb-2" style="gap:.5rem">
+                                    <form method="POST" action="{{ route('admin.demo_requests.commercial', [$r, 'proposal']) }}">@csrf<button class="btn btn-sm btn-primary">Start a proposal</button></form>
+                                    <form method="POST" action="{{ route('admin.demo_requests.commercial', [$r, 'pilot']) }}">@csrf<button class="btn btn-sm btn-outline-primary">Start a pilot</button></form>
+                                </div>
+                                @if(count($commercialLeads))
+                                    <ul class="list-unstyled small mb-0">
+                                        @foreach($commercialLeads as $lead)
+                                            <li class="mt-2"><a href="{{ $lead['url'] }}">{{ $lead['reference'] }}</a> · {{ $lead['source'] }} · <span class="text-muted">{{ $lead['step'] }}</span></li>
+                                        @endforeach
+                                    </ul>
+                                @endif
+                            </div>
+                        </div>
+                    @endif
+
                     @if($handled)
                         {{-- closed, priced and answered in Commercial --}}
                     @elseif($r->status === 'pending')

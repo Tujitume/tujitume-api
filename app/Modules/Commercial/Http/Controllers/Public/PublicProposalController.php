@@ -79,8 +79,7 @@ class PublicProposalController extends Controller
         if (! $request->hasValidSignature()) abort(403);
         if ($type === 'proposal') {
             $p = Proposal::findOrFail($id);
-            if (! $p->pdf_path || ! Pdf::disk()->exists($p->pdf_path)) app(ProposalPdf::class)->store($p);
-            $path = $p->fresh()->pdf_path;
+            $path = app(ProposalPdf::class)->ensure($p); // remade when older than the current look or the acceptance
             $name = "{$p->number}-v{$p->version}.pdf";
         } elseif ($type === 'invoice') {
             $i = Invoice::findOrFail($id);

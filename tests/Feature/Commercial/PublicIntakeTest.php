@@ -69,7 +69,12 @@ it('opens an account with its organization and workspace from the basic form and
         ->and($lead->demo_request_id)->toBe(DemoRequest::sole()->id)
         ->and([$user->first_name, $user->last_name, (int) $user->user_type_id, $user->getAttributes()['password']])->toBe(['Amina', 'Otieno', 4, null])
         ->and([$org->name, (int) $org->owner_user_id, (bool) $org->is_trial, (int) $org->program_industry_id])->toBe(['Green Fund', $user->id, false, $this->industry])
-        ->and(Workspace::where('organization_id', $org->id)->sole()->slug)->toBe('green-fund')
+        // no real address before the first invoice is paid: a placeholder, then the name once paid
+        ->and(Workspace::where('organization_id', $org->id)->sole()->slug)->toStartWith(\App\Modules\Commercial\Intake\RequestAccounts::PLACEHOLDER)
+        ->and(Workspace::create(['organization_id' => Organization::factory()->create()->id, 'name' => 'Other', 'slug' => 'green-fund', 'subdomain' => 'green-fund'])->slug)->toBe('green-fund')
+        ->and(app(\App\Modules\Commercial\Intake\RequestAccounts::class)->claimWorkspace($org))->toBe('green-fund-2')
+        ->and(Workspace::where('organization_id', $org->id)->sole()->slug)->toBe('green-fund-2')
+        ->and(app(\App\Modules\Commercial\Intake\RequestAccounts::class)->claimWorkspace($org))->toBeNull()
         ->and(OrganizationUserRole::where('user_id', $user->id)->sole()->status)->toBe('pending');
 
     // one email to the customer (the link, not a second plain confirmation) and one to the team
@@ -84,7 +89,8 @@ it('lets the customer choose a password with the link, verifies the address and 
     $this->getJson("/api/v1/organization-invitations/{$token}")->assertOk()->assertExactJson(['data' => ['email' => 'amina@greenfund.org', 'first_name' => 'Amina', 'organization_name' => 'Green Fund',
         'expired' => false, 'password_only' => true, 'can_resend' => true, 'next' => '/request/pilot']]);
     $this->postJson('/api/v1/organization-invitations/accept', ['token' => $token, 'password' => 'short', 'password_confirmation' => 'short'])->assertStatus(422);
-    $this->postJson('/api/v1/organization-invitations/accept', ['token' => $token, 'password' => 'Secret123', 'password_confirmation' => 'Secret123'])->assertOk();
+    $this->postJson('/api/v1/organization-invitations/accept', ['token' => $token, 'password' => 'Secret123', 'password_confirmation' => 'Secret123'])->assertStatus(422)->assertJsonValidationErrors('accept_terms');
+    $this->postJson('/api/v1/organization-invitations/accept', ['token' => $token, 'password' => 'Secret123', 'password_confirmation' => 'Secret123', 'accept_terms' => true])->assertOk();
 
     $user = User::where('email', 'amina@greenfund.org')->sole();
     expect(Hash::check('Secret123', $user->getAttributes()['password']))->toBeTrue()->and($user->email_verified_at)->not->toBeNull()
@@ -92,6 +98,25 @@ it('lets the customer choose a password with the link, verifies the address and 
     // the link works once
     $this->getJson("/api/v1/organization-invitations/{$token}")->assertNotFound()->assertJsonPath('code', 'invitation_invalid');
 
+    // No dashboard until the first invoice is paid (owner, 2026-12-08): signing in gives a request-only key instead
+    $this->actingAs($user, 'sanctum')->getJson('/api/v1/commercial/org/requests/pilot')->assertForbidden()->assertJsonPath('code', 'request_only')->assertJsonPath('request_type', 'pilot');
+    $this->app['auth']->forgetGuards();
+    $this->app['auth']->shouldUse('web');
+    $login = $this->postJson('/api/v1/login', ['email' => 'amina@greenfund.org', 'password' => 'Secret123', 'browserLoginCheck' => true])
+        ->assertJson(['code' => 'request_only', 'auth' => false, 'request_type' => 'pilot']);
+    $key = $login->json('proposal_access_token');
+    expect($key)->toBeString()->not->toBeEmpty();
+    $this->withToken($key)->getJson('/api/v1/public/commercial/expired-demo/requests/pilot')->assertOk()->assertJsonPath('data.state', 'new')->assertJsonPath('data.can_manage', true)
+        ->assertJsonPath('data.answers.org', 'Green Fund')->assertJsonPath('data.answers.contact', 'Amina Otieno')->assertJsonPath('data.answers.email', 'amina@greenfund.org')
+        ->assertJsonPath('data.answers.programType', 'accelerator')->assertJsonPath('data.answers.objectives', 'Reduce screening time')
+        ->assertJsonPath('data.answers.country', 'Kenya');
+    $this->withToken($key)->getJson('/api/v1/programs/organization-wallet')->assertUnauthorized(); // never a dashboard session
+    expect(Organization::find($user->organization_id)->opened_by_request)->toBeTruthy();
+
+    // Once the first invoice is paid the dashboard opens
+    \App\Modules\Commercial\Models\Invoice::create(['organization_id' => $user->organization_id, 'kind' => 'first', 'status' => 'paid', 'currency' => 'USD', 'total_minor' => 100, 'amount_paid_minor' => 100]);
+    $this->app['auth']->forgetGuards();
+    $this->withHeaders(['Authorization' => '']);
     $this->actingAs($user, 'sanctum')->getJson('/api/v1/commercial/org/requests/pilot')->assertOk()->assertJsonPath('data.state', 'new')->assertJsonPath('data.can_manage', true)
         ->assertJsonPath('data.answers.org', 'Green Fund')->assertJsonPath('data.answers.contact', 'Amina Otieno')->assertJsonPath('data.answers.email', 'amina@greenfund.org')
         ->assertJsonPath('data.answers.programType', 'accelerator')->assertJsonPath('data.answers.objectives', 'Reduce screening time')
@@ -151,7 +176,7 @@ it('renews an expired link from the page, to the account\'s own address', functi
     $this->postJson('/api/v1/organization-invitations/resend', ['token' => $token])->assertOk();
     $new = cmLinkToken('amina@greenfund.org');
     expect($new)->not->toBe($token);
-    $this->postJson('/api/v1/organization-invitations/accept', ['token' => $new, 'password' => 'Secret123', 'password_confirmation' => 'Secret123'])->assertOk();
+    $this->postJson('/api/v1/organization-invitations/accept', ['token' => $new, 'password' => 'Secret123', 'password_confirmation' => 'Secret123', 'accept_terms' => true])->assertOk();
 
     // unknown token, or a normal team invitation
     $this->postJson('/api/v1/organization-invitations/resend', ['token' => str_repeat('z', 64)])->assertStatus(422)->assertJsonPath('code', 'invitation_not_renewable');
@@ -218,7 +243,9 @@ it('points the Demo Requests pages to Commercial, with one place to work on a re
     cmWebsite(['request_type' => 'info', 'email' => 'info@greenfund.org'])->assertCreated();
     [$proposal, $info] = [DemoRequest::where('request_type', 'proposal')->sole(), DemoRequest::where('request_type', 'info')->sole()];
     $this->actingAsStaff($this->staff(['manage']));
-    $this->get('/admin/demo-requests?status=all')->assertOk()->assertSee('Open in Commercial')->assertSee('Waiting for the customer to fill in the form')->assertSee('/admin/commercial#/leads/'.Lead::sole()->id, false);
+    // Demo Requests lists Book a Demo only (owner, 2026-12-07): the proposal is worked on in Commercial, not listed here
+    $this->get('/admin/demo-requests?status=all')->assertOk()->assertDontSee('/admin/commercial#/leads/'.Lead::sole()->id, false)->assertSee('/admin/commercial', false);
+    $this->get('/admin/demo-requests?type=info&status=all')->assertOk()->assertSee('info@greenfund.org');
     $this->get("/admin/demo-requests/{$proposal->id}")->assertOk()->assertSee('This request is handled in Commercial')->assertDontSee('Proposal terms (internal calculator)')->assertDontSee('Reject with a reason');
     $this->get("/admin/demo-requests/{$info->id}")->assertOk()->assertDontSee('This request is handled in Commercial')->assertSee('Reject with a reason');
 
@@ -242,7 +269,7 @@ it('removes accounts nobody opened after a while and frees their address, never 
     $lead = Lead::where('contact_email', 'amina@greenfund.org')->sole();
     expect($lead->account_user_id)->toBeNull()->and($lead->organization_id)->toBeNull();
     app(RequestAccounts::class)->open($lead); // the request stays and can open an account again
-    expect(Workspace::where('slug', 'green-fund')->exists())->toBeTrue();
+    expect(Workspace::where('organization_id', $lead->fresh()->organization_id)->sole()->slug)->toStartWith(RequestAccounts::PLACEHOLDER);
 });
 
 it('shows staff the account of a request and never sends customers internal words', function () {

@@ -172,6 +172,36 @@ class AuthController extends Controller
             ], 200);
         }
 
+        // A demo whose customer paid for the full account is closed: they create that account from the paid invoice page
+        if ($paid = \App\Modules\Commercial\Intake\DemoPaid::invoiceFor($user)) {
+            Auth::logout();
+
+            return response(\App\Modules\Commercial\Intake\DemoPaid::response($paid) + ['auth' => false], 200);
+        }
+
+        // A demo account whose end has passed cannot sign in again
+        if (\App\Http\Middleware\DemoEnded::endedFor($user)) {
+            Auth::logout();
+
+            return response([
+                'message' => \App\Http\Middleware\DemoEnded::MESSAGE, 'code' => \App\Http\Middleware\DemoEnded::CODE, 'auth' => false,
+                'proposal_access_token' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::issue($user),
+                'request_type' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::requestType($user),
+            ], 200);
+        }
+
+        // An account opened by Request a Proposal / Start a Pilot: only its request, outside the dashboard, until its
+        // first invoice is paid. No session; a short-lived request-only key takes it straight back to the request.
+        if (\App\Modules\Commercial\Intake\RequestOnly::forUser($user)) {
+            Auth::logout();
+
+            return response([
+                'message' => \App\Modules\Commercial\Intake\RequestOnly::MESSAGE, 'code' => \App\Modules\Commercial\Intake\RequestOnly::CODE, 'auth' => false,
+                'proposal_access_token' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::issue($user),
+                'request_type' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::requestType($user) ?? 'proposal',
+            ], 200);
+        }
+
         // Signing in through an organisation's workspace page (mastercard.tujitume.com): only people who work
         // inside that organisation (owner, team members, external reviewers) may come in that way
         if ($reason = WorkspaceDirectory::denialFor($user, $request->input('workspace'))) {

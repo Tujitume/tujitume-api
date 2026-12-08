@@ -2,6 +2,7 @@
 
 namespace App\Modules\Commercial\Pricing;
 
+use App\Models\Auth\User;
 use App\Models\Organizations\Organization;
 use App\Modules\Commercial\Billing\InvoiceBuilder;
 use App\Modules\Commercial\Credits\AllotmentService;
@@ -10,6 +11,8 @@ use App\Modules\Commercial\Models\Allotment;
 use App\Modules\Commercial\Models\Balance;
 use App\Modules\Commercial\Models\BundleOption;
 use App\Modules\Commercial\Models\Contract;
+use App\Modules\Commercial\Models\Invoice;
+use App\Modules\Commercial\Models\Payment;
 use App\Modules\Commercial\Models\Lead;
 use App\Modules\Commercial\Models\PilotReview;
 use App\Modules\Commercial\Models\Proposal;
@@ -122,13 +125,53 @@ class ContractService
             ['key' => 'control_selected', 'label' => 'Choose what happens when AI credits run out (pay as you go needs a monthly cap)', 'ok' => in_array($contract->control_mode, self::AVAILABLE_CONTROLS, true)
                 && ($contract->control_mode !== 'capped_payg' || (int) $contract->monthly_cap_minor > 0)],
             ['key' => 'billing_contact', 'label' => 'Add the email invoices go to', 'ok' => (bool) ($contract->billing_contact_user_id || $contract->billing_email)],
-            ['key' => 'organization_linked', 'label' => 'The customer needs an account (linked by itself once they have one)', 'ok' => (bool) ($organizationId && Organization::whereKey($organizationId)->exists())],
+            $this->accountItem($contract, $organizationId),
             ['key' => 'rate_card_pinned', 'label' => 'Fill in and save Pricing settings (what AI credits cost)', 'ok' => $contract->rate_card_id || RateCard::where('status', 'active')->exists()],
             ['key' => 'credit_terms', 'label' => 'Set how long included credits stay valid', 'ok' => ! empty($terms['validity_days']) && array_key_exists('rollover', $terms)],
             ['key' => 'dates_valid', 'label' => 'The end date has to be after the start date', 'ok' => ! $contract->end_date || $contract->end_date->gt($contract->start_date)],
             ['key' => 'no_other_active_contract', 'label' => ! $running ? 'No other contract is running' : 'Their current contract runs '.($running->end_date ? 'until '.$running->end_date->format('j M Y').': launch after that day, or end it first' : 'without an end date: end it first'),
                 'ok' => ! $running, 'contract_id' => $running?->id],
         ];
+    }
+
+    /**
+     * The customer's account. A demo customer has none yet and needs none to launch: the launch emails the first invoice
+     * with a pay link, and their full account opens once it is paid (owner, 2026-12-08: no account until payment).
+     */
+    private function accountItem(Contract $contract, ?int $organizationId): array
+    {
+        if ($organizationId && Organization::whereKey($organizationId)->exists()) return ['key' => 'organization_linked', 'label' => 'The customer has an account', 'ok' => true];
+        $lead = $contract->lead_id ? Lead::find($contract->lead_id) : null;
+        if ($lead && app(CustomerAccount::class)->demoOnly($lead)) {
+            return ['key' => 'organization_linked', 'ok' => true, 'pay_first' => true,
+                'label' => 'Demo customer: launching emails the first invoice to '.($contract->billing_email ?: 'the billing address').' with a pay link; their full account opens once it is paid and links here by itself'];
+        }
+
+        return ['key' => 'organization_linked', 'label' => 'The customer needs an account (linked by itself once they have one)', 'ok' => false];
+    }
+
+    /**
+     * After sign-up (from the link sent when the first invoice was paid): the new organization takes over the customer's
+     * contracts that have none yet, with their invoices and payments, and the credits start.
+     */
+    public function linkAfterSignUp(User $user): void
+    {
+        $org = $user->organization_id ? Organization::find($user->organization_id) : null;
+        if (! $org || $org->is_trial) return;
+        $email = strtolower((string) $user->email);
+        $leads = Lead::whereRaw('LOWER(contact_email) = ?', [$email])->pluck('id');
+        $contracts = Contract::whereIn('lead_id', $leads)->whereNull('organization_id')->whereIn('status', ['pending', 'active'])->get();
+        foreach ($contracts as $contract) {
+            DB::transaction(function () use ($contract, $org) {
+                $contract->update(['organization_id' => $org->id]);
+                Invoice::where('contract_id', $contract->id)->whereNull('organization_id')->update(['organization_id' => $org->id]);
+                Payment::whereIn('invoice_id', Invoice::where('contract_id', $contract->id)->select('id'))->whereNull('organization_id')->update(['organization_id' => $org->id]);
+                Balance::where('contract_id', $contract->id)->delete(); // opened again for the organization
+                Audit::record('contract.linked_after_sign_up', $contract, ['organization_id' => null], ['organization_id' => $org->id], ['system', null]);
+            });
+            if ($contract->lead_id) Lead::whereKey($contract->lead_id)->whereNull('organization_id')->update(['organization_id' => $org->id]);
+            if ($contract->fresh()->status === 'active') $this->allotments->allotIncluded($contract->fresh(), Carbon::parse($contract->start_date)->max(now()));
+        }
     }
 
     /** Other active contracts: a running one blocks the launch, one whose end date has passed is ended by it. */
@@ -161,7 +204,8 @@ class ContractService
         $contract->refresh();
         // The first invoice comes first: until it is paid only the starter credits are given
         $this->invoices->first($contract);
-        $this->allotments->allotIncluded($contract, Carbon::parse($contract->start_date)->max(now()));
+        // No account yet (a demo customer): the credits start when their full account is linked after payment
+        if ($contract->organization_id) $this->allotments->allotIncluded($contract, Carbon::parse($contract->start_date)->max(now()));
         if ($contract->lead_id && ($lead = Lead::find($contract->lead_id))) $this->leads->advance($lead, 'launched');
 
         return $contract->fresh();

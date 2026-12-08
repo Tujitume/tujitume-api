@@ -47,6 +47,7 @@ Route::prefix('admin')->group(function () { //->name('admin.')
 
         // Prospects / Reports
         Route::get('/prospects', [AdminController::class, 'prospects'])->name('prospects');
+        Route::get('/action-acknowledgements', [\App\Http\Controllers\Admin\ActionAcknowledgementAdminController::class, 'index'])->name('admin.action_acknowledgements');
         Route::get('/reports', [AdminController::class, 'reports'])->name('reports');
         Route::get('/otherReports/{report}', [AdminController::class, 'otherReports'])->name('other_reports');
         Route::get('/reportDownload/{report}', [AdminController::class, 'reportDownload'])->name('report_download');
@@ -78,6 +79,9 @@ Route::prefix('admin')->group(function () { //->name('admin.')
             Route::post('/demo-requests/invites', 'createInvite')->name('admin.demo_requests.invites.create');
             Route::post('/demo-requests/invites/{invite}/revoke', 'revokeInvite')->name('admin.demo_requests.invites.revoke');
             Route::get('/demo-requests/{demoRequest}', 'show')->whereNumber('demoRequest')->name('admin.demo_requests.show');
+            // Start a proposal or a pilot in Commercial for a demo's person
+            Route::post('/demo-requests/{demoRequest}/commercial/{kind}', 'startCommercial')->whereNumber('demoRequest')
+                ->whereIn('kind', ['proposal', 'pilot'])->name('admin.demo_requests.commercial');
             foreach (['approve', 'reject', 'proposal', 'resendAccess' => 'resend-access', 'extend', 'endTrial' => 'end-trial', 'fullAccess' => 'full-access', 'openAccount' => 'open-account', 'close', 'notes', 'quote'] as $method => $path) {
                 $method = is_int($method) ? $path : $method;
                 Route::post('/demo-requests/{demoRequest}/'.$path, $method)->whereNumber('demoRequest')->name('admin.demo_requests.'.$path);
