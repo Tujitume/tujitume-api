@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Misc;
 
 use App\Http\Controllers\Controller;
 use App\Service\AI\AmariAccountContext;
+use App\Service\AI\AmariConnections;
 use App\Service\AI\AmariUsage;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
@@ -13,8 +14,9 @@ use Illuminate\Support\Facades\Http;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
- * Amari's gateway. The browser sends the conversation here; this server holds the AI key, picks the model and
+ * Amari's gateway. The browser sends the conversation here; this server holds the AI keys, picks the model and
  * settings (client overrides are ignored), adds the signed-in user's account block, and streams the answer back.
+ * The answer comes from the first AI connection that can give it: DeepInfra, then OpenAI, then Groq (AmariConnections).
  */
 class AmariController extends Controller
 {
@@ -23,7 +25,7 @@ class AmariController extends Controller
     // Setup check for the site: says only whether a key is configured, never the key.
     public function status(): JsonResponse
     {
-        return response()->json(['ready' => (bool) config('services.amari.key')]);
+        return response()->json(['ready' => AmariConnections::ready()]);
     }
 
     public function chat(Request $request)
@@ -35,7 +37,7 @@ class AmariController extends Controller
         if (strlen(json_encode($messages)) > 200_000) {
             return $this->error('Conversation is too long.', 413);
         }
-        if (! config('services.amari.key')) {
+        if (! AmariConnections::ready()) {
             return $this->error('Amari is not connected to an AI model yet.', 503);
         }
 
@@ -71,8 +73,8 @@ class AmariController extends Controller
             array_splice($sent, $at, 0, [['role' => 'system', 'content' => $account]]);
         }
 
-        $model = $public ? config('services.amari.public_model') : config('services.amari.model');
-        if ($wait = $this->cooldown($model)) {
+        // Every connection is resting (rate limits, or no balance left): say when to ask again
+        if ($wait = AmariConnections::wait($public)) {
             return $this->rateLimited($wait);
         }
 
@@ -94,8 +96,8 @@ class AmariController extends Controller
         }
 
         $stream = $request->input('stream') !== false;
+        // Shaped for each connection by AmariConnections (its model, the name of the answer limit, its sampling)
         $body = [
-            'model' => $model,
             'messages' => $sent,
             'stream' => $stream,
             'temperature' => 1,
@@ -108,30 +110,23 @@ class AmariController extends Controller
         }
         $promptTokens = fn () => AmariUsage::estimateTokens(AmariUsage::messagesText($sent));
 
-        try {
-            $upstream = $this->upstream()->withOptions(['stream' => $stream])->timeout(90)->post(config('services.amari.url'), $body);
-        } catch (ConnectionException) {
-            $track('error', ['model' => $model]);
+        $result = AmariConnections::send($body, $public, 90, $stream);
+        if (! $result['response']) {
+            // Every connection rate limited: the caller waits; any other failure is an error
+            if ($result['wait']) {
+                return $this->rateLimited($result['wait']);
+            }
+            $first = AmariConnections::usable()[0] ?? null;
+            $track('error', ['model' => $first ? AmariConnections::label($first, $public) : null]);
 
             return $this->error('upstream unavailable', 502);
         }
-
-        if ($upstream->status() === 429) {
-            $seconds = $this->retrySeconds($upstream->header('Retry-After'));
-            Cache::put($this->cooldownKey($model), now()->addSeconds($seconds)->timestamp, $seconds);
-
-            return $this->rateLimited($seconds);
-        }
-        if (! $upstream->successful()) {
-            logger()->error('amari: upstream error', ['status' => $upstream->status(), 'model' => $model]); // never the prompt or key
-            $track('error', ['model' => $model]);
-
-            return $this->error('upstream unavailable', 502);
-        }
+        $upstream = $result['response'];
+        $model = AmariConnections::label($result['connection'], $public);
         if (! $stream) {
             $usage = $this->usageOf($upstream->json());
             $track('answered', [
-                'model' => $upstream->json('model') ?? $model,
+                'model' => $result['connection']['name'] === 'groq' ? ($upstream->json('model') ?? $model) : $model,
                 'input_tokens' => $usage['in'] ?? $promptTokens(),
                 'output_tokens' => $usage['out'] ?? AmariUsage::estimateTokens((string) $upstream->json('choices.0.message.content')),
                 'tokens_estimated' => $usage === null,
@@ -228,7 +223,7 @@ class AmariController extends Controller
 
         foreach ($this->guardSegments($question) as $segment) {
             try {
-                $response = $this->upstream()->timeout(20)->post(config('services.amari.url'), [
+                $response = $this->guardUpstream()->timeout(20)->post(config('services.amari.url'), [
                     'model' => $guardModel,
                     'messages' => [['role' => 'user', 'content' => $segment]],
                     'temperature' => 1, 'max_completion_tokens' => 1, 'top_p' => 1, 'stream' => false,
@@ -280,9 +275,10 @@ class AmariController extends Controller
         return $segments;
     }
 
-    private function upstream()
+    /** The prompt check runs on the original (Groq) connection: its prompt-guard model exists only there. */
+    private function guardUpstream()
     {
-        return Http::withToken(config('services.amari.key'))->acceptJson()->withHeaders(['X-Title' => 'Amari']);
+        return Http::withToken((string) config('services.amari.key'))->acceptJson()->withHeaders(['X-Title' => 'Amari']);
     }
 
     private function cooldownKey(string $model): string
@@ -299,12 +295,7 @@ class AmariController extends Controller
 
     private function retrySeconds(?string $value): int
     {
-        if ($value !== null && is_numeric($value) && $value > 0) {
-            return (int) ceil($value);
-        }
-        $date = $value ? strtotime($value) : false;
-
-        return $date && $date > time() ? $date - time() : 60;
+        return AmariConnections::retrySeconds($value);
     }
 
     private function rateLimited(int $seconds): JsonResponse

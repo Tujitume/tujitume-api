@@ -18,6 +18,7 @@ class TestModeController extends Controller
         return response()->json([
             'enabled' => $settings['enabled'],
             'max_applications' => $settings['enabled'] ? (int) config('test_mode.max_applications', 50) : null,
+            'max_simulation_applications' => $settings['enabled'] ? (int) config('test_mode.max_simulation_applications', 500) : null,
             // Whether an admin set a default mailbox for generated applicants (the address itself is not shown here)
             'has_default_mailbox' => $settings['enabled'] && filled($settings['email']),
         ])->header('Cache-Control', 'no-store');

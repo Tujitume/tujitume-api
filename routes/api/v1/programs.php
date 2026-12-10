@@ -401,6 +401,11 @@ Route::prefix('/programs')->middleware(['program', 'program.response'])->group(f
     // ─── TEST DATA GENERATION (Non-Production Only) ─────────────────────────────────
     Route::prefix('test-data')->group(function () {
         Route::post('/generate-applications', [TestApplicationGeneratorController::class, 'generateApplications']);
+        // Test Mode: simulate the AI review of many applications (real AI calls, real cost) to measure what it costs
+        Route::get('/ai-simulations', [\App\Http\Controllers\TestData\AiReviewSimulationController::class, 'index']);
+        Route::post('/ai-simulations', [\App\Http\Controllers\TestData\AiReviewSimulationController::class, 'start']);
+        Route::get('/ai-simulations/{program}', [\App\Http\Controllers\TestData\AiReviewSimulationController::class, 'show'])->whereNumber('program');
+        Route::post('/ai-simulations/{program}/applications', [\App\Http\Controllers\TestData\AiReviewSimulationController::class, 'addApplications'])->whereNumber('program');
     });
 
 });

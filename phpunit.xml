@@ -33,5 +33,12 @@
         <env name="SIGHTENGINE_ENABLED" value="false"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <!-- Paid AI keys and provider choices of a local .env never reach the tests: no test may spend money -->
+        <env name="DEEPINFRA_API_KEY" value="" force="true"/>
+        <env name="OPENAI_API_KEY" value="" force="true"/>
+        <env name="AMARI_DEEPINFRA_API_KEY" value="" force="true"/>
+        <env name="AMARI_OPENAI_API_KEY" value="" force="true"/>
+        <env name="AI_REVIEW_PROVIDER" value="" force="true"/>
+        <env name="AI_REVIEW_FALLBACKS" value="" force="true"/>
     </php>
 </phpunit>

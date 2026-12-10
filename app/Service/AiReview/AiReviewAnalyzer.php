@@ -268,6 +268,7 @@ class AiReviewAnalyzer
     {
         $skip = [];
         $kinds = [];
+        $refused = null;
         $est = (int) ceil(mb_strlen(json_encode($request->messages)) / 3.3) + $request->maxTokens;
         $organizationId = $this->gate->organizationFor($program)?->id;
 
@@ -275,8 +276,12 @@ class AiReviewAnalyzer
             $pick = $this->router->pick($program, $est, $skip);
             if (! $pick['client']) {
                 if ($skip) {
-                    // Only limits (rate / quota) are worth waiting for; outages and bad keys will not fix themselves
-                    $onlyLimits = $kinds && ! array_diff($kinds, [LlmException::RATE_LIMITED, LlmException::QUOTA_EXHAUSTED]);
+                    // Every provider tried refused this request itself: waiting will not change that
+                    if ($refused && ! array_diff($kinds, [LlmException::BAD_REQUEST])) {
+                        throw new \UnexpectedValueException('The provider refused the request: '.$refused->getMessage());
+                    }
+                    // Only limits (rate / quota / an empty prepaid balance) are worth waiting for; outages and bad keys will not fix themselves
+                    $onlyLimits = $kinds && ! array_diff($kinds, [LlmException::RATE_LIMITED, LlmException::QUOTA_EXHAUSTED, LlmException::PAYMENT_REQUIRED]);
                     $wait = $onlyLimits ? collect($skip)->map(fn ($p) => $this->governor->cooldownRemaining($p))->filter()->min() : null;
                     throw new AiUnavailableException($wait ?: null, $this->authFailures ? 'auth_error' : ($onlyLimits ? 'quota' : 'provider_unavailable'), (bool) $this->authFailures, $this->authFailures[0] ?? null);
                 }
@@ -312,13 +317,24 @@ class AiReviewAnalyzer
                     LlmException::AUTH_ERROR => $this->authFail($client->provider()),
                     LlmException::QUOTA_EXHAUSTED => $this->governor->cooldown($client->provider(), max($e->retryAfter ?? 0, 3600)),
                     LlmException::RATE_LIMITED => $this->governor->cooldown($client->provider(), max($e->retryAfter ?? 0, 60)),
-                    LlmException::BAD_REQUEST => throw new \UnexpectedValueException('The provider refused the request: '.$e->getMessage()),
+                    // The account is out of credit (DeepInfra 402): the backups answer until someone tops it up
+                    LlmException::PAYMENT_REQUIRED => $this->paymentRequired($client->provider(), $e),
+                    // This provider refused this request (a different API, or too long for it): a backup may still take it
+                    LlmException::BAD_REQUEST => $refused = $e,
                     default => $this->governor->cooldown($client->provider(), (int) config('ai_review.provider_cooldown_seconds')),
                 };
             }
         }
 
         throw new AiUnavailableException(null, 'provider_unavailable');
+    }
+
+    private function paymentRequired(string $provider, LlmException $e): void
+    {
+        if (! $this->governor->cooldownRemaining($provider)) {
+            logger()->warning('ai-review: the provider account has no balance; backups are used until it is topped up', ['provider' => $provider, 'status' => $e->status]);
+        }
+        $this->governor->cooldown($provider, max($e->retryAfter ?? 0, (int) config('ai_review.payment_cooldown_seconds', 900)));
     }
 
     private function authFail(string $provider): void

@@ -44,6 +44,27 @@ return [
 
     // Amari, the in-app assistant. The key stays on the server; the browser only ever calls /api/v1/amari/chat.
     'amari' => [
+        // Amari's AI connections, tried in this order until one answers (App\Service\AI\AmariConnections). One without a
+        // key is skipped. 'groq' is the original connection below (AMARI_AI_*), which also runs the prompt check.
+        'order' => array_values(array_filter(array_map('trim', explode(',', (string) env('AMARI_AI_ORDER', 'deepinfra,openai,groq'))))),
+        'connections' => [
+            // Same model as Groq for less (pay as you go). The account key is shared with application review unless Amari has its own.
+            'deepinfra' => [
+                'key' => env('AMARI_DEEPINFRA_API_KEY') ?: env('DEEPINFRA_API_KEY'),
+                'url' => env('AMARI_DEEPINFRA_URL', 'https://api.deepinfra.com/v1/openai/chat/completions'),
+                'model' => env('AMARI_DEEPINFRA_MODEL', 'openai/gpt-oss-120b'),
+                'max_tokens_param' => 'max_tokens',
+            ],
+            // GPT-6 takes max_completion_tokens and only its default sampling (no temperature / top_p)
+            'openai' => [
+                'key' => env('AMARI_OPENAI_API_KEY') ?: env('OPENAI_API_KEY'),
+                'url' => env('AMARI_OPENAI_URL', 'https://api.openai.com/v1/chat/completions'),
+                'model' => env('AMARI_OPENAI_MODEL', 'gpt-6-luna'),
+                'max_tokens_param' => 'max_completion_tokens',
+                'sampling' => false,
+            ],
+        ],
+        // 'groq': the original connection (last in the order), and the prompt check's (its guard model exists only on Groq)
         'key' => env('AMARI_AI_API_KEY'),
         'url' => env('AMARI_AI_URL', 'https://api.groq.com/openai/v1/chat/completions'),
         'model' => env('AMARI_AI_MODEL', 'openai/gpt-oss-120b'),

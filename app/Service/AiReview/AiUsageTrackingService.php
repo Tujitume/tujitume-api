@@ -34,6 +34,8 @@ class AiUsageTrackingService
                 'total_cost' => $priced['total_cost'], 'currency' => $priced['currency'], 'pricing_snapshot' => $priced['pricing_snapshot'],
                 'cost_basis' => 'estimated',
                 'duration_ms' => $providerResponse['duration_ms'] ?? null, 'error_message' => $providerResponse['error_message'] ?? null,
+                // The provider's own cost figure, where it sends one (DeepInfra: usage.estimated_cost), to compare with ours
+                'metadata' => is_array($raw) && isset($raw['estimated_cost']) && is_numeric($raw['estimated_cost']) ? ['provider_estimated_cost' => (float) $raw['estimated_cost']] : null,
             ]));
             // Commercial module seam: non-review router calls (e.g. provider probes) are metered as usage; reviews are metered per run
             if (app()->bound('commercial.ai_log_meter')) app('commercial.ai_log_meter')($log);

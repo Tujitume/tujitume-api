@@ -47,7 +47,9 @@ class PrivacyGate
     public function allowedProviders(Program $program): array
     {
         $org = $this->organizationFor($program);
-        $names = array_values(array_unique(array_filter([config('ai_review.default_provider'), ...config('ai_review.fallbacks', [])])));
+        // A Test Mode AI review simulation measures one provider's real cost: only the provider it started with, no backup
+        $pinned = \App\Service\TestMode\AiReviewSimulation::providerFor($program);
+        $names = $pinned ? [$pinned] : array_values(array_unique(array_filter([config('ai_review.default_provider'), ...config('ai_review.fallbacks', [])])));
 
         return array_values(array_filter($names, fn ($name) => $this->configured($name) && $this->satisfied($name, $org)));
     }

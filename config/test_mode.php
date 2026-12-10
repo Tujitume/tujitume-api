@@ -20,6 +20,12 @@ return [
     // Applications one "generate" request may create (each goes through the real apply path, files and AI review included)
     'max_applications' => (int) env('TEST_MODE_MAX_APPLICATIONS', 50),
 
+    // Simulate AI review: applications one run may have, and how many one request adds (each with 4-5 documents).
+    // The reviews never run inside that request: a queue worker takes them, or without one (QUEUE_CONNECTION=sync) a
+    // background `ai-reviews:work` process (BackgroundWork)
+    'max_simulation_applications' => (int) env('TEST_MODE_MAX_SIMULATION_APPLICATIONS', 500),
+    'simulation_chunk' => (int) env('TEST_MODE_SIMULATION_CHUNK', 10),
+
     // Pages of the generated PDFs per application size (pitch deck / business plan / answer files)
     'profiles' => [
         'small' => ['pages' => [1, 1], 'deck' => 0, 'plan' => 0, 'files_per_question' => 1, 'paragraphs' => 1],

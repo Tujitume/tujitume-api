@@ -33,8 +33,10 @@ class AiReviewDispatcher
         // A demo's applicants are made-up people: the AI never reviews them (DemoWorld)
         if (\App\Service\Demo\DemoWorld::isDemoRound($round)) return null;
         if (in_array($round->status, ['finalized'], true)) return null;
-        // Applications made by the test-data generator are never sent to the AI: nobody needs them scored and each one would cost tokens
-        if (! \App\Service\Misc\AutomatedAccounts::$reviewWithAi && \App\Service\Misc\AutomatedAccounts::forApplication($application)) return null;
+        // Applications made by the test-data generator are never sent to the AI: nobody needs them scored and each one would cost tokens.
+        // A Test Mode AI review simulation is the exception: measuring that cost is its purpose.
+        if (! \App\Service\Misc\AutomatedAccounts::$reviewWithAi && \App\Service\Misc\AutomatedAccounts::forApplication($application)
+            && ! \App\Service\TestMode\AiReviewSimulation::isSimulated($application)) return null;
 
         $hash = $this->inputs->quickHash($application, $round);
 

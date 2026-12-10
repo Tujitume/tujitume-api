@@ -14,15 +14,15 @@ function testModeAdmin($test)
 }
 
 it('tells the app whether Test Mode is on, without showing the mailbox', function () {
-    config(['test_mode.allowed' => true, 'test_mode.max_applications' => 20]);
+    config(['test_mode.allowed' => true, 'test_mode.max_applications' => 20, 'test_mode.max_simulation_applications' => 300]);
 
     $this->getJson('/api/v1/test-mode')->assertOk()
-        ->assertExactJson(['enabled' => false, 'max_applications' => null, 'has_default_mailbox' => false]);
+        ->assertExactJson(['enabled' => false, 'max_applications' => null, 'max_simulation_applications' => null, 'has_default_mailbox' => false]);
 
     TestMode::switchTo(true, 'test');
     TestMode::saveEmail('qa@flow.test');
     $response = $this->getJson('/api/v1/test-mode')->assertOk()
-        ->assertExactJson(['enabled' => true, 'max_applications' => 20, 'has_default_mailbox' => true]);
+        ->assertExactJson(['enabled' => true, 'max_applications' => 20, 'max_simulation_applications' => 300, 'has_default_mailbox' => true]);
     expect($response->headers->get('Cache-Control'))->toContain('no-store')
         ->and($response->getContent())->not->toContain('qa@flow.test');
 });

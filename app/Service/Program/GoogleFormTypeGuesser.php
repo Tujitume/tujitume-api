@@ -2,7 +2,6 @@
 
 namespace App\Service\Program;
 
-use Illuminate\Support\Facades\Http;
 use Throwable;
 
 /**
@@ -23,7 +22,7 @@ class GoogleFormTypeGuesser
      */
     public function guess(array $items): array
     {
-        if (! config('services.amari.key') || ! $items) {
+        if (! \App\Service\AI\AmariConnections::ready() || ! $items) {
             return [];
         }
 
@@ -51,19 +50,23 @@ class GoogleFormTypeGuesser
             . "Rules: use Email only when an email address is asked; Phone number for phone or WhatsApp numbers; Website link for a website, URL or video link; Number for a plain count or quantity; Currency / money for an amount of money; Percentage for a percent; Date for a calendar date; Location for a country, city or region; Yes / No only when the title is clearly a yes-or-no question. Names, titles, descriptions and anything uncertain stay Short answer (or Long answer for LONG).\n"
             . 'Answer with JSON only: {"types":{"<id>":"<type>", ...}} covering every id.';
 
-        $response = Http::withToken(config('services.amari.key'))->acceptJson()->timeout(25)
-            ->post(config('services.amari.url'), [
-                'model' => config('services.amari.model'),
-                'temperature' => 0,
-                'response_format' => ['type' => 'json_object'],
-                'messages' => [
-                    ['role' => 'system', 'content' => $system],
-                    ['role' => 'user', 'content' => implode("\n", $lines)],
-                ],
-            ]);
+        // Amari's connections in order (DeepInfra, OpenAI, Groq): the first that answers
+        $sent = \App\Service\AI\AmariConnections::send([
+            'temperature' => 0,
+            'response_format' => ['type' => 'json_object'],
+            'messages' => [
+                ['role' => 'system', 'content' => $system],
+                ['role' => 'user', 'content' => implode("\n", $lines)],
+            ],
+        ], false, 25);
+        $response = $sent['response'];
+        $model = $sent['connection'] ? \App\Service\AI\AmariConnections::label($sent['connection'], false) : config('services.amari.model');
+        if (! $response) {
+            return [];
+        }
         // Commercial module seam: metered as usage (non-billable import mapping); text length estimates tokens when none are returned
         if (app()->bound('commercial.ai_task_meter')) {
-            app('commercial.ai_task_meter')(['operation' => 'google_form_types', 'user_id' => auth()->id(), 'provider' => 'amari', 'model' => config('services.amari.model'),
+            app('commercial.ai_task_meter')(['operation' => 'google_form_types', 'user_id' => auth()->id(), 'provider' => 'amari', 'model' => $model,
                 'status' => $response->successful() ? 'success' : 'failed', 'tokens_in' => (int) data_get($response->json(), 'usage.prompt_tokens', 0),
                 'tokens_out' => (int) data_get($response->json(), 'usage.completion_tokens', 0), 'text_chars' => mb_strlen($system) + mb_strlen(implode("\n", $lines)),
                 'request_id' => data_get($response->json(), 'id')]);

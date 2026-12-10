@@ -51,3 +51,61 @@ it('uses json_schema when the provider supports it', function () {
     client(['supports_json_schema' => true])->complete(ask());
     Http::assertSent(fn ($req) => $req['response_format']['type'] === 'json_schema');
 });
+
+it('classifies an empty prepaid balance (HTTP 402) as payment required, which another provider can still answer', function () {
+    Http::fake(['*' => Http::response(['detail' => ['error' => 'You need positive balance to do inference']], 402)]);
+    try {
+        client(['model' => 'pay-1'])->complete(ask());
+        $this->fail('no exception');
+    } catch (LlmException $e) {
+        expect($e->kind)->toBe(LlmException::PAYMENT_REQUIRED)->and($e->retryable())->toBeTrue()->and($e->status)->toBe(402);
+    }
+});
+
+it('sends max_completion_tokens and no temperature to models that take only those (OpenAI GPT-6)', function () {
+    Http::fake(['*' => Http::response(['choices' => [['message' => ['content' => '{}']]]])]);
+    client(['model' => 'gpt-6-luna', 'max_tokens_param' => 'max_completion_tokens', 'temperature' => null])->complete(ask());
+    Http::assertSent(fn ($req) => $req['max_completion_tokens'] === 100 && ! array_key_exists('max_tokens', $req->data()) && ! array_key_exists('temperature', $req->data()));
+});
+
+it('sends the request again with the other token limit name when the provider says so, and remembers it', function () {
+    Http::fakeSequence('*')
+        ->push(['error' => ['message' => "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."]], 400)
+        ->push(['choices' => [['message' => ['content' => '{"a":1}']]]])
+        ->push(['choices' => [['message' => ['content' => '{"a":2}']]]]);
+    $c = client(['model' => 'heal-limit']);
+
+    expect($c->complete(ask())->json)->toBe(['a' => 1])->and($c->complete(ask())->json)->toBe(['a' => 2]);
+    $sent = Http::recorded()->map(fn ($pair) => $pair[0]->data())->values();
+    expect($sent)->toHaveCount(3)
+        ->and($sent[0])->toHaveKey('max_tokens')
+        ->and($sent[1])->toHaveKey('max_completion_tokens')->not->toHaveKey('max_tokens')
+        ->and($sent[2])->toHaveKey('max_completion_tokens')->not->toHaveKey('max_tokens');
+});
+
+it('falls back from a refused JSON schema to JSON mode, and drops a refused reasoning effort', function () {
+    Http::fakeSequence('*')
+        ->push(['error' => ['message' => 'response_format json_schema is not supported for this model']], 400)
+        ->push(['error' => ['message' => 'reasoning_effort: extra fields not permitted']], 400)
+        ->push(['choices' => [['message' => ['content' => '{"ok":true}']]]]);
+
+    $r = client(['model' => 'heal-format', 'supports_json_schema' => true, 'extra' => ['reasoning_effort' => 'low']])->complete(ask());
+
+    expect($r->json)->toBe(['ok' => true]);
+    $sent = Http::recorded()->map(fn ($pair) => $pair[0]->data())->values();
+    expect($sent[0]['response_format']['type'])->toBe('json_schema')->and($sent[0]['reasoning_effort'])->toBe('low')
+        ->and($sent[1]['response_format']['type'])->toBe('json_object')
+        ->and(collect($sent[1]['messages'])->last()['content'])->toContain('single JSON object')
+        ->and($sent[2])->not->toHaveKey('reasoning_effort');
+});
+
+it('does not resend a too-large token limit under the other name: that is a different error', function () {
+    Http::fake(['*' => Http::response(['error' => ['message' => 'max_tokens must be at most 2048']], 400)]);
+    try {
+        client(['model' => 'too-big'])->complete(ask());
+        $this->fail('no exception');
+    } catch (LlmException $e) {
+        expect($e->kind)->toBe(LlmException::BAD_REQUEST);
+    }
+    Http::assertSentCount(1);
+});

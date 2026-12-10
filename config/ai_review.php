@@ -4,35 +4,57 @@
 |--------------------------------------------------------------------------
 | AI-assisted / AI-only application review
 |--------------------------------------------------------------------------
-| Every provider is an OpenAI-compatible chat endpoint. 'amari' and 'groq' are both ready (same Groq service); the one used is set by $provider below.
-| Values below were checked against public pages on 2026-11-11, but free-tier limits, model IDs and data terms change
-| often and the sources disagree. Treat every limit as a conservative default that THIS system enforces; confirm the
+| Every provider is an OpenAI-compatible chat endpoint. The main one is set by $provider below, the backups by $fallbacks.
+| Values below were checked against public pages (Groq and others on 2026-11-11, DeepInfra and OpenAI on 2026-12-09), but limits,
+| model IDs and data terms change often. Treat every limit as a conservative default that THIS system enforces; confirm the
 | numbers in each provider's console before relying on them. Anything not confirmed is trains_on_data = 'unknown'.
 */
 
 /*
-| WHICH PROVIDER: change this one word to switch ('amari' or 'groq'). Both are fully set up below and use the same Groq service, so no .env change
-| is needed. (A server may still override it with AI_REVIEW_PROVIDER in its .env; leave that line out and this word decides.)
+| WHICH PROVIDER: change this one word to switch ('deepinfra', 'openai', 'groq' or 'amari'). All are set up below; each needs its key in .env.
+| (A server may still override it with AI_REVIEW_PROVIDER in its .env; leave that line out and this word decides.)
+| 'amari' and 'groq' are the same Groq service; 'deepinfra' runs the same model (openai/gpt-oss-120b) for less.
 */
 //$provider = 'amari';
-$provider = 'groq'; // <-- change this to switch providers
+//$provider = 'groq';
+$provider = 'deepinfra'; // <-- change this to switch providers
 
-$list = fn (string $key, string $default = '') => array_values(array_filter(array_map('trim', explode(',', (string) env($key, $default)))));
+/*
+| BACKUPS, tried in this order when the main provider cannot answer (no balance, rate limit, outage, rejected key).
+| A backup without a key is skipped. AI_REVIEW_FALLBACKS in .env overrides this list; AI_REVIEW_FALLBACKS=none means no backup.
+*/
+$fallbacks = 'openai,groq';
+
+$split = fn (string $names) => array_values(array_filter(array_map('trim', explode(',', $names))));
+$list = fn (string $key, string $default = '') => $split((string) env($key, $default));
 $amariChatUrl = rtrim((string) env('AMARI_AI_URL', 'https://api.groq.com/openai/v1/chat/completions'), '/');
 $amariBaseUrl = preg_replace('~/chat/completions$~', '', $amariChatUrl) ?: $amariChatUrl;
+$fallbackSetting = strtolower(trim((string) env('AI_REVIEW_FALLBACKS', '')));
 
 return [
+    // USD per million tokens. A model the provider reports under another name (OpenAI adds a date) uses '__default'.
     'pricing' => [
+        // https://deepinfra.com/openai/gpt-oss-120b (checked 2026-12-09)
+        'deepinfra' => [
+            'openai/gpt-oss-120b' => ['input_per_million' => '0.037', 'cached_per_million' => '0.019', 'output_per_million' => '0.17', 'currency' => 'USD', 'effective_from' => '2026-12-01', 'expires_at' => null, 'active' => true],
+            '__default' => ['input_per_million' => '0.037', 'cached_per_million' => '0.019', 'output_per_million' => '0.17', 'currency' => 'USD', 'effective_from' => '2026-12-01', 'expires_at' => null, 'active' => true],
+        ],
+        // https://developers.openai.com/api/docs/pricing (checked 2026-12-09). Answers name a dated version (gpt-6-luna-2026-...), so __default prices them.
+        'openai' => [
+            'gpt-6-luna' => ['input_per_million' => '0.10', 'cached_per_million' => '0.01', 'output_per_million' => '0.50', 'currency' => 'USD', 'effective_from' => '2026-12-01', 'expires_at' => null, 'active' => true],
+            '__default' => ['input_per_million' => '0.10', 'cached_per_million' => '0.01', 'output_per_million' => '0.50', 'currency' => 'USD', 'effective_from' => '2026-12-01', 'expires_at' => null, 'active' => true],
+        ],
+        // Groq's paid price from 2026-12-01 (cached price not published: charged as normal input)
         'groq' => [
-            'openai/gpt-oss-120b' => ['input_per_million' => '0.15', 'cached_per_million' => '0.075', 'output_per_million' => '0.60', 'currency' => 'USD', 'effective_from' => '2026-11-26', 'expires_at' => null, 'active' => true],
+            'openai/gpt-oss-120b' => ['input_per_million' => '0.33', 'cached_per_million' => '0.33', 'output_per_million' => '0.71', 'currency' => 'USD', 'effective_from' => '2026-12-01', 'expires_at' => null, 'active' => true],
         ],
         'amari' => [
-            'openai/gpt-oss-120b' => ['input_per_million' => '0.15', 'cached_per_million' => '0.075', 'output_per_million' => '0.60', 'currency' => 'USD', 'effective_from' => '2026-11-26', 'expires_at' => null, 'active' => true],
+            'openai/gpt-oss-120b' => ['input_per_million' => '0.33', 'cached_per_million' => '0.33', 'output_per_million' => '0.71', 'currency' => 'USD', 'effective_from' => '2026-12-01', 'expires_at' => null, 'active' => true],
         ],
     ],
     'enabled' => true,
     'default_provider' => env('AI_REVIEW_PROVIDER') ?: $provider,
-    'fallbacks' => $list('AI_REVIEW_FALLBACKS', ''),
+    'fallbacks' => $fallbackSetting === 'none' ? [] : ($list('AI_REVIEW_FALLBACKS', '') ?: $split($fallbacks)),
     'prompt_version' => env('AI_REVIEW_PROMPT_VERSION', 'v7'),
     'queue' => env('AI_REVIEW_QUEUE', 'ai-review'),
     // Cache store holding the live rate counters (null = the app default; use 'redis' in production).
@@ -73,12 +95,57 @@ return [
     'retries' => (int) env('AI_REVIEW_RETRIES', 3),
     'backoff_seconds' => [30, 120, 600],
     'provider_cooldown_seconds' => (int) env('AI_REVIEW_COOLDOWN', 300),
+    // A provider whose prepaid balance is empty (HTTP 402) is retried after this long; the backups answer meanwhile.
+    'payment_cooldown_seconds' => (int) env('AI_REVIEW_PAYMENT_COOLDOWN', 900),
 
     // Reports-ready notifications are batched: at most one per reviewer per this many minutes.
     'notify_batch_minutes' => 15,
     'rerun_throttle_per_minute' => 6,
 
     'providers' => [
+        // MAIN. https://deepinfra.com/openai/gpt-oss-120b (checked 2026-12-09): the same open model as on Groq, pay as you go
+        // (top up at https://deepinfra.com/dash/billing; an empty balance answers HTTP 402 and the backups take over).
+        // Data (https://docs.deepinfra.com/account/data-privacy): inputs are not stored to disk, outputs are not stored, and
+        // "We do not use data you submit to our APIs for training models". So applicant data may go there without each
+        // organisation's acknowledgement; set DEEPINFRA_ALLOW_APPLICANT_DATA=false to ask every organisation first.
+        // The provider allows 200 requests at once per model; the limits below are only this system's safety net.
+        'deepinfra' => [
+            'driver' => 'openai_compatible',
+            'base_url' => env('DEEPINFRA_BASE_URL', 'https://api.deepinfra.com/v1/openai'),
+            'api_key' => env('DEEPINFRA_API_KEY'),
+            'model' => env('DEEPINFRA_MODEL', 'openai/gpt-oss-120b'),
+            'vision_model' => env('DEEPINFRA_VISION_MODEL'),
+            'extra' => array_filter(['reasoning_effort' => env('DEEPINFRA_REASONING_EFFORT', 'low')]),
+            'supports_json_schema' => env('DEEPINFRA_JSON_SCHEMA', true),
+            'supports_json_mode' => env('DEEPINFRA_JSON_MODE', true),
+            'context_tokens' => (int) env('DEEPINFRA_CONTEXT_TOKENS', 128000),
+            'max_output_tokens' => (int) env('DEEPINFRA_MAX_OUTPUT', 4096),
+            'limits' => ['rpm' => (int) env('DEEPINFRA_RPM', 60), 'tpm' => (int) env('DEEPINFRA_TPM', 1000000), 'rpd' => (int) env('DEEPINFRA_RPD', 20000), 'reset_tz' => 'UTC'],
+            'trains_on_data' => env('DEEPINFRA_TRAINS_ON_DATA', false),
+            'allow_applicant_data' => env('DEEPINFRA_ALLOW_APPLICANT_DATA', true),
+            'notes' => 'Pay as you go. Data is not stored or used for training (DeepInfra data-privacy page, 2026-12-09).',
+        ],
+        // BACKUP 1. gpt-6-luna, priced at https://developers.openai.com/api/docs/pricing (checked 2026-12-09). API data is not used for
+        // training by default (OpenAI keeps it up to 30 days for abuse checks). GPT-6 models take max_completion_tokens
+        // instead of max_tokens and only their default temperature, so neither is sent the old way.
+        'openai' => [
+            'driver' => 'openai_compatible',
+            'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
+            'api_key' => env('OPENAI_API_KEY'),
+            'model' => env('OPENAI_MODEL', 'gpt-6-luna'),
+            'vision_model' => env('OPENAI_VISION_MODEL'),
+            'extra' => array_filter(['reasoning_effort' => env('OPENAI_REASONING_EFFORT', 'low')]),
+            'max_tokens_param' => 'max_completion_tokens',
+            'temperature' => null,
+            'supports_json_schema' => env('OPENAI_JSON_SCHEMA', true),
+            'supports_json_mode' => true,
+            'context_tokens' => (int) env('OPENAI_CONTEXT_TOKENS', 128000),
+            'max_output_tokens' => (int) env('OPENAI_MAX_OUTPUT', 4096),
+            'limits' => ['rpm' => (int) env('OPENAI_RPM', 60), 'tpm' => (int) env('OPENAI_TPM', 400000), 'rpd' => (int) env('OPENAI_RPD', 10000), 'reset_tz' => 'UTC'],
+            'trains_on_data' => env('OPENAI_TRAINS_ON_DATA', false),
+            'allow_applicant_data' => env('OPENAI_ALLOW_APPLICANT_DATA', true),
+            'notes' => 'Paid API. Set OPENAI_API_KEY to switch this backup on.',
+        ],
         // Use the same OpenAI-compatible connection as Amari chat. Review prompts,
         // extraction, verification, scoring and queue behaviour remain unchanged.
         'amari' => [
@@ -99,6 +166,7 @@ return [
             'allow_applicant_data' => env('AMARI_AI_ALLOW_APPLICANT_DATA', false),
             'notes' => 'Uses Amari chat URL, key and model.',
         ],
+        // BACKUP 2 (and the main provider until 2026-12-09).
         // https://console.groq.com/docs/rate-limits  (checked 2026-11-11; third-party numbers disagree: 30 rpm is common,
         // rpd 1,000-14,400, tpm 6,000-12,000 depending on model). Defaults below are deliberately conservative.
         'groq' => [
