@@ -96,9 +96,10 @@ TXT;
             return "<applicant_data id=\"{$head}\">\n{$b['text']}\n</applicant_data>";
         })->implode("\n");
 
+        // The exact shape, written out: a provider that does not enforce the schema follows it from here
         $task = $withScores
-            ? 'Return {"summary","scores","missing_items"}. Give one score per scoring criterion with a short, plain-language rationale written for the Business Coach (one or two sentences). The summary is two or three sentences. Do not write findings.'
-            : 'Return {"summary","missing_items"}. The summary is two or three sentences. Do not give scores or findings.';
+            ? 'Return one JSON object exactly like {"summary": "...", "scores": [{"criterion": "<exact criterion name>", "score": <number>, "max": <number>, "rationale": "..."}], "missing_items": ["..."]}. "scores" is a list with one entry per scoring criterion, each with a short, plain-language rationale written for the Business Coach (one or two sentences). The summary is two or three sentences. Do not write findings.'
+            : 'Return one JSON object exactly like {"summary": "...", "missing_items": ["..."]}. The summary is two or three sentences. Do not give scores or findings.';
 
         return [
             ['role' => 'system', 'content' => $this->system()],

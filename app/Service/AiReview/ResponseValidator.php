@@ -61,7 +61,7 @@ class ResponseValidator
             } else {
                 $seen = [];
                 $unknown = [];
-                foreach ($json['scores'] as $i => $s) {
+                foreach ($this->scoreList($json['scores']) as $i => $s) {
                     $given = is_array($s) && is_string($s['criterion'] ?? null) ? trim($s['criterion']) : null;
                     $criterion = $given === null ? null : ($rubric->isEmpty() ? ['name' => $given, 'max' => null] : $this->matchCriterion($given, $rubric));
                     if ($given !== null && ! $criterion) {
@@ -94,7 +94,7 @@ class ResponseValidator
                 }
             }
         } elseif (isset($json['scores']) && is_array($json['scores'])) {
-            foreach ($json['scores'] as $s) {
+            foreach ($this->scoreList($json['scores']) as $s) {
                 if (is_array($s) && is_string($s['criterion'] ?? null) && is_numeric($s['score'] ?? null)) {
                     $scores[] = ['criterion' => trim($s['criterion']), 'score' => (float) $s['score'], 'max' => isset($s['max']) && is_numeric($s['max']) ? (float) $s['max'] : null, 'rationale' => trim((string) ($s['rationale'] ?? ''))];
                 }
@@ -107,12 +107,40 @@ class ResponseValidator
     }
 
     /**
+     * The scores as entries of {criterion, score, max, rationale}, also when a reply keyed them by criterion
+     * ({"business_viability": {"score": 7, ...}} or {"business_viability": 7}) or put the rationale under another name.
+     */
+    private function scoreList(array $scores): array
+    {
+        $out = [];
+        foreach ($scores as $key => $s) {
+            if (is_string($key) && ! is_array($s)) {
+                $s = ['criterion' => $key, 'score' => $s];
+            } elseif (is_string($key) && ! isset($s['criterion'])) {
+                $s['criterion'] = $key;
+            }
+            if (is_array($s) && trim((string) (is_string($s['rationale'] ?? null) ? $s['rationale'] : '')) === '') {
+                foreach (['reason', 'reasoning', 'justification', 'explanation', 'comment', 'comments', 'notes'] as $other) {
+                    if (is_string($s[$other] ?? null) && trim($s[$other]) !== '') {
+                        $s['rationale'] = $s[$other];
+                        break;
+                    }
+                }
+            }
+            $out[$key] = $s;
+        }
+
+        return $out;
+    }
+
+    /**
      * The rubric criterion a reply names: the exact name (any case), or the name echoed with its description
      * ("Market demand: Is there a buyer?", "Market demand - …"), never a loose guess.
      */
     private function matchCriterion(string $given, $rubric): ?array
     {
-        $norm = fn ($v) => mb_strtolower(trim(trim($v), '"\''));
+        // "business_viability" is "Business viability" written as a key
+        $norm = fn ($v) => mb_strtolower(trim((string) preg_replace('/[_\s]+/', ' ', trim(trim($v), '"\''))));
         $g = $norm($given);
         foreach ($rubric as $c) {
             if ($norm($c['name']) === $g) return $c;
