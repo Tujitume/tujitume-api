@@ -26,7 +26,7 @@ class ServiceRequestsToAnswer extends Scenario
             ->leftJoin('users as u', 'u.id', '=', 'p.provider_id')
             ->where('p.recipient_id', $this->ownerId)->where('p.status', 'pending')
             ->orderByDesc('p.created_at')
-            ->select('p.id', 'p.target_name', 's.name as service', 'u.first_name', 'u.last_name');
+            ->select('p.id', 'p.target_name', 's.name as service', 'u.first_name', 'u.last_name', 'p.created_at');
 
         return [
             $this->group('services', $waiting, fn ($r) => $this->item(
@@ -34,7 +34,7 @@ class ServiceRequestsToAnswer extends Scenario
                 'A service provider wants to work with you',
                 trim(($r->first_name ?? '').' '.($r->last_name ?? '')).' · '.$r->service.($r->target_name ? ' · '.$r->target_name : ''),
                 $this->home().'.serviceRequests?request=@'.$r->id,
-                $r->id,
+                $r->id, null, null, $r->created_at, trim(($r->first_name ?? '').' '.($r->last_name ?? '')),
             )),
         ];
     }

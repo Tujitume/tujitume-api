@@ -24,14 +24,15 @@ class CapitalPmAudits extends Scenario
             ->where('m.auditor_id', $this->user->id)->whereIn('m.audit_status', ['pending', 'accepted'])
             ->where(fn ($w) => $w->whereNull('m.fund_released')->orWhere('m.fund_released', false))
             ->orderByDesc('m.audit_requested_at')
-            ->select('m.id', 'm.title', 'm.audit_status', 'p.startup_name');
+            ->select('m.id', 'm.title', 'm.audit_status', 'p.startup_name', 'm.audit_requested_at', 'm.updated_at');
+        $this->withPerson($q, 'rq', 'm.audit_requested_by');
 
         return [$this->group('review', $q, fn ($r) => $this->item(
             'audit.capital',
             $r->audit_status === 'pending' ? 'Capital audit to accept or decline' : 'Capital audit report to send',
             trim($r->title.' · '.$r->startup_name, ' ·'),
             'dashboard.serviceProvider.pmAudits.finalApproval?source=capital',
-            $r->id,
+            $r->id, null, null, $r->audit_requested_at ?? $r->updated_at, $this->personName($r, 'rq', true),
         ))];
     }
 }

@@ -33,8 +33,8 @@ class AiNeedsAttention extends Scenario
         if (! \App\Service\Misc\AutomatedAccounts::$reviewWithAi) {
             $query->whereNotIn('pa.user_id', DB::table('users')->where('email', 'like', \App\Service\Misc\AutomatedAccounts::EMAIL_LIKE)->select('id'));
         }
-        $rows = $query->groupBy('pr.id', 'pr.program_id', 'pr.round_name', 'p.program_title')->select('pr.id', 'pr.program_id', 'pr.round_name', 'p.program_title', DB::raw('count(*) as n'))->get();
+        $rows = $query->groupBy('pr.id', 'pr.program_id', 'pr.round_name', 'p.program_title')->select('pr.id', 'pr.program_id', 'pr.round_name', 'p.program_title', DB::raw('count(*) as n'), DB::raw('min(r.updated_at) as since_at'))->get();
 
-        return [['group' => 'manage', 'count' => (int) $rows->sum('n'), 'items' => $rows->take(self::MAX_ITEMS)->map(fn ($r) => $this->item('owner.ai_attention', 'AI reviews need attention', $r->program_title.' · '.$r->round_name, 'dashboard.programOrg.applicationsMultiRound::id='.$r->program_id.'::roundId='.$r->id.'?tab=ai-review&ai-view=attention', $r->id, null, (int) $r->n))->all()]];
+        return [['group' => 'manage', 'count' => (int) $rows->sum('n'), 'items' => $rows->take(self::MAX_ITEMS)->map(fn ($r) => $this->about('program', $r->program_id, $this->item('owner.ai_attention', 'AI reviews need attention', $r->program_title.' · '.$r->round_name, 'dashboard.programOrg.applicationsMultiRound::id='.$r->program_id.'::roundId='.$r->id.'?tab=ai-review&ai-view=attention', $r->id, null, (int) $r->n, $r->since_at)))->all()]];
     }
 }

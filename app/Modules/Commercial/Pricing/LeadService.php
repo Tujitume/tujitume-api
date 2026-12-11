@@ -62,7 +62,7 @@ class LeadService
             Audit::record('lead.started_from_demo', $lead, null, ['demo_request_id' => $demo->id, 'kind' => $kind], ['admin', $adminId]);
         }
 
-        return ['lead_id' => $lead->id, 'url' => url('/admin/commercial').'#/leads/'.$lead->id, 'created' => $created];
+        return ['lead_id' => $lead->id, 'url' => \App\Support\AdminUrl::to('/admin/commercial').'#/leads/'.$lead->id, 'created' => $created];
     }
 
     /** Proposals and pilots for the person behind a demo (its email or its account). */
@@ -75,7 +75,7 @@ class LeadService
         $steps = NextStep::ofMany($leads);
 
         return $leads->map(fn (Lead $l) => [
-            'url' => url('/admin/commercial').'#/leads/'.$l->id, 'reference' => $l->reference,
+            'url' => \App\Support\AdminUrl::to('/admin/commercial').'#/leads/'.$l->id, 'reference' => $l->reference,
             'source' => self::SOURCES[$l->source] ?? $l->source, 'step' => $steps[$l->id]['label'] ?? $l->status,
         ])->all();
     }

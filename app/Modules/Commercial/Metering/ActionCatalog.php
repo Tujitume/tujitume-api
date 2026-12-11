@@ -8,6 +8,7 @@ final class ActionCatalog
     public const MAP = [
         'review' => 'application_review',            // M1–M4 (one event per review run; chunk/repair/failed calls are cost components)
         'document_extraction' => 'document_analysis', // M5
+        'document_check' => 'document_analysis',     // AI check of one required document (is it what it says?)
         'ocr' => 'ocr_page',                          // M6
         'provider_probe' => 'provider_probe',         // M7 (system)
         'amari_chat' => 'knowledge_task',             // M8/M9 (system, Q-AMARI)

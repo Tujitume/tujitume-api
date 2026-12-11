@@ -71,6 +71,9 @@ class SearchController extends Controller
                 default                    => Listing::where('active', 1)->get(),
             };
 
+            // The search box only needs which businesses matched (the results page loads their cards)
+            $listings = collect($listings)->each(fn ($listing) => $listing->makeHidden(Listing::LIST_HIDDEN));
+
             return response()->json(['results' => $listings, 'loc' => $hasLoc, 'success' => 'Success'],200);
 
         } catch (Exception $e) {
@@ -95,8 +98,10 @@ class SearchController extends Controller
                 $hasLoc          => $locationService->getNearestServices($lat, $lng, 100),
                 !empty($name)    => Services::where('active', 1)->where('name', 'like', "%{$name}%")->get(),
                 !empty($category) => Services::where('active', 1)->where('category', $category)->get(),
-                default          => Services::get(),
+                default          => Services::where('active', 1)->get(),
             };
+
+            $listings = collect($listings)->each(fn ($service) => $service->makeHidden(Services::LIST_HIDDEN));
 
             return response()->json([
                 'results' => $listings,

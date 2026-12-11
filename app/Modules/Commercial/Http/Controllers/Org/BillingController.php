@@ -108,6 +108,7 @@ class BillingController extends Controller
             'open_continuation_request_id' => $contract ? ContinuationRequest::where('contract_id', $contract->id)->where('status', 'open')->value('id') : null,
             'can_manage' => OrgAccess::isAccountAdmin($request->user()),
             'request' => app(CustomerRequests::class)->banner($request->user(), $orgId),
+            'plan' => $contract ? \App\Modules\Commercial\Billing\PlanStatus::of($contract) : null,
         ]);
     }
 
@@ -125,6 +126,7 @@ class BillingController extends Controller
         return [
             'has_contract' => (bool) $contract, 'can_manage' => OrgAccess::isAccountAdmin($request->user()),
             'contract' => $contract ? BillingResource::contract($contract, $rate) : null,
+            'plan' => $contract ? \App\Modules\Commercial\Billing\PlanStatus::of($contract) : null,
             'metering_only' => OrgAccess::enforcement($orgId) !== 'enforce',
             'alerts' => $alerts, 'ai_paused' => app(CreditGate::class)->pauseState($orgId),
             'fx' => MoneyView::fx($rate, $rateRow?->effective_at),

@@ -39,6 +39,9 @@ Route::get('organization-invitations/{token}', [UserController::class, 'organiza
 // Needs the reset_token that verifyEmailOtp hands out once the emailed code is right
 Route::post('resetPassword', [UserController::class, 'resetPassword'])->middleware('throttle:10,1');
 Route::get('logout', [AuthController::class, 'logout']);
+// One sign-in for tujitume.com and business.tujitume.com: a signed-in site issues a one-time code, the other redeems it
+Route::post('auth/handoff', [AuthController::class, 'handoff'])->middleware(['auth:sanctum', 'throttle:30,1']);
+Route::post('auth/handoff/redeem', [AuthController::class, 'redeemHandoff'])->middleware('throttle:30,1');
 
 // Email Verification
 // Throttled: a 4-digit code must not be guessable by asking for new codes over and over

@@ -32,14 +32,15 @@ class ProgramPmAudits extends Scenario
             ->where(fn ($w) => $w->whereNull('v.audit_status')->orWhereIn('v.audit_status', ['pending', 'accepted']))
             ->whereIn('v.verification_type', array_keys(self::STAGE_ROUTE))
             ->orderByDesc('v.id')
-            ->select('v.id', 'v.verification_type', 'v.audit_status');
+            ->select('v.id', 'v.verification_type', 'v.audit_status', 'v.decided_at', 'v.created_at');
+        $this->withPerson($q, 'rq', 'v.decided_by');
 
         return [$this->group('review', $q, fn ($r) => $this->item(
             'audit.program',
             ($r->audit_status ?: 'pending') === 'pending' ? 'Program audit to accept or decline' : 'Program audit report to send',
             null,
             self::STAGE_ROUTE[$r->verification_type].'?source=program',
-            $r->id,
+            $r->id, null, null, $r->decided_at ?? $r->created_at, $this->personName($r, 'rq', true),
         ))];
     }
 }

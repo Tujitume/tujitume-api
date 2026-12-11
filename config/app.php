@@ -32,6 +32,9 @@ return [
     'workspace_link_statuses' => array_values(array_filter(array_map('trim', explode(',', (string) env('WORKSPACE_LINK_STATUSES', 'active,pending_verification'))))),
     'api_url' => env('API_URL', 'http://127.0.0.1:8000/api/'),
     'api_base_url' => env('API_BASE_URL', 'http://127.0.0.1:8000/'),
+    // Where the staff admin panel (/admin) is served: the API's own host, never the website (tujitume.com/admin is the
+    // app's 404). Empty: API_BASE_URL, else the host of the current request (see App\Support\AdminUrl).
+    'admin_url' => env('ADMIN_URL') ?: env('API_BASE_URL'),
 
     //staging
 //    'app_url' => env('APP_URL', 'http://localhost:81/'),

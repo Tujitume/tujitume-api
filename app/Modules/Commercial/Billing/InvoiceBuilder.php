@@ -118,6 +118,10 @@ class InvoiceBuilder
             'total_kes' => MoneyView::of((int) $invoice->total_minor, $rate)['kes_display'] ?? '—', 'due_date' => $invoice->due_date?->toDateString()];
         $requestOnly = $invoice->organization_id && \App\Modules\Commercial\Intake\RequestOnly::forOrganization((int) $invoice->organization_id);
         if ($invoice->organization_id && ! $requestOnly) {
+            // The first invoice of a 7-day trial tells them the trial started and that payment is due when it ends
+            if ($invoice->kind === 'first' && Contract::find($invoice->contract_id)?->startsWithTrial()) {
+                $data += ['trial' => true, 'days' => (int) config('commercial.starter.days', 7), 'due_date_label' => $invoice->due_date?->format('j F Y')];
+            }
             app(CommercialNotifier::class)->customer('commercial.invoice_issued', OrgAccess::accountAdmins((int) $invoice->organization_id), $data);
         } else {
             // No dashboard yet (a demo customer, or an account opened by a request): pay from the emailed link; the

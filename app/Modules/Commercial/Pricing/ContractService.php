@@ -181,7 +181,41 @@ class ContractService
     }
 
     /** @param bool $endCurrent ends the contract the customer has now, instead of waiting for its end date */
-    public function launch(Contract $contract, int $adminId, bool $endCurrent = false): Contract
+    /**
+     * The customer chose the 7-day trial and already works in their own Tujitume account: the trial starts at once, with
+     * no staff step (owner, 2026-12-11: "you can start your payment after 7 days"). Gaps in the launch checklist get the
+     * safe defaults (credits stop when used up, included credits do not roll over); staff and the customer's
+     * administrator can change both later. Anything else still blocking (another running contract, no account, a
+     * request-only account) leaves the contract for staff to launch. Never breaks the acceptance.
+     */
+    public function startTrial(Contract $contract): bool
+    {
+        if ($contract->status !== 'pending' || ! $contract->startsWithTrial()) return false;
+        try {
+            $contract = $this->autoLink($contract);
+            $org = $contract->organization_id ? Organization::find($contract->organization_id) : null;
+            if (! $org || $org->is_trial || \App\Modules\Commercial\Intake\RequestOnly::forOrganization((int) $org->id)) return false;
+            $terms = $contract->credit_terms ?? [];
+            $fill = [];
+            if (! in_array($contract->control_mode, self::AVAILABLE_CONTROLS, true)) $fill['control_mode'] = 'hard_stop';
+            if (! array_key_exists('rollover', $terms) || empty($terms['validity_days'])) {
+                $fill['credit_terms'] = $terms + ['rollover' => false, 'validity_days' => $terms['validity_days'] ?? (PricingPolicy::forContract($contract)->defaultCreditValidityDays() ?: 365)];
+            }
+            $blocking = array_filter($this->checklist($contract->fill($fill)), fn ($i) => ! $i['ok'] && ! in_array($i['key'], ['control_selected', 'credit_terms'], true));
+            $contract->refresh();
+            if ($blocking) return false;
+            if ($fill) $contract->update($fill);
+            $this->launch($contract, null);
+
+            return true;
+        } catch (\Throwable $e) {
+            ErrorLogService::report($e, ['area' => 'commercial.start_trial', 'contract_id' => $contract->id]);
+
+            return false;
+        }
+    }
+
+    public function launch(Contract $contract, ?int $adminId, bool $endCurrent = false): Contract
     {
         if ($contract->status !== 'pending') throw new \DomainException('contract_not_pending');
         $contract = $this->autoLink($contract);

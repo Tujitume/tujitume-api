@@ -8,6 +8,7 @@ use App\Models\Organizations\OrganizationAuditLog;
 use App\Service\Misc\ErrorLogService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -16,8 +17,9 @@ use Illuminate\Support\Str;
  *
  * Registered once in AppServiceProvider for every Eloquent model; only the models in AUDITED (programs, rounds,
  * applications, milestones, payments, monitoring, capital offers, the organization, its workspaces, team roles and
- * settings) are written. Nothing is logged for people outside an organization (applicants, entrepreneurs), for
- * console / queue work with nobody signed in, or for raw query builder writes (those bypass Eloquent).
+ * settings) are written. An applicant's own steps on an application (applying, documents, answers) are logged for the
+ * organization running the program, with the role "applicant". Nothing else is logged for people outside an
+ * organization, for console / queue work with nobody signed in, or for raw query builder writes (they bypass Eloquent).
  * Secrets (password, token, hash, key, otp) are never stored, only "[hidden]". Recording never fails the request.
  */
 class OrganizationAudit
@@ -33,7 +35,32 @@ class OrganizationAudit
         'App\\Models\\ApplicationRoundHistory',
         'App\\Models\\Auth\\OrganizationUserRole',
         'App\\Models\\Auth\\UserSetting',
+        // The organization's verification, events, meetings and office hours, payments, service bookings and audits
+        'App\\Models\\Kyc\\',
+        'App\\Models\\Misc\\Event',
+        'App\\Models\\Communication\\Meeting',
+        'App\\Models\\Communication\\Schedule',
+        'App\\Models\\Finance\\LiprPayment',
+        'App\\Models\\Finance\\StripePayments',
+        'App\\Models\\Services\\ServiceBooking',
+        'App\\Models\\Services\\ServiceBookingMilestone',
+        'App\\Models\\Shared\\PMAudit',
     ];
+
+    /**
+     * Records that belong to a program's story, and through an application to that application's story: "Duka Hub
+     * applied", "Owen Smith uploaded the Business plan", "the eligibility check passed". Capital, verification,
+     * payments and the rest have ids of their own kind and are told on their own.
+     */
+    public const STORY_CLASSES = [
+        'App\\Models\\Programs\\',
+        'App\\Models\\ProgramEmailTemplate',
+        'App\\Models\\ReviewerOrder',
+        'App\\Models\\ApplicationRoundHistory',
+    ];
+
+    /** Things people do that are not a record change: signing in and out */
+    public const SESSION_ACTIONS = ['signed_in', 'signed_out'];
 
     /** Bookkeeping or per-person records that are not changes to the organization */
     public const SKIPPED = [
@@ -59,7 +86,7 @@ class OrganizationAudit
 
     private const SECRET = '/password|token|secret|_hash$|^hash$|api_key|apikey|otp|private_key/i';
 
-    private const LABEL_FIELDS = ['program_title', 'round_name', 'title', 'name', 'startup_name', 'checkpoint_name', 'event_name', 'offer_title', 'display_name', 'email', 'uid'];
+    private const LABEL_FIELDS = ['program_title', 'round_name', 'title', 'name', 'startup_name', 'checkpoint_name', 'event_name', 'offer_title', 'display_name', 'email', 'original_filename', 'file_name', 'document_type', 'uid'];
 
     private static bool $paused = false;
 
@@ -99,8 +126,27 @@ class OrganizationAudit
 
         try {
             $actor = Auth::user();
-            if (! $actor instanceof User || ! $actor->organization_id) {
+            if (! $actor instanceof User) {
                 return;
+            }
+
+            $changes = self::changes($model, $action);
+            if ($action === 'updated' && ! $changes) {
+                return;
+            }
+
+            // Which program and application the record belongs to: the story it is told in
+            $story = self::inStory($model) && self::keepsStory() ? self::belongsTo($model) : [null, null];
+            $organizationId = (int) $actor->organization_id;
+            $role = null;
+            if (! $organizationId) {
+                // An applicant's own step on an application (applying, a document, an answer) goes into the log of the
+                // organization running the program, so its story says "Duka Hub applied". Nothing else of theirs does.
+                $organizationId = $story[1] && $story[0] ? self::programOrganization($story[0]) : 0;
+                if (! $organizationId) {
+                    return;
+                }
+                $role = 'applicant';
             }
 
             // A team member's own settings are personal; the owner's settings run the organization's workspace
@@ -111,17 +157,12 @@ class OrganizationAudit
                 }
             }
 
-            $changes = self::changes($model, $action);
-            if ($action === 'updated' && ! $changes) {
-                return;
-            }
-
             $request = app()->bound('request') ? request() : null;
             $log = new OrganizationAuditLog([
-                'organization_id' => (int) $actor->organization_id,
+                'organization_id' => $organizationId,
                 'actor_user_id' => $actor->id,
                 'actor_name' => trim(($actor->first_name ?? '') . ' ' . ($actor->last_name ?? '')) ?: ($actor->display_name ?: $actor->email),
-                'actor_role' => self::roleOf($actor),
+                'actor_role' => $role ?? self::roleOf($actor),
                 'action' => $action,
                 'subject_type' => Str::snake(class_basename($model)),
                 'subject_id' => is_numeric($model->getKey()) ? (int) $model->getKey() : null,
@@ -131,6 +172,9 @@ class OrganizationAudit
                 'user_agent' => $request ? Str::limit((string) $request->userAgent(), 250, '') : null,
                 'created_at' => now(),
             ]);
+            if (self::keepsStory()) {
+                [$log->program_id, $log->application_id] = $story;
+            }
             // A record with no name of its own ("#6296") is saved under what it is about, so search finds it
             if (str_starts_with((string) $log->subject_label, '#')) {
                 $log->id = 0;
@@ -144,6 +188,108 @@ class OrganizationAudit
         } catch (\Throwable $e) {
             ErrorLogService::report($e, ['audit_model' => $model::class, 'audit_action' => $action]);
         }
+    }
+
+    /**
+     * A sign-in or sign-out by an organization member ("Owen Smith signed in"). Called with the person, because at
+     * sign-in nobody is the authenticated user yet and at sign-out the token is already being ended.
+     */
+    public static function session(User $actor, string $action): void
+    {
+        if (self::$paused || ! in_array($action, self::SESSION_ACTIONS, true) || ! $actor->organization_id) {
+            return;
+        }
+
+        try {
+            $request = app()->bound('request') ? request() : null;
+            $name = trim(($actor->first_name ?? '') . ' ' . ($actor->last_name ?? '')) ?: ($actor->display_name ?: $actor->email);
+            OrganizationAuditLog::query()->create([
+                'organization_id' => (int) $actor->organization_id,
+                'actor_user_id' => $actor->id,
+                'actor_name' => $name,
+                'actor_role' => self::roleOf($actor),
+                'action' => $action,
+                'subject_type' => 'account',
+                'subject_id' => $actor->id,
+                'subject_label' => Str::limit((string) $name, 250, ''),
+                'changes' => null,
+                'ip' => $request?->ip(),
+                'user_agent' => $request ? Str::limit((string) $request->userAgent(), 250, '') : null,
+                'created_at' => now(),
+            ]);
+        } catch (\Throwable $e) {
+            ErrorLogService::report($e, ['audit_session' => $action, 'user_id' => $actor->id]);
+        }
+    }
+
+    private static ?bool $keepsStory = null;
+
+    /** Whether the log table has the story columns yet (never lose an entry while the migration is still to run) */
+    private static function keepsStory(): bool
+    {
+        return self::$keepsStory ??= \Illuminate\Support\Facades\Schema::hasColumn('organization_audit_logs', 'application_id');
+    }
+
+    /** The organization running a program (older programs only know the team member who created them) */
+    private static function programOrganization(int $programId): int
+    {
+        $program = DB::table('programs as p')->leftJoin('users as u', 'u.id', '=', 'p.user_id')
+            ->where('p.id', $programId)->first(['p.organization_id', 'u.organization_id as creator_organization_id']);
+
+        return (int) ($program->organization_id ?? $program->creator_organization_id ?? 0);
+    }
+
+    public static function inStory(Model $model): bool
+    {
+        foreach (self::STORY_CLASSES as $entry) {
+            if (str_ends_with($entry, '\\') ? str_starts_with($model::class, $entry) : $model::class === $entry) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** subject_type values of the records in a program's story (for filling in rows logged before it was kept) */
+    public static function storyTypes(): array
+    {
+        $types = ['program_email_template', 'reviewer_order', 'application_round_history'];
+        $folder = app_path('Models/Programs');
+        if (is_dir($folder)) {
+            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($folder, \FilesystemIterator::SKIP_DOTS)) as $file) {
+                if ($file->getExtension() === 'php') {
+                    $types[] = Str::snake($file->getBasename('.php'));
+                }
+            }
+        }
+
+        return array_values(array_unique($types));
+    }
+
+    /**
+     * [program_id, application_id] a program record belongs to, from its own fields (a deleted one still has them),
+     * with at most one short lookup for a record that only knows its round or milestone.
+     */
+    public static function belongsTo(Model $model): array
+    {
+        $a = $model->getAttributes() + $model->getRawOriginal();
+        $id = fn (?string $field) => $field && is_numeric($a[$field] ?? null) && (int) $a[$field] > 0 ? (int) $a[$field] : null;
+        $key = is_numeric($model->getKey()) ? (int) $model->getKey() : null;
+
+        $application = $model instanceof \App\Models\Programs\ProgramApplication ? $key : ($id('application_id') ?? $id('app_id'));
+        if (! $application && ($milestone = $id('milestone_id'))) {
+            $application = DB::table('program_milestones')->where('id', $milestone)->value('app_id');
+        }
+        $program = $model instanceof \App\Models\Programs\Program ? $key : $id('program_id');
+        if (! $program && $application) {
+            $program = DB::table('program_applications')->where('id', $application)->value('program_id');
+        }
+        $round = $model instanceof \App\Models\Programs\Rounds\ProgramRound ? null : ($id('round_id') ?? $id('program_round_id') ?? $id('current_round_id'));
+        if (! $program && $round) {
+            $program = DB::table('program_rounds')->where('id', $round)->value('program_id');
+        }
+
+        return [$program ? (int) $program : null, $application ? (int) $application : null];
     }
 
     /** { field: { old, new } } for what the action changed */

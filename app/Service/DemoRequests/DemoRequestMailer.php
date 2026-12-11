@@ -43,7 +43,7 @@ class DemoRequestMailer
     /** $leadId: the request is handled in Commercial; $linkSent: the customer was emailed their link to the full form */
     public function teamNotice(DemoRequest $r, ?int $leadId = null, bool $linkSent = false): bool
     {
-        $admin = rtrim((string) config('app.url'), '/').'/admin';
+        $admin = \App\Support\AdminUrl::to('/admin');
 
         return $this->send('New '.$r->requestTypeLabel().' request: '.$r->org, self::VIEW, [
             'title' => 'New '.$r->requestTypeLabel().' request',
@@ -66,7 +66,7 @@ class DemoRequestMailer
             'greeting' => 'Hi Tujitume team,',
             'paragraphs' => [$r->name.' ('.$r->email.') asked for full access from their demo account. They have been emailed their one-time sign-up link.'],
             'details' => $this->summary($r) + ['Demo ends' => $r->onRequesterClock($r->trial_expires_at)],
-            'button_href' => rtrim((string) config('app.url'), '/').'/admin/demo-requests/'.$r->id,
+            'button_href' => \App\Support\AdminUrl::to('/admin/demo-requests/').$r->id,
             'button_label' => 'Open request',
         ], (string) config('mail.tujitume.contact_email', 'info@tujitume.com'));
     }

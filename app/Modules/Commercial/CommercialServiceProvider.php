@@ -94,6 +94,12 @@ class CommercialServiceProvider extends ServiceProvider
         $this->app->instance(Hooks::AI_CHOICE, $safe(fn (int $organizationId) => app(\App\Modules\Commercial\Credits\CreditGate::class)->aiChoiceBlocked($organizationId)));
         // S1: other router calls logged to ai_usage_logs
         $this->app->instance(Hooks::AI_LOG_METER, $safe(fn ($log) => app(AiReviewMetering::class)->aiLog($log)));
+        // One AI action outside a review run (the AI document check): blocked like a review when credits or the contract say so
+        $this->app->instance(Hooks::AI_ACTION_GATE, $safe(function (?int $organizationId, string $action): ?string {
+            $decision = app(\App\Modules\Commercial\Credits\CreditGate::class)->authorize($organizationId, $action, 1);
+
+            return $decision->allowed() ? null : ($decision->message() ?? 'AI actions are paused: credits exhausted.');
+        }));
         // S5: import AI + Google Form guessing
         $this->app->instance(Hooks::AI_TASK_METER, $safe(fn (array $usage) => app(AiReviewMetering::class)->task($usage)));
         // S9: pilot / proposal requests from the website form become leads with an account of their own

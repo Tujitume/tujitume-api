@@ -293,6 +293,8 @@ Route::prefix('/programs')->middleware(['program', 'program.response'])->group(f
     // Program owner verifies/rejects documents
     Route::patch('documents/{document_id}/verify', [RoundDocumentController::class, 'verify']);
     Route::patch('documents/{document_id}/reject', [RoundDocumentController::class, 'reject']);
+    // The AI checks a document (verifies it, or leaves it pending with its reason)
+    Route::post('documents/{document_id}/ai-check', [RoundDocumentController::class, 'aiCheck'])->whereNumber('document_id');
     Route::delete('documents/{document_id}', [RoundDocumentController::class, 'destroy']);
 
     // Scoring rounds

@@ -18,6 +18,12 @@ use Illuminate\Support\Facades\DB;
  * "dashboard.programOrg.applicationsMultiRound::id=3::roundId=5"), so the person lands exactly there.
  * Item `type` values ("area.what") can be translated through the app's pendingType_* keys; without a translation
  * the English title you give is shown.
+ *
+ * Every item can also say WHEN it started waiting and WHO started it, so the drawer reads "Waiting since 2 days ago · from Duka Hub":
+ *   since  an ISO-8601 time of the event that made this wait (report submitted, invitation sent, bid accepted, round closed, payout failed...)
+ *   by     the readable name of the person / business / organization whose action started the wait; null when the system did it or it is unknown
+ * Build `by` from columns already joined on the query (see withPerson / personName): never one query per row.
+ * An organization's task can also say what it is about with about('program'|'application', $id, $this->item(...)).
  */
 abstract class Scenario
 {
@@ -63,12 +69,25 @@ abstract class Scenario
         return ['group' => $group, 'count' => $count, 'items' => $items];
     }
 
-    protected function item(string $type, string $title, ?string $subtitle, string $link, $id, ?string $due = null, ?int $count = null): array
+    protected function item(string $type, string $title, ?string $subtitle, string $link, $id, ?string $due = null, ?int $count = null, $since = null, ?string $by = null): array
     {
         return array_filter([
             'id' => $type.':'.$id, 'type' => $type, 'title' => $title, 'subtitle' => $subtitle, 'link' => $link,
-            'due' => $due, 'count' => $count,
+            'due' => $due, 'count' => $count, 'since' => $this->at($since), 'by' => ($by !== null && trim($by) !== '') ? trim($by) : null,
         ], fn ($v) => $v !== null);
+    }
+
+    /**
+     * Says which program or application a task is about ("program:12", "application:395"), so its "View more" can show
+     * the activity behind it from the audit trail (for the owner and Super Admins). Nothing is added without an id.
+     */
+    protected function about(string $kind, $id, array $item): array
+    {
+        if (is_numeric($id) && (int) $id > 0) {
+            $item['about'] = $kind.':'.(int) $id;
+        }
+
+        return $item;
     }
 
     protected function home(): string
@@ -83,6 +102,35 @@ abstract class Scenario
     protected function drawer(string $tab): string
     {
         return $this->home().'?requests=1&requestsTab='.$tab;
+    }
+
+    /** Any timestamp as ISO-8601 (null stays null): the `since` of an item. */
+    protected function at($value): ?string
+    {
+        return $value ? \Carbon\Carbon::parse($value)->toIso8601String() : null;
+    }
+
+    /**
+     * Left-joins the person (and their organization) behind $column and selects their names as {alias}_first, {alias}_last,
+     * {alias}_display and {alias}_org, so personName() can read them with no extra query. Pass $group for grouped queries.
+     */
+    protected function withPerson($query, string $alias, string $column, bool $group = false)
+    {
+        $query->leftJoin("users as {$alias}", "{$alias}.id", '=', $column)->leftJoin("organizations as {$alias}_o", "{$alias}_o.id", '=', "{$alias}.organization_id");
+        $cols = ["{$alias}.first_name as {$alias}_first", "{$alias}.last_name as {$alias}_last", "{$alias}.display_name as {$alias}_display", "{$alias}_o.name as {$alias}_org"];
+        $query->addSelect($cols);
+        if ($group) $query->groupBy("{$alias}.first_name", "{$alias}.last_name", "{$alias}.display_name", "{$alias}_o.name");
+
+        return $query;
+    }
+
+    /** The readable name read from a withPerson() join: the organization's name first when $org, otherwise the person's. */
+    protected function personName($row, string $alias, bool $org = false): ?string
+    {
+        $person = trim(($row->{$alias.'_first'} ?? '').' '.($row->{$alias.'_last'} ?? '')) ?: ($row->{$alias.'_display'} ?? null);
+        $organization = $row->{$alias.'_org'} ?? null;
+
+        return ($org ? ($organization ?: $person) : ($person ?: $organization)) ?: null;
     }
 
     protected function date($value): ?string

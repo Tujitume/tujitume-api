@@ -39,7 +39,7 @@ class LocationService
                            ) + sin( radians(?) ) *
                            sin( radians( lat ) ) )
                          ) AS distance", [$latitude, $longitude, $latitude])
-            //->where('active', '=', 1)
+            ->where('active', '=', 1)
             ->having("distance", "<", $radius)
             ->orderBy("distance",'asc')
             ->offset(0)

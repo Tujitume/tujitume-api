@@ -29,6 +29,15 @@ class Listing extends Model
 
     protected $guarded = [];
 
+    /** The owner's identity and compliance papers: never in a public answer (only the owner, admins and reviewers see them) */
+    public const PRIVATE_FIELDS = [
+        'identification', 'id_no', 'tax_pin', 'document', 'proof_of_address', 'business_registration_certificate',
+        'yeary_fin_statement', 'registration_number', 'pin',
+    ];
+
+    /** Hidden from public lists (search, categories, featured): the private papers and the owner's phone and email */
+    public const LIST_HIDDEN = [...self::PRIVATE_FIELDS, 'contact', 'contact_mail'];
+
     protected $casts = [
         'social_impact_areas' => 'array',
     ];

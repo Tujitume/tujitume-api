@@ -20,8 +20,8 @@ class PmAudits extends Scenario
 
     public function collect(): array
     {
-        $q = DB::table('p_m_audits')->where('assigned_pm_id', $this->user->id)->where('status', 'pending')->select('id', 'type');
+        $q = DB::table('p_m_audits')->where('assigned_pm_id', $this->user->id)->where('status', 'pending')->select('id', 'type', 'created_at');
 
-        return [$this->group('review', $q, fn ($r) => $this->item('audit.pm', 'Audit waiting for you', $r->type ? ucfirst(str_replace('_', ' ', $r->type)) : null, 'dashboard.serviceProvider.pmAudits', $r->id))];
+        return [$this->group('review', $q, fn ($r) => $this->item('audit.pm', 'Audit waiting for you', $r->type ? ucfirst(str_replace('_', ' ', $r->type)) : null, 'dashboard.serviceProvider.pmAudits', $r->id, null, null, $r->created_at))];
     }
 }

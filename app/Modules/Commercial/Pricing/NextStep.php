@@ -68,7 +68,7 @@ final class NextStep
         $steps = self::ofMany($leads);
 
         return $leads->mapWithKeys(fn (Lead $l) => [(int) $l->demo_request_id => [
-            'url' => url('/admin/commercial').'#/leads/'.$l->id, 'reference' => $l->reference, 'step' => $steps[$l->id]['label'],
+            'url' => \App\Support\AdminUrl::to('/admin/commercial').'#/leads/'.$l->id, 'reference' => $l->reference, 'step' => $steps[$l->id]['label'],
         ]])->all();
     }
 

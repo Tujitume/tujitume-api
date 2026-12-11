@@ -215,8 +215,14 @@ class ProposalService
         // The customer's own account (opened now when they have none yet), then the contract linked to it
         $signUp = $proposal->lead ? app(CustomerAccount::class)->inviteOnAcceptance($proposal->lead) : '';
         $contract = config('commercial.contracts.auto_create') ? app(ContractService::class)->prepare($proposal->fresh(['lines', 'lead']), $staffId) : null;
+        // A trial for a customer who already has their account starts now; its first invoice email is the customer's notice
+        $started = $contract && ! $staffId ? app(ContractService::class)->startTrial($contract) : false;
         app(CommercialNotifier::class)->internal('commercial.proposal_accepted', ['sign_up' => $signUp, 'number' => $proposal->number, 'name' => $meta['name'],
-            'org_name' => $proposal->lead?->org_name, 'id' => $proposal->id, 'contract_id' => $contract?->id]);
+            'org_name' => $proposal->lead?->org_name, 'id' => $proposal->id, 'contract_id' => $contract?->id, 'trial_started' => $started]);
+        if (! $started) {
+            app(CommercialNotifier::class)->customer('commercial.proposal_accepted_customer', array_filter([$meta['email'] ?? $proposal->lead?->contact_email]), [
+                'number' => $proposal->number, 'trial' => $meta['first_payment'] === 'trial', 'days' => (int) config('commercial.starter.days', 7)]);
+        }
 
         return $proposal->fresh();
     }

@@ -527,8 +527,9 @@ class ServiceController extends Controller
             foreach (explode(',', $ids) as $id) {
                 if ($id === '' || $id === '0' || $id === 'no-results') continue;
 
-                $listing = Services::withCount('liked')->find($id);
+                $listing = Services::withCount('liked')->where('active', 1)->find($id);
                 if (!$listing) continue;
+                $listing->makeHidden(Services::LIST_HIDDEN);
 
                 $listing->liked  = $userId ? $listing->liked()->where('user_id', $userId)->exists() : false;
                 $listing->price  = number_format($listing->price);

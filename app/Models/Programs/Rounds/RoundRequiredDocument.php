@@ -31,13 +31,21 @@ class RoundRequiredDocument extends Model
         'verification_notes',
         'verified_at',
         'verified_by',
+        'ai_verdict',
+        'ai_reason',
+        'ai_checked_at',
+        'ai_file_hash',
         'required_documents',
         'uploaded_at'
     ];
 
+    // The file hash only tells the AI check whether the file changed since it last looked
+    protected $hidden = ['ai_file_hash'];
+
     protected $casts = [
         'file_size' => 'integer',
         'verified_at' => 'datetime',
+        'ai_checked_at' => 'datetime',
         'required_documents' => 'array',
     ];
 

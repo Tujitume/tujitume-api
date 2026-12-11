@@ -68,7 +68,8 @@ class BusinessController extends Controller
             if ($userId && $user->user_type_id == 1) {
                 $personalized = new InvestorPersonalizedListing($user);
                 $topListings  = $personalized->getTopListings(15);
-                $results      = collect($topListings)->pluck('listing')->values()->all();
+                $results      = collect($topListings)->pluck('listing')->values()
+                    ->each(fn ($listing) => $listing?->makeHidden(Listing::LIST_HIDDEN))->all();
             } else {
                 $specialCategories = ['Agriculture', 'Renewable-Energy'];
 
@@ -85,6 +86,7 @@ class BusinessController extends Controller
                         $listing->investment_needed = number_format($listing->investment_needed);
                         $listing->file   = null;
                         $listing->liked  = $userId ? $listing->liked()->where('user_id', $userId)->exists() : false;
+                        $listing->makeHidden(Listing::LIST_HIDDEN);
                     })
                     ->all();
             }
@@ -369,10 +371,7 @@ class BusinessController extends Controller
 
     // show
     /** Listing fields only the business owner may read: identity numbers and compliance documents */
-    public const PRIVATE_LISTING_FIELDS = [
-        'identification', 'id_no', 'tax_pin', 'document', 'proof_of_address', 'business_registration_certificate',
-        'yeary_fin_statement', 'registration_number', 'pin',
-    ];
+    public const PRIVATE_LISTING_FIELDS = Listing::PRIVATE_FIELDS;
 
     public function listing($id)
     {
@@ -729,8 +728,9 @@ class BusinessController extends Controller
             foreach (explode(',', $ids) as $id) {
                 if ($id === '') continue;
 
-                $listing = Listing::withCount('liked')->find($id);
+                $listing = Listing::withCount('liked')->where('active', 1)->find($id);
                 if (!$listing) continue;
+                $listing->makeHidden(Listing::LIST_HIDDEN);
 
                 if ($userId) {
                     $listing->liked = $listing->liked()->where('user_id', $userId)->exists();
@@ -809,8 +809,9 @@ class BusinessController extends Controller
                            sin( radians( lat ) ) )
                          ) AS distance", [$latitude, $longitude, $latitude])
             ->with([
-            'owner:id,first_name,last_name,email,image'
+            'owner:id,first_name,last_name,image'
             ])
+            ->where('active', 1)
             ->whereIn('category', ['project_management', 'business_coaching'])
             ->having("distance", "<", $radius)
             ->orderBy("distance",'asc')
@@ -822,6 +823,8 @@ class BusinessController extends Controller
                     if (strlen($listing->location) > 30) {
                         $listing->location = substr($listing->location, 0, 30) . '...';
                     };
+                    // the provider's identity and registration papers are never sent to a business looking for help
+                    $listing->makeHidden(Services::LIST_HIDDEN);
                 });
 
 

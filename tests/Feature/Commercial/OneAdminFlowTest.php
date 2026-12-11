@@ -669,3 +669,47 @@ it('prices a renewal with the role that has a rate, and recurring work as one mo
     [, $again] = $renewal($launched($id));
     expect(array_column($again['input']['support_addons'], 'description'))->toBe(['Recurring custom work']);
 });
+
+it('starts the 7-day trial by itself when a customer with an account accepts it, and tells them when to pay', function () {
+    $this->actingAsStaff($this->admin)->putJson("{$this->api}/pricing-settings", cmSettings())->assertOk();
+    $lead = cmSubmittedLead('pilot', cmPilot());
+    $s = $this->actingAsStaff($this->admin);
+    $input = $s->getJson("{$this->api}/leads/{$lead->id}/calculator-defaults")->json('data.input');
+    $id = $s->postJson("{$this->api}/proposals", ['lead_id' => $lead->id] + $input)->assertCreated()->json('data.id');
+    $s->postJson("{$this->api}/proposals/{$id}/approve-and-send")->assertOk();
+    $p = Proposal::find($id);
+    $this->app['auth']->forgetGuards();
+    CommercialNotifier::$sent = [];
+
+    $this->postJson("/api/v1/public/commercial/proposals/{$p->share_token}/accept", ['name' => 'Jo Doe', 'email' => 'jo@acme.org', 'agree' => true, 'first_payment' => 'trial'])->assertOk();
+
+    $contract = Contract::where('proposal_id', $id)->sole();
+    expect($contract->status)->toBe('active')->and($contract->launched_by)->toBeNull();
+    $invoice = Invoice::where('contract_id', $contract->id)->sole();
+    expect($invoice->due_date->toDateString())->toBe(now()->addDays(7)->toDateString());
+
+    $sent = collect(CommercialNotifier::$sent);
+    $admin = implode(' ', $sent->firstWhere('event', 'commercial.proposal_accepted')['lines']);
+    expect($admin)->toContain('launched by itself')->not->toContain('press Launch');
+    $customer = $sent->firstWhere('event', 'commercial.invoice_issued');
+    expect($customer['subject'])->toBe('Your 7-day Tujitume trial has started')->and(implode(' ', $customer['lines']))->toContain('After the trial')->toContain($invoice->number);
+    expect($sent->where('event', 'commercial.proposal_accepted_customer')->count())->toBe(0);
+
+    // Billing and the dashboard banner show the days left and the invoice to pay
+    $plan = $this->actingAsOrgOwner()->getJson('/api/v1/commercial/org/billing/overview')->assertOk()->json('data.plan');
+    expect($plan['state'])->toBe('trial')->and($plan['days_left'])->toBe(7)->and($plan['invoice']['id'])->toBe($invoice->id)->and($plan['invoice']['can_pay'])->toBeTrue();
+    $this->getJson('/api/v1/commercial/org/ai-status')->assertOk()->assertJsonPath('data.plan.state', 'trial');
+
+    // Paid: the plan runs until the next invoice
+    $invoice->update(['amount_paid_minor' => $invoice->total_minor, 'status' => 'paid', 'paid_at' => now()]);
+    $plan = $this->getJson('/api/v1/commercial/org/billing/overview')->json('data.plan');
+    expect($plan['state'])->toBe('active')->and($plan['ends_on'])->toBe($contract->fresh()->next_invoice_date->toDateString())->and($plan['invoice'])->toBeNull();
+});
+
+it('links staff emails to the admin panel on the API host, never the website', function () {
+    config(['app.url' => 'https://tujitume.com', 'app.admin_url' => 'https://api.tujitume.com/']);
+    expect(\App\Support\AdminUrl::to('/admin/commercial'))->toBe('https://api.tujitume.com/admin/commercial');
+    app(CommercialNotifier::class)->internal('commercial.proposal_accepted', ['number' => 'PRP-1', 'name' => 'Jo', 'org_name' => 'Acme', 'id' => 1, 'contract_id' => 5]);
+    $html = collect(CommercialNotifier::$sent)->last();
+    expect($html['event'])->toBe('commercial.proposal_accepted');
+});

@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Schema;
  *   names:   { field: { old: "name"|null, new: "name"|null } } for each id field that could be named
  *   title:   a readable name for the record, or null to keep subject_label
  *   context: { program: "…"|null, round: "…"|null, application: "…"|null }
+ *   program_id / application_id: the program and application the row belongs to (its story)
  */
 class AuditReadable
 {
@@ -315,7 +316,14 @@ class AuditReadable
             'application' => $log->subject_type === 'program_application' ? null : $this->nameOf('application', $applicationId),
         ];
 
-        return ['names' => $names, 'title' => $this->title($log, $value), 'context' => array_filter($context)];
+        return [
+            'names' => $names,
+            'title' => $this->title($log, $value),
+            'context' => array_filter($context),
+            // The program and application the row belongs to: what its story is told under
+            'program_id' => is_numeric($programId) ? (int) $programId : null,
+            'application_id' => is_numeric($applicationId) ? (int) $applicationId : null,
+        ];
     }
 
     /** A real name for records logged as "#123" */

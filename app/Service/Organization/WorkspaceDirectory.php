@@ -21,6 +21,8 @@ class WorkspaceDirectory
         'www', 'api', 'api-beta', 'beta', 'app', 'admin', 'mail', 'email', 'smtp', 'ftp', 'cdn', 'static', 'assets',
         'dashboard', 'login', 'auth', 'staging', 'dev', 'test', 'support', 'help', 'status', 'docs', 'blog',
         'tujitume',
+        // business.tujitume.com is the marketplace site (businesses, investors, services), never a workspace
+        'business',
     ];
 
     /** Lower-cased slug, or null when it could not be a workspace name at all. */

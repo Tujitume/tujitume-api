@@ -29,6 +29,9 @@ class Services extends Model
 
     protected $hidden = self::OWNER_ONLY;
 
+    /** Hidden from public lists too: the provider's identity documents */
+    public const LIST_HIDDEN = [...self::OWNER_ONLY, 'pin', 'identification', 'document'];
+
     protected $casts = [
         'social_impact_areas' => 'array',
         'business_sector_focus' => 'array',

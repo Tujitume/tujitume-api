@@ -240,6 +240,57 @@ class RoundDocumentController extends Controller
     }
 
     /**
+     * Let the AI check a document: verified when it clearly is what was asked for, otherwise left pending with its reason
+     * (the AI never rejects). Program owner only, like verify.
+     * POST /program/documents/{document_id}/ai-check
+     */
+    public function aiCheck($documentId)
+    {
+        $document = RoundRequiredDocument::find($documentId);
+        if (! $document) {
+            return response()->json(['message' => 'Document not found.'], 404);
+        }
+        if (! \App\Service\Program\ProgramAccess::owns($document->application?->program)) {
+            return response()->json(['error' => 'Unauthorized'], 403);
+        }
+
+        try {
+            $result = app(\App\Service\AiReview\DocumentVerifier::class)->check($document, auth()->user());
+        } catch (\App\Service\AiReview\AiUnavailableException $e) {
+            $message = $e->userMessage ?? match ($e->reason) {
+                'demo' => 'The AI does not check documents in a demo.',
+                'disabled' => 'AI is switched off on this platform.',
+                'no_provider' => 'No AI provider is set up for this organization.',
+                'no_consent' => 'Your organization has not yet confirmed that applicant data may be sent to the AI provider. Confirm it in the AI review panel first.',
+                'quota', 'provider_unavailable' => 'The AI is busy right now. Try again in a few minutes.',
+                default => 'The AI could not check this document right now. Try again later or check it yourself.',
+            };
+
+            return response()->json(['message' => $message, 'code' => 'ai_unavailable', 'reason' => $e->reason], 422);
+        } catch (\Throwable $e) {
+            ErrorLogService::report($e, ['area' => 'documents.ai_check', 'document_id' => $document->id]);
+
+            return response()->json(['message' => 'The AI could not check this document. Check it yourself.'], 500);
+        }
+
+        $document->refresh();
+
+        return response()->json([
+            'message' => $result['verdict'] === 'verified' ? 'Verified by AI' : 'Checked by AI: needs a person',
+            'data' => [
+                'id' => $document->id,
+                'verification_status' => $document->verification_status,
+                'verification_notes' => $document->verification_notes,
+                'verified_at' => $document->verified_at,
+                'verified_by' => $document->verified_by,
+                'ai_verdict' => $document->ai_verdict,
+                'ai_reason' => $document->ai_reason,
+                'ai_checked_at' => $document->ai_checked_at,
+            ],
+        ], 200);
+    }
+
+    /**
      * Reject a document (Program owner/reviewer only)
      * PATCH /program/documents/{document_id}/reject
      */

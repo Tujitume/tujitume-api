@@ -20,8 +20,8 @@ class DraftApplications extends Scenario
 
     public function collect(): array
     {
-        $q = $this->applications()->where('a.status', 'draft')->select('a.id', 'p.program_title', 'p.application_deadline');
+        $q = $this->applications()->where('a.status', 'draft')->select('a.id', 'p.program_title', 'p.application_deadline', 'a.updated_at', 'a.created_at');
 
-        return [$this->group('programs', $q, fn ($r) => $this->item('applicant.draft', 'Finish your application', $r->program_title, 'dashboard.entrepreneur.grantsApplication', $r->id, $this->date($r->application_deadline)))];
+        return [$this->group('programs', $q, fn ($r) => $this->item('applicant.draft', 'Finish your application', $r->program_title, 'dashboard.entrepreneur.grantsApplication', $r->id, $this->date($r->application_deadline), null, $r->updated_at ?? $r->created_at))];
     }
 }

@@ -31,11 +31,11 @@ class AuditsToAssign extends Scenario
         $step = ['mprv' => 'mprv', 'mid_milestone' => 'mid-milestone', 'final_approval' => 'final-approval'];
         $check = ['mprv' => 'MPRV', 'mid_milestone' => 'Mid-milestone check', 'final_approval' => 'Final approval'];
 
-        return [['group' => 'manage', 'count' => $rows->count(), 'items' => $rows->take(self::MAX_ITEMS)->map(fn ($r) => $this->item(
+        return [['group' => 'manage', 'count' => $rows->count(), 'items' => $rows->take(self::MAX_ITEMS)->map(fn ($r) => $this->about('application', $r->app_id, $this->item(
             'owner.audit_needed', 'Pick a project manager to audit',
             ($r->startup_name ?: 'Application') . ' · ' . ($check[$r->verification_type] ?? 'Check') . ' · Milestone ' . $r->sequence_order,
             'dashboard.programOrg.programDealroomDetail::' . $r->app_id . '::' . ($step[$r->verification_type] ?? 'mprv') . '#milestone-' . $r->sequence_order,
-            $r->id, $this->date($r->created_at),
-        ))->all()]];
+            $r->id, $this->date($r->created_at), null, $r->created_at, $r->startup_name,
+        )))->all()]];
     }
 }

@@ -35,14 +35,23 @@ describe('Organization audit log', function () {
             ->and($log->changes)->not->toHaveKey('updated_at');
     });
 
-    it('keeps no change for people outside an organization and never stores secrets', function () {
+    it('tells an applicant\'s own steps to the program\'s organization, nothing else of outsiders, and never secrets', function () {
+        // The applicant's change to their application is part of its story, logged for the organization running the program
         $this->actingAs($this->applicantUser, 'sanctum');
         $this->application->update(['startup_name' => 'Renamed by applicant']);
-        expect(OrganizationAuditLog::query()->where('subject_type', 'program_application')->count())->toBe(0);
+        $mine = OrganizationAuditLog::query()->where('subject_type', 'program_application')->firstOrFail();
+        expect($mine->organization_id)->toBe($this->organization->id)
+            ->and($mine->actor_user_id)->toBe($this->applicantUser->id)
+            ->and($mine->actor_role)->toBe('applicant')
+            ->and($mine->application_id)->toBe($this->application->id);
+
+        // Outside a program's story, a person outside an organization is never logged
+        $this->program->update(['program_title' => 'Not by the applicant']);
+        expect(OrganizationAuditLog::query()->where('subject_type', 'program')->count())->toBe(0);
 
         $this->actingAs($this->orgUser, 'sanctum');
         $this->application->update(['startup_name' => 'Renamed by org', 'escrow_funded_reference' => 'x']);
-        $log = OrganizationAuditLog::query()->where('subject_type', 'program_application')->firstOrFail();
+        $log = OrganizationAuditLog::query()->where('subject_type', 'program_application')->latest('id')->firstOrFail();
         expect($log->actor_role)->toBe('owner')->and($log->changes['startup_name']['old'])->toBe('Renamed by applicant');
 
         expect(\App\Service\Organization\OrganizationAudit::changes(new class extends \Illuminate\Database\Eloquent\Model {
@@ -180,4 +189,111 @@ describe('Organization audit log', function () {
         expect($at())->toMatch('#^26/11/2026 07:00(:00)?$#'); // the chosen zone wins over the device
         \Illuminate\Support\Carbon::setTestNow();
     });
+});
+
+describe('Organization activity beyond record changes', function () {
+    it('notes when an organization member signs in and out, and never an applicant', function () {
+        $this->orgUser->forceFill(['password' => bcrypt('Secret123')])->save();
+        $this->applicantUser->forceFill(['password' => bcrypt('Secret123')])->save();
+
+        $this->app['auth']->shouldUse('web');
+        $token = $this->postJson('/api/v1/login', ['email' => $this->orgUser->email, 'password' => 'Secret123', 'browserLoginCheck' => true])
+            ->assertOk()->json('token');
+        $this->app['auth']->forgetGuards();
+        expect($token)->toBeString();
+
+        $signedIn = OrganizationAuditLog::query()->where('action', 'signed_in')->firstOrFail();
+        expect($signedIn->actor_user_id)->toBe($this->orgUser->id)
+            ->and($signedIn->organization_id)->toBe($this->organization->id)
+            ->and($signedIn->actor_role)->toBe('owner')
+            ->and($signedIn->subject_type)->toBe('account');
+
+        // A real API call carries only the token (the test's sign-in also left a web session behind)
+        \Illuminate\Support\Facades\Session::flush();
+        $this->withToken($token)->getJson('/api/v1/logout')->assertNoContent();
+        expect(OrganizationAuditLog::query()->where('action', 'signed_out')->where('actor_user_id', $this->orgUser->id)->count())->toBe(1);
+
+        $this->app['auth']->forgetGuards();
+        $this->app['auth']->shouldUse('web');
+        $this->postJson('/api/v1/login', ['email' => $this->applicantUser->email, 'password' => 'Secret123', 'browserLoginCheck' => true])->assertOk();
+        $this->app['auth']->forgetGuards();
+        expect(OrganizationAuditLog::query()->where('actor_user_id', $this->applicantUser->id)->count())->toBe(0);
+
+        // The owner can filter the log to sign-ins
+        $this->actingAs($this->orgUser, 'sanctum');
+        $items = $this->getJson('/api/v1/organizations/audit-logs?filters[action][]=signed_in')->assertOk()->json('data.items');
+        expect(collect($items)->pluck('action')->unique()->all())->toBe(['signed_in']);
+    });
+
+    it('covers verification, events, meetings, office hours, payments, service bookings and audits too', function () {
+        foreach ([
+            \App\Models\Kyc\KycVerification::class, \App\Models\Kyc\KycDocument::class, \App\Models\Kyc\OrganizationKycDetail::class,
+            \App\Models\Misc\Event::class, \App\Models\Communication\Meeting::class, \App\Models\Communication\Schedule::class,
+            \App\Models\Finance\LiprPayment::class, \App\Models\Finance\StripePayments::class,
+            \App\Models\Services\ServiceBooking::class, \App\Models\Services\ServiceBookingMilestone::class, \App\Models\Shared\PMAudit::class,
+        ] as $class) {
+            expect(\App\Service\Organization\OrganizationAudit::audited(new $class))->toBeTrue();
+        }
+        // Private conversations and notifications stay out of the log
+        expect(\App\Service\Organization\OrganizationAudit::audited(new \App\Models\Communication\Messages))->toBeFalse()
+            ->and(\App\Service\Organization\OrganizationAudit::audited(new \App\Models\Communication\Notifications))->toBeFalse();
+    });
+
+    it('names an uploaded document by its file name instead of a number', function () {
+        $this->actingAs($this->orgUser, 'sanctum');
+        \App\Models\Programs\Rounds\RoundRequiredDocument::query()->create([
+            'application_id' => $this->application->id, 'round_id' => $this->round->id, 'document_type' => 'business_plan',
+            'file_path' => 'files/roundDocuments/x/plan.pdf', 'original_filename' => 'business-plan-duka-hub.pdf', 'verification_status' => 'pending',
+        ]);
+        $log = OrganizationAuditLog::query()->where('subject_type', 'round_required_document')->firstOrFail();
+        expect($log->subject_label)->toBe('business-plan-duka-hub.pdf');
+    });
+});
+
+it('tells one record\'s story: every change to it, newest first, and nothing else', function () {
+    $this->actingAs($this->orgUser, 'sanctum');
+    $this->round->update(['round_name' => 'First name']);
+    $this->round->update(['round_name' => 'Second name']);
+    $this->program->update(['program_title' => 'Not part of the round story']);
+
+    $items = $this->getJson("/api/v1/organizations/audit-logs?record_type=program_round&record_id={$this->round->id}&per_page=50")->assertOk()->json('data.items');
+    expect(collect($items)->pluck('subject_type')->unique()->all())->toBe(['program_round'])
+        ->and($items[0]['changes']['round_name']['new'])->toBe('Second name')
+        ->and($items[1]['changes']['round_name']['new'])->toBe('First name');
+
+    // Another organization's records never show up, whatever ids are asked for
+    $other = \App\Models\Auth\User::factory()->create(['user_type_id' => 4, 'organization_id' => null]);
+    $this->actingAs($other, 'sanctum')->getJson("/api/v1/organizations/audit-logs?record_type=program_round&record_id={$this->round->id}")->assertForbidden();
+});
+
+it('tells the story of an application and of a program, ten at a time', function () {
+    $this->actingAs($this->orgUser, 'sanctum');
+    $this->application->update(['startup_name' => 'Duka Hub']);
+    $score = \App\Models\Programs\Rounds\ApplicationScore::factory()->create(['application_id' => $this->application->id, 'round_id' => $this->round->id]);
+    $this->round->update(['round_name' => 'Final review']);
+    $this->program->update(['program_title' => 'Green Fund 2027']);
+
+    // Each entry knows the program and application it belongs to, also for a record that only names its round
+    $scoreLog = OrganizationAuditLog::query()->where('subject_type', 'application_score')->where('subject_id', $score->id)->firstOrFail();
+    expect($scoreLog->application_id)->toBe($this->application->id)->and($scoreLog->program_id)->toBe($this->program->id);
+    $roundLog = OrganizationAuditLog::query()->where('subject_type', 'program_round')->latest('id')->firstOrFail();
+    expect($roundLog->program_id)->toBe($this->program->id)->and($roundLog->application_id)->toBeNull();
+
+    // The application's story: the application and what is filed under it, not the round or the program
+    $items = collect($this->getJson("/api/v1/organizations/audit-logs?about=application:{$this->application->id}&per_page=10")->assertOk()->json('data.items'));
+    expect($items->pluck('subject_type')->unique()->sort()->values()->all())->toBe(['application_score', 'program_application'])
+        ->and($items->every(fn ($row) => $row['application_id'] === $this->application->id))->toBeTrue();
+
+    // The program's story: the program, its round and the application it received, but not the application's score
+    $items = collect($this->getJson("/api/v1/organizations/audit-logs?about=program:{$this->program->id}&per_page=10")->assertOk()->json('data.items'));
+    expect($items->pluck('subject_type')->unique()->sort()->values()->all())->toBe(['program', 'program_application', 'program_round']);
+
+    // Ten at a time, newest first, with the page count to load older ones
+    foreach (range(1, 12) as $n) {
+        $this->application->update(['contact_person_name' => "Person {$n}"]);
+    }
+    $page = $this->getJson("/api/v1/organizations/audit-logs?about=application:{$this->application->id}&per_page=10&sort=-when")->assertOk()->json('data');
+    expect($page['items'])->toHaveCount(10)
+        ->and($page['items'][0]['changes']['contact_person_name']['new'])->toBe('Person 12')
+        ->and($page['pagination']['last_page'])->toBe(2);
 });

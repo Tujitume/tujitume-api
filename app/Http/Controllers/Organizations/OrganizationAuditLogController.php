@@ -17,12 +17,15 @@ use Illuminate\Support\Facades\DB;
 /**
  * GET /organizations/audit-logs   who changed what in the organization (owner and super admins only).
  *   ?page=&per_page=&search=&sort=&filters[action][]=updated&filters[subject][]=program&filters[actor][]=12&filters[when]=from~to&export=1
+ *   &record_type=program_round&record_id=12   only that one record's changes, newest first (its history)
+ *   &about=application:395 | about=program:12   the story of an application (it and everything filed under it) or of a
+ *                                               program (it, its rounds and settings, and the applications it received)
  * Each row: when, who (name, role), what (action, record type and name), the changed fields with old and new values,
  * and for people who are not developers: names for the ids in the change, a title for unnamed records, program / round.
  */
 class OrganizationAuditLogController extends Controller
 {
-    public const ACTIONS = ['created', 'updated', 'deleted'];
+    public const ACTIONS = ['created', 'updated', 'deleted', 'signed_in', 'signed_out'];
 
     public function index(Request $request): JsonResponse
     {
@@ -36,13 +39,25 @@ class OrganizationAuditLogController extends Controller
         }
 
         $base = OrganizationAuditLog::query()->where('organization_id', $user->organization_id);
+        // One record's story ("What has happened so far" in the change drawer): ?record_type=program_round&record_id=12
+        if ($request->filled('record_type') && $request->filled('record_id')) {
+            $base->where('subject_type', (string) $request->query('record_type'))->where('subject_id', (int) $request->query('record_id'));
+        }
+        // The story of an application or a program ("What has happened so far" in the change drawer)
+        if (preg_match('/^(application|program):(\d+)$/', (string) $request->query('about', ''), $about)) {
+            $id = (int) $about[2];
+            $about[1] === 'application'
+                ? $base->where('application_id', $id)
+                // A program's own story: its records, plus each application it received, but not what is filed under them
+                : $base->where('program_id', $id)->where(fn (Builder $q) => $q->whereNull('application_id')->orWhere('subject_type', 'program_application'));
+        }
         $list = ListQuery::for($base, $request)
             ->search(['actor_name', 'subject_label', 'subject_type', 'action'])
             // In the order people look: who, what kind of record, what happened, when
             ->entity('actor', 'actor_user_id', fn (array $ids) => $this->names($ids), label: 'app:auditWho', fallback: 'User')
             ->options('subject', 'subject_type', label: 'app:auditRecord', searchable: true, fallback: 'Subject type')
             ->options('action', 'action', label: 'app:auditAction', values: self::ACTIONS,
-                optionLabels: ['created' => 'app:auditCreated', 'updated' => 'app:auditUpdated', 'deleted' => 'app:auditDeleted'], fallback: 'Event')
+                optionLabels: ['created' => 'app:auditCreated', 'updated' => 'app:auditUpdated', 'deleted' => 'app:auditDeleted', 'signed_in' => 'app:auditSignedIn', 'signed_out' => 'app:auditSignedOut'], fallback: 'Event')
             ->dateRange('when', 'created_at', label: 'app:auditWhen', fallback: 'Date')
             ->sortable(['when' => 'created_at', 'who' => 'actor_name', 'record' => 'subject_type'], default: '-when'); // newest first
 
@@ -66,6 +81,8 @@ class OrganizationAuditLogController extends Controller
                 'subject_type' => $log->subject_type,
                 'subject_id' => $log->subject_id,
                 'subject_label' => $log->subject_label,
+                'program_id' => $log->program_id,
+                'application_id' => $log->application_id,
                 'changes' => $log->changes ?? (object) [],
                 'changed_fields' => count($log->changes ?? []),
                 'ip' => $log->ip,

@@ -21,7 +21,7 @@ class CommercialNotifier
     public const CUSTOMER_EVENTS = [
         'commercial.request_link', 'commercial.account_ready', 'commercial.lead_received', 'commercial.credit_alert', 'commercial.credits_exhausted', 'commercial.continuation_requested', 'commercial.continuation_decided',
         'commercial.bundle_purchased', 'commercial.invoice_issued', 'commercial.payment_received', 'commercial.pilot_discount_expiring',
-        'commercial.proposal_ready', 'commercial.ai_paused_deadline',
+        'commercial.proposal_ready', 'commercial.ai_paused_deadline', 'commercial.proposal_accepted_customer',
     ];
 
     public const INTERNAL_EVENTS = [
@@ -107,7 +107,7 @@ class CommercialNotifier
     {
         $front = rtrim((string) config('app.frontend_url'), '/');
         $billing = $front.'/dashboard/billing';
-        $admin = rtrim((string) config('app.url'), '/').'/admin/commercial';
+        $admin = \App\Support\AdminUrl::to('/admin/commercial');
         $v = fn ($k, $default = '') => e((string) ($d[$k] ?? $default));
         $form = ($d['source'] ?? '') === 'start_pilot' ? 'pilot request' : 'proposal request';
         $new = ! empty($d['new_account']);
@@ -150,7 +150,13 @@ class CommercialNotifier
                 'subject' => 'Credits added: '.$v('credits').' credits', 'title' => 'Credits added',
                 'lines' => [$v('credits').' prepaid credits were added to your organization'.(isset($d['expires']) ? ', valid until '.$v('expires') : '').'.'],
                 'action_label' => 'View credits', 'action_url' => $billing.'?tab=credits'],
-            'commercial.invoice_issued' => [
+            'commercial.invoice_issued' => ! empty($d['trial']) && ! isset($d['pay_url']) ? [
+                // The first invoice of a 7-day trial: the trial runs now, payment comes when it ends
+                'subject' => 'Your '.$v('days', '7').'-day Tujitume trial has started', 'title' => 'Your trial has started',
+                'lines' => ['Thank you for accepting our proposal. Your plan is ready and your '.$v('days', '7').'-day free trial starts today. During the trial you can use Tujitume with part of your AI credits.',
+                    'After the trial, on '.$v('due_date_label', $d['due_date'] ?? '').', your first payment is due: invoice '.$v('number').' for '.$v('total').' ('.$v('total_kes').'). Pay it with M-Pesa from Billing & AI usage any time before then to keep your plan and get the rest of your AI credits.',
+                    'Billing & AI usage shows how many days of your trial are left.'],
+                'action_label' => 'Open Billing & AI usage', 'action_url' => $billing] : [
                 'subject' => 'Invoice '.$v('number').' from Tujitume', 'title' => 'New invoice',
                 'lines' => isset($d['pay_url'])
                     ? array_merge(['Invoice '.$v('number').' for '.$v('total').' ('.$v('total_kes').') is due on '.$v('due_date').'.', 'Pay it with M-Pesa from the link below; no sign-in is needed.'],
@@ -186,10 +192,16 @@ class CommercialNotifier
             'commercial.proposal_decided' => [
                 'subject' => 'Proposal '.$v('number').' '.$v('decision'), 'title' => 'Proposal '.$v('decision'),
                 'lines' => [$v('comment', '—')], 'action_label' => 'Open proposal', 'action_url' => $admin.'#/proposals/'.$v('id')],
+            'commercial.proposal_accepted_customer' => [
+                'subject' => 'Thank you for accepting proposal '.$v('number'), 'title' => 'Thank you for accepting',
+                'lines' => ! empty($d['trial'])
+                    ? ['Thank you for accepting proposal '.$v('number').'. We are setting up your plan and will email you when it is ready.', 'Your '.$v('days', '7').'-day free trial starts on that day. Your first payment is due when the trial ends.']
+                    : ['Thank you for accepting proposal '.$v('number').'. We are setting up your plan and will email you your first invoice when it is ready.', 'Your plan starts once that invoice is paid.']],
             'commercial.proposal_accepted' => [
                 'subject' => 'Proposal accepted: '.$v('number'), 'title' => 'Proposal accepted',
-                'lines' => [$v('name').' accepted proposal '.$v('number').' for '.$v('org_name').'. '.(! empty($d['contract_id'])
-                    ? 'The contract is prepared: check it and press Launch.' : 'Create the contract and complete the launch checklist.').' '.$v('sign_up')],
+                'lines' => [$v('name').' accepted proposal '.$v('number').' for '.$v('org_name').'. '.(! empty($d['trial_started'])
+                    ? 'They chose the 7-day trial and already use their Tujitume account, so the contract was launched by itself: their trial runs and their first invoice is due when it ends. Nothing to do.'
+                    : (! empty($d['contract_id']) ? 'The contract is prepared: check it and press Launch.' : 'Create the contract and complete the launch checklist.').' '.$v('sign_up'))],
                 'action_label' => ! empty($d['contract_id']) ? 'Open contract' : 'Open proposal', 'action_url' => $admin.(! empty($d['contract_id']) ? '#/contracts/'.$v('contract_id') : '#/proposals/'.$v('id'))],
             'commercial.pilot_review_due' => [
                 'subject' => 'Pilot review due: '.$v('org_name'), 'title' => 'Pilot review due',

@@ -12,6 +12,7 @@ namespace App\Modules\Commercial\Support;
  *   commercial.ai_review_meter   fn(ApplicationAiReview, array): void    AiReviewRunner (after a run)
  *   commercial.ai_log_meter      fn(AiUsageLog): void                    AiUsageTrackingService (non-review calls)
  *   commercial.ai_task_meter     fn(array $usage): void                  import AI fixer, Google Form guesser
+ *   commercial.ai_action_gate    fn(?int $orgId, string $action): ?string  DocumentVerifier (pre-flight; a message when credits block it)
  *   commercial.ai_review_resume  fn(ApplicationAiReview): bool           AiReviewsSweep (may a paused review resume?)
  *   commercial.ai_choice         fn(int $organizationId): ?string        AiRoundSettings (null: AI review may be chosen; else why not)
  *   commercial.request_gate      fn(array $data, ?string $ip): ?array    DemoRequestController::store (null: not handled; ['proceed' => true]; or ['status', 'body'] to answer)
@@ -30,6 +31,7 @@ final class Hooks
     public const AI_REVIEW_METER = 'commercial.ai_review_meter';
     public const AI_LOG_METER = 'commercial.ai_log_meter';
     public const AI_TASK_METER = 'commercial.ai_task_meter';
+    public const AI_ACTION_GATE = 'commercial.ai_action_gate';
     public const AI_REVIEW_RESUME = 'commercial.ai_review_resume';
     public const AI_CHOICE = 'commercial.ai_choice';
     public const REQUEST_GATE = 'commercial.request_gate';

@@ -24,8 +24,8 @@ class MidMilestoneVote extends Scenario
             ->where('mm.status', 'pending_investor_review')->where(fn ($w) => $w->whereNull('m.fund_released')->orWhere('m.fund_released', 0))
             ->whereExists(fn ($e) => $e->select(DB::raw(1))->from('accepted_bids as ab')->whereColumn('ab.ms_id', 'm.id')->where('ab.investor_id', $this->user->id))
             ->whereNotExists(fn ($e) => $e->select(DB::raw(1))->from('mid_milestone_votes as v')->whereColumn('v.mid_milestone_id', 'mm.id')->where('v.investor_id', $this->user->id))
-            ->select('mm.id', 'm.title', 'l.name');
+            ->select('mm.id', 'm.title', 'l.name', 'mm.updated_at', 'mm.created_at');
 
-        return [$this->group('investments', $q, fn ($r) => $this->item('investor.mid_vote', 'Mid-milestone progress waiting for your vote', $r->name.' · '.$r->title, 'dashboard.investor.dealroom', $r->id))];
+        return [$this->group('investments', $q, fn ($r) => $this->item('investor.mid_vote', 'Mid-milestone progress waiting for your vote', $r->name.' · '.$r->title, 'dashboard.investor.dealroom', $r->id, null, null, $r->updated_at ?? $r->created_at, $r->name))];
     }
 }

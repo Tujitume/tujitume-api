@@ -24,7 +24,7 @@ class MidMilestoneDocuments extends Scenario
         $rows = DB::table('milestones as m')->join('listings as l', 'l.id', '=', 'm.listing_id')->where('m.user_id', $this->user->id)
             ->where('m.fund_released_75', 1)->where(fn ($w) => $w->whereNull('m.mid_milestone_started')->orWhere('m.mid_milestone_started', 0))
             ->whereNotNull('m.exec_deadline_date')->whereNotIn('m.status', ['done', 'admin_review', 'execution_submitted'])
-            ->select('m.id', 'm.title', 'm.n_o_days', 'm.exec_deadline_date', 'l.name')->get()
+            ->select('m.id', 'm.title', 'm.n_o_days', 'm.exec_deadline_date', 'l.name', 'm.updated_at')->get()
             ->filter(function ($r) {
                 $deadline = \Illuminate\Support\Carbon::parse($r->exec_deadline_date);
                 if ($deadline->isPast()) return false;
@@ -34,6 +34,6 @@ class MidMilestoneDocuments extends Scenario
                 return ($passed / $total) >= 0.3;
             })->values();
 
-        return [['group' => 'investments', 'count' => $rows->count(), 'items' => $rows->take(self::MAX_ITEMS)->map(fn ($r) => $this->item('business.mid_docs', 'Upload your mid-milestone progress documents', $r->name.' · '.$r->title, 'dashboard.entrepreneur.milestones', $r->id, $this->date($r->exec_deadline_date)))->all()]];
+        return [['group' => 'investments', 'count' => $rows->count(), 'items' => $rows->take(self::MAX_ITEMS)->map(fn ($r) => $this->item('business.mid_docs', 'Upload your mid-milestone progress documents', $r->name.' · '.$r->title, 'dashboard.entrepreneur.milestones', $r->id, $this->date($r->exec_deadline_date), null, $r->updated_at))->all()]];
     }
 }

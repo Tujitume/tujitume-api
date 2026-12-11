@@ -41,7 +41,8 @@ class Kyc extends Scenario
         return [[
             'group' => 'account', 'count' => 1,
             'items' => [$this->item($rejected ? 'kyc.rejected' : 'kyc.incomplete', $rejected ? 'Your verification was not approved' : 'Finish verifying your account',
-                $rejected ? ($row->rejection_reason ?: 'Fix the details and submit again.') : 'Some actions stay locked until you are verified.', $link, 'kyc')],
+                $rejected ? ($row->rejection_reason ?: 'Fix the details and submit again.') : 'Some actions stay locked until you are verified.', $link, 'kyc', null, null,
+                $rejected ? ($row->reviewed_at ?? $row->updated_at ?? null) : ($row->updated_at ?? null))],
         ]];
     }
 }

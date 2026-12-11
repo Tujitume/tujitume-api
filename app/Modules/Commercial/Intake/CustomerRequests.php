@@ -185,6 +185,8 @@ class CustomerRequests
             'submitted_at' => $closed ? null : $lead?->form_submitted_at?->toIso8601String(),
             'draft_saved_at' => $closed ? null : $lead?->draft_saved_at?->toIso8601String(),
             'first_invoice' => $lead && ! $closed && $state === 'active' ? $this->firstInvoice($lead) : null,
+            // Their plan in their own account: trial days left, or the days the paid period still runs
+            'plan' => $lead && ! $closed && $state === 'active' ? $this->plan($lead) : null,
             'proposal' => $proposal ? ['number' => $proposal->number, 'url' => ProposalService::shareUrl($proposal), 'valid_until' => $proposal->valid_until?->toDateString(), 'status' => $proposal->status] : null,
         ];
     }
@@ -204,6 +206,14 @@ class CustomerRequests
         return ['number' => $invoice->number, 'paid' => $invoice->status === 'paid', 'due_date' => $invoice->due_date?->toDateString(),
             'opens' => $invoice->organization_id ? 'dashboard' : 'account',
             'total' => \App\Modules\Commercial\Support\MoneyView::of((int) $invoice->total_minor, $rate, $invoice->currency), 'url' => $invoice->payUrl()];
+    }
+
+    private function plan(Lead $lead): ?array
+    {
+        $contract = \App\Modules\Commercial\Models\Contract::where('lead_id', $lead->id)->whereNotNull('organization_id')
+            ->whereIn('status', ['active', 'suspended'])->latest('id')->first();
+
+        return $contract ? \App\Modules\Commercial\Billing\PlanStatus::of($contract) : null;
     }
 
     /** Columns staff search and reply by (their lengths are shorter than the form's). */

@@ -11,9 +11,10 @@ use App\Http\Resources\User\UserResource;
 use App\Models\EmailVerificationCode;
 use App\Service\Account\DeviceVerificationService;
 use App\Service\Account\RegisterService;
+use App\Service\Account\SignInGate;
+use App\Service\Account\SignInHandoff;
 use App\Service\Misc\ErrorLogService;
 use App\Service\Notification\EmailBrand;
-use App\Service\Organization\WorkspaceDirectory;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -163,53 +164,12 @@ class AuthController extends Controller
 
         $user = Auth::user();
 
-        // A team member whose access was deactivated cannot sign in; say so and who to ask
-        if ($reason = $this->deactivatedMessage($user)) {
+        // Deactivated team members, closed or ended demos, request-only accounts, and people outside the workspace
+        // they are signing in through get a message instead of a session (the same rules for every way in)
+        if ($refusal = SignInGate::refusal($user, $request->input('workspace'))) {
             Auth::logout();
 
-            return response([
-                'message' => $reason, 'auth' => false
-            ], 200);
-        }
-
-        // A demo whose customer paid for the full account is closed: they create that account from the paid invoice page
-        if ($paid = \App\Modules\Commercial\Intake\DemoPaid::invoiceFor($user)) {
-            Auth::logout();
-
-            return response(\App\Modules\Commercial\Intake\DemoPaid::response($paid) + ['auth' => false], 200);
-        }
-
-        // A demo account whose end has passed cannot sign in again
-        if (\App\Http\Middleware\DemoEnded::endedFor($user)) {
-            Auth::logout();
-
-            return response([
-                'message' => \App\Http\Middleware\DemoEnded::MESSAGE, 'code' => \App\Http\Middleware\DemoEnded::CODE, 'auth' => false,
-                'proposal_access_token' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::issue($user),
-                'request_type' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::requestType($user),
-            ], 200);
-        }
-
-        // An account opened by Request a Proposal / Start a Pilot: only its request, outside the dashboard, until its
-        // first invoice is paid. No session; a short-lived request-only key takes it straight back to the request.
-        if (\App\Modules\Commercial\Intake\RequestOnly::forUser($user)) {
-            Auth::logout();
-
-            return response([
-                'message' => \App\Modules\Commercial\Intake\RequestOnly::MESSAGE, 'code' => \App\Modules\Commercial\Intake\RequestOnly::CODE, 'auth' => false,
-                'proposal_access_token' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::issue($user),
-                'request_type' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::requestType($user) ?? 'proposal',
-            ], 200);
-        }
-
-        // Signing in through an organisation's workspace page (mastercard.tujitume.com): only people who work
-        // inside that organisation (owner, team members, external reviewers) may come in that way
-        if ($reason = WorkspaceDirectory::denialFor($user, $request->input('workspace'))) {
-            Auth::logout();
-
-            return response([
-                'message' => $reason, 'auth' => false
-            ], 200);
+            return response($refusal, 200);
         }
 
         // D e v i c e   V e r i f i c a t i o n
@@ -223,33 +183,15 @@ class AuthController extends Controller
         // Every account gets the same session rules: no long-lived tokens (see sanctum.idle_timeout)
         $token = $user->createToken('main')->plainTextToken;
 
+        // The organization's audit log shows "Owen Smith signed in" (organization members only)
+        \App\Service\Organization\OrganizationAudit::session($user, 'signed_in');
+
         return response()->json([
             'user' => new UserResource($user),
             'token' => $token,
             'auth' => Auth::check()
         ]);
 
-    }
-
-    /**
-     * Why this person may not sign in, or null when they may. "Deactivate" on Team Members sets the
-     * membership to revoked, so that is the only access state an organization team member can be locked out by.
-     */
-    private function deactivatedMessage(User $user): ?string
-    {
-        if ((int) $user->user_type_id !== 4) {
-            return null;
-        }
-
-        $membership = $user->organizationRole()->with('organization:id,name,display_name')->first();
-
-        if ($membership?->status !== 'revoked') {
-            return null;
-        }
-
-        $org = $membership->organization?->display_name ?: $membership->organization?->name ?: 'your organization';
-
-        return "Your account access to {$org} has been deactivated. Please contact {$org}'s administrator to have it restored.";
     }
 
     public function verifyDevice(Request $request, DeviceVerificationService $deviceService)
@@ -459,11 +401,45 @@ class AuthController extends Controller
         // still counts as logged out
         $token = $request->user('sanctum')?->currentAccessToken();
 
+        // The same sign-in on the other site (tujitume.com / business.tujitume.com) ends too
         if ($token instanceof \Laravel\Sanctum\PersonalAccessToken) {
-            $token->delete();
+            if ($token->tokenable instanceof \App\Models\Auth\User) {
+                \App\Service\Organization\OrganizationAudit::session($token->tokenable, 'signed_out');
+            }
+            SignInHandoff::endFamily($token);
         }
 
         return response('',204);
+    }
+
+    /** A one-time code for the same sign-in on the other site (tujitume.com <-> business.tujitume.com) */
+    public function handoff(Request $request, SignInHandoff $handoff)
+    {
+        $token = $request->user()->currentAccessToken();
+        $code = $token instanceof \Laravel\Sanctum\PersonalAccessToken ? $handoff->issue($token) : null;
+        if (! $code) {
+            return response()->json(['message' => 'This sign-in cannot be shared with the other site.'], 403);
+        }
+
+        return response()->json(['code' => $code, 'expires_in' => SignInHandoff::CODE_SECONDS]);
+    }
+
+    /** The other site trades the code for its own session, under the same sign-in rules as the password */
+    public function redeemHandoff(Request $request, SignInHandoff $handoff)
+    {
+        $grant = $handoff->redeem($request->input('code'));
+        if (! $grant) {
+            return response()->json(['message' => 'This sign-in link has expired or was already used.', 'auth' => false], 403);
+        }
+        if ($refusal = SignInGate::refusal($grant['user'])) {
+            return response($refusal, 200);
+        }
+
+        return response()->json([
+            'user' => new UserResource($grant['user']),
+            'token' => $handoff->sessionFor($grant['user'], $grant['family']),
+            'auth' => true,
+        ]);
     }
 
 

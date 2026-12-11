@@ -33,13 +33,16 @@ class LookupController extends Controller
                     $list->file = $media->file ?? false;
                     $list->investment_needed = number_format($list->investment_needed);
                     $list->liked = $userId ? $list->liked()->where('user_id', $userId)->exists() : false;
+                    $list->makeHidden(Listing::LIST_HIDDEN);
                 });
 
             $services = Services::withCount('liked')
+                ->where('active', 1)
                 ->where('category', $name)
                 ->get()
                 ->each(function ($service) use ($userId) {
                     $service->liked = $userId ? $service->liked()->where('user_id', $userId)->exists() : false;
+                    $service->makeHidden(Services::LIST_HIDDEN);
                 });
 
             return response()->json(['data' => $listings, 'services' => $services], 200);
@@ -80,8 +83,9 @@ class LookupController extends Controller
             foreach (explode(',', $ids) as $id) {
                 if ($id === '') continue;
 
-                $listing = Listing::find($id);
+                $listing = Listing::where('active', 1)->find($id);
                 if (!$listing) continue;
+                $listing->makeHidden(Listing::LIST_HIDDEN);
 
                 $range  = explode('-', $listing->y_turnover);
                 $dbMax  = (int) ($range[1] ?? $range[0] ?? 0);
@@ -117,8 +121,9 @@ class LookupController extends Controller
             foreach (explode(',', $ids) as $id) {
                 if ($id === '') continue;
 
-                $listing = Listing::find($id);
+                $listing = Listing::where('active', 1)->find($id);
                 if (!$listing) continue;
+                $listing->makeHidden(Listing::LIST_HIDDEN);
 
                 $needed = (int) $listing->investment_needed;
                 if ($min > $needed || $max < $needed) continue;
@@ -154,8 +159,9 @@ class LookupController extends Controller
             foreach (explode(',', $ids) as $id) {
                 if ($id === '') continue;
 
-                $listing = Services::find($id);
+                $listing = Services::where('active', 1)->find($id);
                 if (!$listing) continue;
+                $listing->makeHidden(Services::LIST_HIDDEN);
 
                 $price = (int) $listing->price;
                 if ($min > $price || $max < $price) continue;

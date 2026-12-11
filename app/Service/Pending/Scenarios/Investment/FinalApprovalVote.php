@@ -25,8 +25,8 @@ class FinalApprovalVote extends Scenario
             ->whereExists(fn ($e) => $e->select(DB::raw(1))->from('votes as w')->whereColumn('w.reference_id', 'e.id')->where('w.status', 'open'))
             ->whereExists(fn ($e) => $e->select(DB::raw(1))->from('accepted_bids as ab')->whereColumn('ab.ms_id', 'm.id')->where('ab.investor_id', $this->user->id))
             ->whereNotExists(fn ($e) => $e->select(DB::raw(1))->from('final_approval_votes as v')->whereColumn('v.final_approval_id', 'e.id')->where('v.investor_id', $this->user->id))
-            ->select('e.id', 'm.title', 'l.name');
+            ->select('e.id', 'm.title', 'l.name', 'e.updated_at', 'e.created_at');
 
-        return [$this->group('investments', $q, fn ($r) => $this->item('investor.final_vote', 'Final milestone proof waiting for your vote', $r->name.' · '.$r->title, 'dashboard.investor.dealroom', $r->id))];
+        return [$this->group('investments', $q, fn ($r) => $this->item('investor.final_vote', 'Final milestone proof waiting for your vote', $r->name.' · '.$r->title, 'dashboard.investor.dealroom', $r->id, null, null, $r->updated_at ?? $r->created_at, $r->name))];
     }
 }

@@ -17,6 +17,7 @@ use App\Http\Controllers\Misc\AiController;
 use App\Http\Controllers\Misc\AmariController;
 use App\Http\Controllers\Misc\EventController;
 use App\Http\Controllers\Misc\LookupController;
+use App\Http\Controllers\Misc\MarketplaceController;
 use App\Http\Controllers\Misc\MatchController;
 use App\Http\Controllers\Misc\MiscController;
 use App\Http\Controllers\Misc\RealtimeConfigController;
@@ -72,6 +73,10 @@ Route::middleware('throttle:public')->group(function () {
 
     Route::get('latBusiness', [BusinessController::class, 'featuredListings']);
     Route::get('latServices', [ServiceController::class, 'featuredServices']);
+
+    // The business site's lists: a page at a time, searched and filtered on the server, public fields only
+    Route::get('marketplace/businesses', [MarketplaceController::class, 'businesses']);
+    Route::get('marketplace/services', [MarketplaceController::class, 'services']);
 
     Route::get('searchResults/{ids}', [BusinessController::class, 'listingResultsByIds']);
     Route::get('ServiceResults/{ids}', [ServiceController::class, 'serviceResultsByIds']);
