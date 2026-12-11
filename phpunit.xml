@@ -40,5 +40,7 @@
         <env name="AMARI_OPENAI_API_KEY" value="" force="true"/>
         <env name="AI_REVIEW_PROVIDER" value="" force="true"/>
         <env name="AI_REVIEW_FALLBACKS" value="" force="true"/>
+        <!-- The commercial gate's default, whatever a local .env sets: tests that need enforcement switch it on themselves -->
+        <env name="COMMERCIAL_ENFORCEMENT" value="off" force="true"/>
     </php>
 </phpunit>

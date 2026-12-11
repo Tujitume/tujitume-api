@@ -220,8 +220,9 @@ class EntrepreneurListsTest extends ProgramTestCase
     public function test_my_program_applications_page_filter_search_and_export(): void
     {
         $multi = Program::factory()->create(['user_id' => $this->orgUser->id, 'status' => 'published', 'visible' => 1, 'program_type' => 'multi_round', 'program_title' => 'Scale Up']);
-        ProgramApplication::factory()->count(14)->create(['program_id' => $this->program->id, 'user_id' => $this->applicantUser->id, 'program_owner_id' => $this->orgUser->id, 'status' => 'rejected']);
-        ProgramApplication::factory()->count(4)->create(['program_id' => $multi->id, 'user_id' => $this->applicantUser->id, 'program_owner_id' => $this->orgUser->id, 'status' => 'approved', 'match_score' => 80]);
+        // A fixed town: a random one can hold "kito" ("Gusikowskiton"), and the search below must find only Kito Labs
+        ProgramApplication::factory()->count(14)->create(['program_id' => $this->program->id, 'user_id' => $this->applicantUser->id, 'program_owner_id' => $this->orgUser->id, 'status' => 'rejected', 'headquarters_location' => 'Nairobi']);
+        ProgramApplication::factory()->count(4)->create(['program_id' => $multi->id, 'user_id' => $this->applicantUser->id, 'program_owner_id' => $this->orgUser->id, 'status' => 'approved', 'match_score' => 80, 'headquarters_location' => 'Nairobi']);
         ProgramApplication::factory()->create(['program_id' => $multi->id, 'user_id' => $this->applicantUser->id, 'program_owner_id' => $this->orgUser->id, 'status' => 'draft', 'startup_name' => 'Kito Labs']);
         // plus the pending application from setUp: 20 of the applicant's own
 
