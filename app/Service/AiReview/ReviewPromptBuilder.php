@@ -32,7 +32,8 @@ RULES
 TXT;
     }
 
-    public function schema(bool $withScores): array
+    /** @param array<int,string> $criteria the round's criterion names: a provider that enforces the schema can then only name one of them */
+    public function schema(bool $withScores, array $criteria = []): array
     {
         $schema = [
             'type' => 'object',
@@ -43,10 +44,11 @@ TXT;
             ],
         ];
         if ($withScores) {
+            $names = array_values(array_unique(array_filter(array_map(fn ($n) => trim((string) $n), $criteria), fn ($n) => $n !== '')));
             $schema['required'][] = 'scores';
             $schema['properties']['scores'] = ['type' => 'array', 'items' => [
                 'type' => 'object', 'required' => ['criterion', 'score', 'rationale'],
-                'properties' => ['criterion' => ['type' => 'string'], 'score' => ['type' => 'number'], 'max' => ['type' => 'number'], 'rationale' => ['type' => 'string']],
+                'properties' => ['criterion' => $names ? ['type' => 'string', 'enum' => $names] : ['type' => 'string'], 'score' => ['type' => 'number'], 'max' => ['type' => 'number'], 'rationale' => ['type' => 'string']],
             ]];
         }
 

@@ -60,15 +60,17 @@ class ResponseValidator
                 $errors[] = 'scores must be an array';
             } else {
                 $seen = [];
+                $unknown = [];
                 foreach ($json['scores'] as $i => $s) {
-                    if (! is_array($s) || ! is_string($s['criterion'] ?? null) || ! is_numeric($s['score'] ?? null)) {
-                        $errors[] = "scores[{$i}] needs criterion and numeric score";
+                    $given = is_array($s) && is_string($s['criterion'] ?? null) ? trim($s['criterion']) : null;
+                    $criterion = $given === null ? null : ($rubric->isEmpty() ? ['name' => $given, 'max' => null] : $this->matchCriterion($given, $rubric));
+                    if ($given !== null && ! $criterion) {
+                        // Not a criterion of this round (for example "missing_items" put in the wrong list): it never counts
+                        $unknown[] = "scores[{$i}].criterion \"{$given}\" is not one of: ".$rubric->pluck('name')->map(fn ($n) => '"'.$n.'"')->implode(', ');
                         continue;
                     }
-                    $given = trim($s['criterion']);
-                    $criterion = $rubric->isEmpty() ? ['name' => $given, 'max' => null] : $this->matchCriterion($given, $rubric);
-                    if (! $criterion) {
-                        $rubricIssues[] = "scores[{$i}].criterion \"{$given}\" is not one of: ".$rubric->pluck('name')->map(fn ($n) => '"'.$n.'"')->implode(', ');
+                    if (! $criterion || ! is_numeric($s['score'] ?? null)) {
+                        $errors[] = "scores[{$i}] needs criterion and numeric score";
                         continue;
                     }
                     $score = (float) $s['score'];
@@ -84,8 +86,11 @@ class ResponseValidator
                     $seen[$criterion['name']] = true;
                     $scores[] = ['criterion' => $criterion['name'], 'score' => $score, 'max' => $max, 'rationale' => $rationale];
                 }
-                foreach ($rubric as $c) {
-                    if (! isset($seen[$c['name']])) $rubricIssues[] = "no score for criterion \"{$c['name']}\" (score 0 to ".($c['max'] ?? 'max').')';
+                $unscored = $rubric->filter(fn ($c) => ! isset($seen[$c['name']]));
+                // An extra entry is only a problem when a criterion went unscored: then it may be that criterion under another name
+                if ($unscored->isNotEmpty()) $rubricIssues = array_merge($rubricIssues, $unknown);
+                foreach ($unscored as $c) {
+                    $rubricIssues[] = "no score for criterion \"{$c['name']}\" (score 0 to ".($c['max'] ?? 'max').')';
                 }
             }
         } elseif (isset($json['scores']) && is_array($json['scores'])) {

@@ -166,11 +166,13 @@ class OpenAiCompatibleClient implements LlmClient
         $decoded = json_decode($text, true);
         if (is_array($decoded)) return $decoded;
 
-        $start = strpos($text, '{');
+        // The outermost object; when text before it holds a brace too (a sentence of reasoning), each later '{' is tried
         $end = strrpos($text, '}');
-        if ($start !== false && $end !== false && $end > $start) {
+        $start = strpos($text, '{');
+        for ($tries = 0; $start !== false && $end !== false && $start < $end && $tries < 50; $tries++) {
             $decoded = json_decode(substr($text, $start, $end - $start + 1), true);
             if (is_array($decoded)) return $decoded;
+            $start = strpos($text, '{', $start + 1);
         }
 
         return null;

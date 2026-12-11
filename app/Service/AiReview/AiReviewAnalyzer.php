@@ -87,17 +87,37 @@ class AiReviewAnalyzer
         // Each criterion with its top score, so the reply is checked against the rubric (ISSUE-35)
         $rubric = app(\App\Service\Program\RubricCalculator::class);
         $criteria = collect($round->scoring_criteria ?? [])->map(fn ($c) => ['name' => (string) ($c['name'] ?? ''), 'max' => $rubric->maxScoreFor($c)])->all();
-        $schema = $this->prompts->schema($withScores);
+        $schema = $this->prompts->schema($withScores, array_column($criteria, 'name'));
         $repairs = 0;
+        // The reply format and room the repair below asks with (a second try without the format keeps it off)
+        $format = $schema;
+        $room = $reserveOut;
 
         $response = $this->call(new LlmRequest($messages, $schema, $reserveOut), $program, $review, $usage);
+        // A reply cut off at the token limit is never a whole report, even when part of it reads as JSON
+        if ($response->json === null || $response->finishReason === 'length') {
+            // Cut off, or no JSON at all (the model got stuck repeating itself). Showing it that reply again only repeats
+            // the problem, so ask afresh: without the reply-format constraint (a model can loop inside it) and with more room.
+            $this->noteUnusable($response, $review);
+            $repairs++;
+            $promptTokens = (int) ceil(mb_strlen(json_encode($messages)) / 3.3);
+            $room = min(2 * $reserveOut, max($reserveOut, $limit - $promptTokens - 100));
+            $format = null;
+            $retry = [...$messages, ['role' => 'user', 'content' => 'Reply with one JSON object only, in the requested shape. No other text, no code fences.']];
+            $response = $this->call(new LlmRequest($retry, null, $room), $program, $review, $usage);
+            if ($response->json === null || $response->finishReason === 'length') {
+                $this->noteUnusable($response, $review);
+
+                throw new \UnexpectedValueException('The model did not return a valid report after a second try: '.($response->finishReason === 'length' ? 'the reply was cut off at the token limit' : 'reply is not a JSON object'));
+            }
+        }
         $result = $this->validator->validate($response->json, $criteria, $withScores);
         // ISSUE-35: an answer that does not fit the rubric is sent back once, like an invalid one
         if ($result['errors'] || $result['rubric_issues']) {
-            $repairs = 1;
+            $repairs++;
             $first = $result;
             try {
-                $response = $this->call(new LlmRequest($this->prompts->repair($messages, $response->text, array_merge($result['errors'], $result['rubric_issues'])), $schema, $reserveOut), $program, $review, $usage);
+                $response = $this->call(new LlmRequest($this->prompts->repair($messages, $response->text, array_merge($result['errors'], $result['rubric_issues'])), $format, $room), $program, $review, $usage);
                 $result = $this->validator->validate($response->json, $criteria, $withScores);
             } catch (AiUnavailableException $e) {
                 throw $e;
@@ -327,6 +347,21 @@ class AiReviewAnalyzer
         }
 
         throw new AiUnavailableException(null, 'provider_unavailable');
+    }
+
+    /**
+     * Logs why a reply held no JSON (cut off, mostly blank, or prose), never its text: the reply can quote applicant data.
+     */
+    private function noteUnusable(LlmResponse $response, ApplicationAiReview $review): void
+    {
+        $chars = strlen($response->text);
+        logger()->warning('ai-review: the AI reply held no usable JSON', [
+            'review_id' => $review->id, 'provider' => $response->provider, 'model' => $response->model,
+            'finish_reason' => $response->finishReason, 'tokens_out' => $response->tokensOut,
+            'reasoning_tokens' => $response->rawUsage['completion_tokens_details']['reasoning_tokens'] ?? null,
+            'reply_chars' => $chars, 'blank_share' => $chars ? round(1 - strlen((string) preg_replace('/\s+/', '', $response->text)) / $chars, 2) : null,
+            'starts_with_brace' => str_starts_with(ltrim($response->text), '{'),
+        ]);
     }
 
     private function paymentRequired(string $provider, LlmException $e): void

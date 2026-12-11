@@ -35,6 +35,7 @@ class FakeLlmClient implements LlmClient
         $item = $this->queue ? array_shift($this->queue) : $this->default;
         if ($item instanceof \Closure) $item = $item($request);
         if ($item instanceof LlmException) throw $item;
+        if ($item instanceof LlmResponse) return $item;
         if (is_string($item)) return new LlmResponse($item, null, 100, 50, 'stop', $this->name, $this->modelName);
         if ($item === null) throw new LlmException(LlmException::SERVER_ERROR, 'no scripted reply');
 

@@ -23,6 +23,12 @@ it('strips code fences around JSON', function () {
     expect(client()->complete(ask())->json)->toBe(['a' => 2]);
 });
 
+it('finds the report after a sentence that holds a brace of its own', function () {
+    expect(client()->parseJson('Plan: give {one score} each. {"summary":"s","scores":[{"criterion":"Impact","score":7}]}'))
+        ->toBe(['summary' => 's', 'scores' => [['criterion' => 'Impact', 'score' => 7]]])
+        ->and(client()->parseJson("{\n\n\n\n   "))->toBeNull();
+});
+
 it('classifies a 429 with Retry-After', function () {
     Http::fake(['*' => Http::response(['error' => 'slow down'], 429, ['Retry-After' => '17'])]);
     try { client()->complete(ask()); } catch (LlmException $e) {
