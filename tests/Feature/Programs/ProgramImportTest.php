@@ -75,6 +75,30 @@ it('keeps what was fixed on the page, and forgets it when the choices change', f
     $this->actingAsOrgOwner()->patchJson(IMPORTS."/$id", ['stage' => 'review'])->assertOk()->assertJsonPath('data.data', null);
 });
 
+it('assembles large parsed import data from bounded chunks in a job', function () {
+    Storage::fake('local');
+    config(['queue.default' => 'sync']);
+    $id = $this->actingAsOrgOwner()->postJson(IMPORTS, ['mode' => 'new', 'stage' => 'setup'])->json('data.id');
+    $upload = (string) \Illuminate\Support\Str::uuid();
+    $data = ['version' => 2, 'programs' => [['id' => 1, 'cells' => ['title' => 'A large program', 'notes' => str_repeat('data ', 300000)]]], 'rounds' => [], 'fields' => []];
+    $json = json_encode($data);
+    $chunks = str_split($json, 512 * 1024);
+
+    foreach ($chunks as $index => $chunk) {
+        $this->actingAsOrgOwner()->post(IMPORTS."/$id/data/chunks", [
+            'upload_id' => $upload,
+            'index' => $index,
+            'total' => count($chunks),
+            'chunk' => UploadedFile::fake()->createWithContent("$index.part", $chunk),
+        ], ['Accept' => 'application/json'])->assertOk();
+    }
+
+    $this->actingAsOrgOwner()->postJson(IMPORTS."/$id/data/complete", ['upload_id' => $upload, 'total' => count($chunks)])->assertStatus(202);
+    $this->actingAsOrgOwner()->getJson(IMPORTS."/$id/data/uploads/$upload")
+        ->assertOk()->assertJsonPath('data.status', 'completed')->assertJsonPath('data.import.data.programs.0.cells.title', 'A large program');
+    expect(ProgramImport::find($id)->data['programs'][0]['cells']['notes'])->toHaveLength(1500000);
+});
+
 it('starts a many-programs import without a single stage', function () {
     $this->actingAsOrgOwner()->postJson(IMPORTS, ['mode' => 'many'])->assertCreated()->assertJsonPath('data.stage', 'mixed')->assertJsonPath('data.program_id', null);
     $this->actingAsOrgOwner()->postJson(IMPORTS, ['mode' => 'many', 'stage' => 'review'])->assertCreated()->assertJsonPath('data.stage', 'review');

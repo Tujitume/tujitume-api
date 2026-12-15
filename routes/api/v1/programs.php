@@ -228,6 +228,9 @@ Route::prefix('/programs')->middleware(['program', 'program.response'])->group(f
     Route::get('imports/{import}', [ProgramImportController::class, 'show'])->whereNumber('import');
     Route::patch('imports/{import}', [ProgramImportController::class, 'update'])->whereNumber('import');
     Route::post('imports/{import}/file', [ProgramImportController::class, 'uploadFile'])->whereNumber('import');
+    Route::post('imports/{import}/data/chunks', [ProgramImportController::class, 'uploadDataChunk'])->whereNumber('import');
+    Route::post('imports/{import}/data/complete', [ProgramImportController::class, 'completeDataUpload'])->whereNumber('import');
+    Route::get('imports/{import}/data/uploads/{upload}', [ProgramImportController::class, 'dataUploadStatus'])->whereNumber('import')->whereUuid('upload');
     Route::get('imports/{import}/file', [ProgramImportController::class, 'downloadFile'])->whereNumber('import');
     Route::post('imports/{import}/clear-file', [ProgramImportController::class, 'removeFile'])->whereNumber('import');
     Route::get('imports/{import}/check', [ProgramImportController::class, 'check'])->whereNumber('import');
