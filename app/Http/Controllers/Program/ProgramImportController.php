@@ -4,16 +4,17 @@ namespace App\Http\Controllers\Program;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\ApiResponseResource;
-use App\Models\Programs\Program;
-use App\Models\Programs\ProgramImport;
-use App\Service\Program\ExistingProgramState;
-use App\Service\Program\ProgramAccess;
-use App\Service\Program\ProgramImportChecker;
-use App\Service\Program\ProgramImportAiFixer;
-use App\Service\AiReview\LlmException;
 use App\Jobs\InviteImportedCoachesJob;
 use App\Jobs\NotifyImportedApplicantsJob;
 use App\Jobs\RunProgramImportJob;
+use App\Jobs\SaveProgramImportDataJob;
+use App\Models\Programs\Program;
+use App\Models\Programs\ProgramImport;
+use App\Service\AiReview\LlmException;
+use App\Service\Program\ExistingProgramState;
+use App\Service\Program\ProgramAccess;
+use App\Service\Program\ProgramImportAiFixer;
+use App\Service\Program\ProgramImportChecker;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
@@ -28,8 +29,12 @@ use Illuminate\Validation\Rule;
 class ProgramImportController extends Controller
 {
     private const DISK = 'local';
+
     private const MAX_FILE_KB = 10240; // 10 MB, the same as the import page
-    private const MAX_DATA_BYTES = 8_000_000; // the page's fixes, as JSON (500 programs with their rounds and fields fit)
+
+    private const MAX_DATA_BYTES = 64_000_000; // large imports arrive in small chunks and are assembled by a job
+
+    private const MAX_DATA_CHUNKS = 128;
 
     /** The signed-in user's organization, when they are on a program team; otherwise 403. */
     private function organizationId(): int
@@ -185,6 +190,51 @@ class ProgramImportController extends Controller
         $import->update(['file_path' => $path, 'file_name' => Str::limit($file->getClientOriginalName(), 250, ''), 'file_size' => $file->getSize()]);
 
         return ApiResponseResource::success('File saved.', $import->load(['program:id,program_title', 'user:id,first_name,last_name'])->toView());
+    }
+
+    /** Receives one small piece of parsed workbook JSON, avoiding PHP's whole-request post limit. */
+    public function uploadDataChunk(Request $request, ProgramImport $import)
+    {
+        $this->authorizeImport($import);
+        abort_unless($import->editable(), 422, 'This import is running or finished and can no longer be changed.');
+        $data = $request->validate([
+            'upload_id' => ['required', 'uuid'],
+            'index' => ['required', 'integer', 'min:0'],
+            'total' => ['required', 'integer', 'min:1', 'max:'.self::MAX_DATA_CHUNKS],
+            'chunk' => ['required', 'file', 'max:1024'],
+        ]);
+        abort_if((int) $data['index'] >= (int) $data['total'], 422, 'Invalid import data chunk.');
+        $dir = "program-imports/{$import->organization_id}/{$import->id}/data-uploads/{$data['upload_id']}";
+        Storage::disk(self::DISK)->putFileAs($dir, $request->file('chunk'), sprintf('%04d.part', $data['index']));
+
+        return ApiResponseResource::success('Import data chunk saved.', ['index' => (int) $data['index']]);
+    }
+
+    /** Queues assembly of all pieces; the browser follows dataUploadStatus until it is safely stored. */
+    public function completeDataUpload(Request $request, ProgramImport $import)
+    {
+        $this->authorizeImport($import);
+        abort_unless($import->editable(), 422, 'This import is running or finished and can no longer be changed.');
+        $data = $request->validate(['upload_id' => ['required', 'uuid'], 'total' => ['required', 'integer', 'min:1', 'max:'.self::MAX_DATA_CHUNKS]]);
+        $dir = "program-imports/{$import->organization_id}/{$import->id}/data-uploads/{$data['upload_id']}";
+        Storage::disk(self::DISK)->put("program-imports/{$import->organization_id}/{$import->id}/latest-data-upload", $data['upload_id']);
+        Storage::disk(self::DISK)->put("{$dir}/status.json", json_encode(['status' => 'queued']));
+        SaveProgramImportDataJob::dispatch($import->id, $data['upload_id'], (int) $data['total']);
+
+        return ApiResponseResource::success('Import data is being saved.', ['upload_id' => $data['upload_id'], 'status' => 'queued'], 202);
+    }
+
+    public function dataUploadStatus(ProgramImport $import, string $upload)
+    {
+        $this->authorizeImport($import);
+        $path = "program-imports/{$import->organization_id}/{$import->id}/data-uploads/{$upload}/status.json";
+        abort_unless(Storage::disk(self::DISK)->exists($path), 404, 'Import data upload not found.');
+        $status = json_decode(Storage::disk(self::DISK)->get($path), true) ?: ['status' => 'failed', 'message' => 'The import data could not be read.'];
+        if (($status['status'] ?? null) === 'completed') {
+            $status['import'] = $import->fresh()->load(['program:id,program_title', 'user:id,first_name,last_name'])->toView();
+        }
+
+        return ApiResponseResource::success('Import data upload status.', $status);
     }
 
     public function downloadFile(ProgramImport $import)
@@ -596,7 +646,10 @@ class ProgramImportController extends Controller
 
     private function forgetFile(ProgramImport $import): void
     {
-        if ($import->file_path) Storage::disk(self::DISK)->delete($import->file_path);
+        if ($import->file_path) {
+            Storage::disk(self::DISK)->delete($import->file_path);
+        }
+        Storage::disk(self::DISK)->deleteDirectory("program-imports/{$import->organization_id}/{$import->id}/data-uploads");
         $import->file_path = null;
         $import->file_name = null;
         $import->file_size = null;
