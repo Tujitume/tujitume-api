@@ -209,3 +209,19 @@ it('truncates generated short answers without relying on mb_strimwidth', functio
 
     expect(mb_strlen((string) $answer['response'], 'UTF-8'))->toBeLessThanOrEqual(160);
 });
+
+// A real applicant below the minimum is still refused: MatchScoreTest ("below this program's minimum")
+it('submits test applications below the program\'s minimum match score', function () {
+    generatorQuestions($this);
+    $this->program->update(['use_match_score' => true, 'match_score_limit' => 60]);
+    // Every application scores 40%, as the generated ones did on a program with strict question rules
+    $scores = Mockery::mock(\App\Service\Program\RoundMatchScore::class)->makePartial();
+    $scores->shouldReceive('recalculateApplication')->andReturn(['match_score' => 40.0]);
+    app()->instance(\App\Service\Program\RoundMatchScore::class, $scores);
+
+    $this->actingAsOrgOwner()->postJson('/api/v1/programs/test-data/generate-applications', [
+        'round_id' => $this->round->id, 'num_applications' => 2, 'email' => 'qa@flow.test', 'size' => 'small',
+    ])->assertStatus(201)->assertJsonPath('data.applications_generated', 2);
+    expect(TestModeApplication::count())->toBe(2)
+        ->and(\App\Service\TestMode\TestApplicationGenerator::$submitting)->toBeFalse(); // only while the generator submits
+});

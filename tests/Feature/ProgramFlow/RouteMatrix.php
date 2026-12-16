@@ -105,7 +105,7 @@ final class RouteMatrix
             if (preg_match('/^[\w-]+(\|[\w-]+)*$/', $re)) {
                 return explode('|', $re)[0];
             }
-            foreach (['a', 'abc', 'a1', '1a', 'x'] as $try) {
+            foreach (['a', 'abc', 'a1', '1a', 'x', '00000000-0000-4000-8000-000000000001'] as $try) {
                 if (preg_match('~^(?:'.$re.')$~', $try)) {
                     return $try;
                 }
