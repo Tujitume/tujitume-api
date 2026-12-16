@@ -153,10 +153,12 @@ class CommercialNotifier
             'commercial.invoice_issued' => ! empty($d['trial']) && ! isset($d['pay_url']) ? [
                 // The first invoice of a 7-day trial: the trial runs now, payment comes when it ends
                 'subject' => 'Your '.$v('days', '7').'-day Tujitume trial has started', 'title' => 'Your trial has started',
-                'lines' => ['Thank you for accepting our proposal. Your plan is ready and your '.$v('days', '7').'-day free trial starts today. During the trial you can use Tujitume with part of your AI credits.',
-                    'After the trial, on '.$v('due_date_label', $d['due_date'] ?? '').', your first payment is due: invoice '.$v('number').' for '.$v('total').' ('.$v('total_kes').'). Pay it with M-Pesa from Billing & AI usage any time before then to keep your plan and get the rest of your AI credits.',
-                    'Billing & AI usage shows how many days of your trial are left.'],
-                'action_label' => 'Open Billing & AI usage', 'action_url' => $billing] : [
+                'lines' => array_merge(['Thank you for accepting our proposal. Your plan is ready and your '.$v('days', '7').'-day free trial starts today. During the trial you can use Tujitume with part of your AI credits.',
+                    'After the trial, on '.$v('due_date_label', $d['due_date'] ?? '').', your first payment is due: invoice '.$v('number').' for '.$v('total').' ('.$v('total_kes').'). Pay it with M-Pesa from Billing & AI usage any time before then to keep your plan and get the rest of your AI credits.'],
+                    // An account opened by a request is locked when the trial ends unpaid (owner, 2026-12-15)
+                    ! empty($d['locks']) ? ['If it is not paid by then, your account is locked: you cannot use Tujitume until it is paid. You can pay from Billing & AI usage, or without signing in with the button below.'] : [],
+                    ['Billing & AI usage shows how many days of your trial are left.']),
+                'action_label' => ! empty($d['locks']) ? 'Pay the invoice' : 'Open Billing & AI usage', 'action_url' => ! empty($d['locks']) ? ($d['trial_pay_url'] ?? $billing) : $billing] : [
                 'subject' => 'Invoice '.$v('number').' from Tujitume', 'title' => 'New invoice',
                 'lines' => isset($d['pay_url'])
                     ? array_merge(['Invoice '.$v('number').' for '.$v('total').' ('.$v('total_kes').') is due on '.$v('due_date').'.', 'Pay it with M-Pesa from the link below; no sign-in is needed.'],

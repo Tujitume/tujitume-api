@@ -224,10 +224,13 @@ it('runs a customer from the website form to a paid invoice with three admin act
     $s->postJson("{$this->api}/contracts/{$contract->id}/launch")->assertOk();
     $invoice = Invoice::where('contract_id', $contract->id)->sole();
     expect($invoice->total_minor)->toBe($input['implementation_fee_minor'] + $input['subscription']['proposed_minor'])->and($invoice->status)->toBe('issued');
-    // Their request page now shows the first invoice to pay from its link
+    // They chose the 7-day trial: the account works during it (owner, 2026-12-15), and its request page shows the
+    // first invoice to pay; the request-only key is not needed any more
     $this->app['auth']->forgetGuards();
-    $req()->assertJsonPath('data.state', 'active')->assertJsonPath('data.first_invoice.paid', false)->assertJsonPath('data.first_invoice.opens', 'dashboard');
+    $this->actingAs($user->fresh(), 'sanctum')->getJson('/api/v1/commercial/org/requests/proposal')->assertOk()
+        ->assertJsonPath('data.state', 'active')->assertJsonPath('data.first_invoice.paid', false)->assertJsonPath('data.first_invoice.opens', 'dashboard');
     expect($invoice->fresh()->pay_token)->not->toBeNull();
+    $this->app['auth']->forgetGuards();
     $this->withHeaders(['Authorization' => '']);
     $s = $this->actingAsStaff($this->admin);
 
@@ -712,4 +715,83 @@ it('links staff emails to the admin panel on the API host, never the website', f
     app(CommercialNotifier::class)->internal('commercial.proposal_accepted', ['number' => 'PRP-1', 'name' => 'Jo', 'org_name' => 'Acme', 'id' => 1, 'contract_id' => 5]);
     $html = collect(CommercialNotifier::$sent)->last();
     expect($html['event'])->toBe('commercial.proposal_accepted');
+});
+
+it('lets a request account use Tujitume during its 7-day trial and locks it when the trial ends unpaid, until it pays', function () {
+    $this->seed(\Database\Seeders\ProgramIndustrySeeder::class);
+    $this->actingAsStaff($this->admin)->putJson("{$this->api}/pricing-settings", cmSettings())->assertOk();
+    // Request a Proposal opens a request-only account (owner, 2026-12-08)
+    $this->postJson('/api/v1/contact/request-demo', ['name' => 'Jo Doe', 'org' => 'Acme Trust', 'email' => 'jo@acme.org', 'request_type' => 'proposal', 'notes' => 'Less paper'])->assertCreated();
+    $lead = Lead::sole();
+    $user = User::findOrFail($lead->account_user_id);
+    \App\Models\Auth\OrganizationUserRole::where('user_id', $user->id)->update(['invitation_token_hash' => hash('sha256', str_repeat('t', 64))]);
+    $this->postJson('/api/v1/organization-invitations/accept', ['token' => str_repeat('t', 64), 'password' => 'Secret123', 'password_confirmation' => 'Secret123', 'accept_terms' => true])->assertOk();
+    $this->app['auth']->forgetGuards();
+    $key = \App\Modules\Commercial\Intake\ExpiredDemoAccess::issue($user->fresh());
+    $filled = $this->withToken($key)->getJson('/api/v1/public/commercial/expired-demo/requests/proposal')->assertOk()->json('data.answers');
+    $this->withToken($key)->postJson('/api/v1/public/commercial/expired-demo/requests/proposal', ['acknowledged' => true, 'answers' => $filled + ['orgType' => 'ngo', 'country' => 'Kenya', 'role' => 'Director', 'period' => '12m', 'basis' => 'typical',
+        'programs' => 2, 'applications' => 1200, 'workflows' => ['intake', 'scoring'], 'reviewMode' => 'assisted', 'readiness' => 'pilot', 'initialScope' => 'one', 'initialApps' => 300, 'initialMonths' => 3, 'success' => 'Faster']])->assertCreated();
+    $this->withHeaders(['Authorization' => '']);
+    $s = $this->actingAsStaff($this->admin);
+    $input = $s->getJson("{$this->api}/leads/{$lead->id}/calculator-defaults")->json('data.input');
+    $id = $s->postJson("{$this->api}/proposals", ['lead_id' => $lead->id] + $input)->assertCreated()->json('data.id');
+    $s->postJson("{$this->api}/proposals/{$id}/approve-and-send")->assertOk();
+    $this->app['auth']->forgetGuards();
+    // They choose the 7-day trial when signing; staff launch the contract
+    $this->postJson('/api/v1/public/commercial/proposals/'.Proposal::find($id)->share_token.'/accept', ['name' => 'Jo Doe', 'email' => 'jo@acme.org', 'agree' => true, 'first_payment' => 'trial'])->assertOk();
+    $contract = Contract::where('proposal_id', $id)->sole();
+    CommercialNotifier::$sent = [];
+    $this->actingAsStaff($this->admin)->postJson("{$this->api}/contracts/{$contract->id}/launch")->assertOk();
+    $invoice = Invoice::where('contract_id', $contract->id)->sole();
+
+    // The trial email says the account is locked if the trial ends unpaid, with a link that pays without signing in
+    $mail = collect(CommercialNotifier::$sent)->firstWhere('event', 'commercial.invoice_issued');
+    expect($mail['subject'])->toBe('Your 7-day Tujitume trial has started')
+        ->and(implode(' ', $mail['lines']))->toContain('your account is locked')->toContain('without signing in');
+
+    // During the trial, up to and including its last day, the account works
+    $this->app['auth']->forgetGuards();
+    $this->withHeaders(['Authorization' => '']);
+    $as = fn () => $this->actingAs($user->fresh(), 'sanctum');
+    $as()->getJson('/api/v1/commercial/org/billing/overview')->assertOk()->assertJsonPath('data.plan.state', 'trial')->assertJsonPath('data.plan.locks_after_trial', true);
+    $this->travelTo($invoice->due_date->copy()->setTime(18, 0));
+    $this->app['auth']->forgetGuards();
+    $as()->getJson('/api/v1/commercial/org/billing/overview')->assertOk()->assertJsonPath('data.plan.state', 'trial');
+
+    // The trial ended unpaid: locked, with the reason and a key to its request page (where the emailed link pays)
+    $this->travelTo($invoice->due_date->copy()->addDay()->setTime(9, 0));
+    $this->app['auth']->forgetGuards();
+    $locked = $as()->getJson('/api/v1/commercial/org/billing/overview')->assertForbidden()
+        ->assertJsonPath('code', 'request_only')->assertJsonPath('message', \App\Modules\Commercial\Intake\RequestOnly::TRIAL_ENDED_MESSAGE);
+    expect($locked->json('proposal_access_token'))->not->toBeEmpty();
+    $this->app['auth']->forgetGuards();
+    $this->app['auth']->shouldUse('web');
+    $this->withHeaders(['Authorization' => '']);
+    $this->postJson('/api/v1/login', ['email' => 'jo@acme.org', 'password' => 'Secret123', 'browserLoginCheck' => true])
+        ->assertJson(['code' => 'request_only', 'auth' => false, 'message' => \App\Modules\Commercial\Intake\RequestOnly::TRIAL_ENDED_MESSAGE]);
+    $this->withToken($locked->json('proposal_access_token'))->getJson('/api/v1/public/commercial/expired-demo/requests/proposal')->assertOk();
+    $this->withHeaders(['Authorization' => '']);
+
+    // Paid: open again
+    $this->actingAsStaff($this->admin)->postJson("{$this->api}/invoices/{$invoice->id}/payments", ['method' => 'bank', 'amount_minor' => $invoice->total_minor, 'currency' => 'USD', 'reference' => 'BANK-2', 'paid_at' => now()->toDateString()])->assertCreated();
+    expect($invoice->fresh()->status)->toBe('paid');
+    $this->app['auth']->forgetGuards();
+    $as()->getJson('/api/v1/commercial/org/billing/overview')->assertOk()->assertJsonPath('data.plan.state', 'active');
+});
+
+it('does not lock a customer that was not opened by a request when its trial ends unpaid', function () {
+    $this->actingAsStaff($this->admin)->putJson("{$this->api}/pricing-settings", cmSettings())->assertOk();
+    $lead = cmSubmittedLead('pilot', cmPilot());
+    $s = $this->actingAsStaff($this->admin);
+    $input = $s->getJson("{$this->api}/leads/{$lead->id}/calculator-defaults")->json('data.input');
+    $id = $s->postJson("{$this->api}/proposals", ['lead_id' => $lead->id] + $input)->assertCreated()->json('data.id');
+    $s->postJson("{$this->api}/proposals/{$id}/approve-and-send")->assertOk();
+    $this->app['auth']->forgetGuards();
+    $this->postJson('/api/v1/public/commercial/proposals/'.Proposal::find($id)->share_token.'/accept', ['name' => 'Jo Doe', 'email' => 'jo@acme.org', 'agree' => true, 'first_payment' => 'trial'])->assertOk();
+    $invoice = Invoice::where('contract_id', Contract::where('proposal_id', $id)->sole()->id)->sole();
+    expect(collect(CommercialNotifier::$sent)->firstWhere('event', 'commercial.invoice_issued')['lines'])->not->toContain(fn ($line) => str_contains($line, 'locked'));
+
+    $this->travelTo($invoice->due_date->copy()->addDays(2));
+    $this->actingAsOrgOwner()->getJson('/api/v1/commercial/org/billing/overview')->assertOk()
+        ->assertJsonPath('data.plan.state', 'trial_ended')->assertJsonPath('data.plan.locks_after_trial', false);
 });

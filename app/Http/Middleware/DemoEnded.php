@@ -35,11 +35,12 @@ class DemoEnded
                 'request_type' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::requestType($this->user($request))], 403);
         }
 
-        // An account opened by a request, before its first invoice is paid: no dashboard API (only its request)
+        // An account opened by a request, before its first invoice is paid (or after its 7-day trial ended unpaid): no
+        // dashboard API (only its request)
         if ($signedIn && ! in_array(trim($request->path(), '/'), self::ALLOWED, true) && \App\Modules\Commercial\Intake\RequestOnly::forUser($this->user($request))) {
             $user = $this->user($request);
 
-            return response()->json(['message' => \App\Modules\Commercial\Intake\RequestOnly::MESSAGE, 'code' => \App\Modules\Commercial\Intake\RequestOnly::CODE,
+            return response()->json(['message' => \App\Modules\Commercial\Intake\RequestOnly::messageFor($user), 'code' => \App\Modules\Commercial\Intake\RequestOnly::CODE,
                 'proposal_access_token' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::issue($user),
                 'request_type' => \App\Modules\Commercial\Intake\ExpiredDemoAccess::requestType($user) ?? 'proposal'], 403);
         }

@@ -18,6 +18,12 @@
 						</div>
 					</div>
 					<!-- /Page Header -->
+					@if(session('success'))
+						<div class="alert alert-success">{{ session('success') }}</div>
+					@endif
+					@if(session('error'))
+						<div class="alert alert-danger">{{ session('error') }}</div>
+					@endif
 					<div class="row">
 						<div class="col-sm-12">
 							<div class="card">
@@ -88,9 +94,12 @@
 							</button>
 
 
-							<a onclick="return confirm('Are you sure...?') "  href="{{route('del_users',$l->id)}}" class="btn btn-sm bg-danger-light">
+							<form method="POST" action="{{route('del_users',$l->id)}}" class="d-inline" onsubmit="return confirm('Are you sure...?')">
+								@csrf
+								<button type="submit" class="btn btn-sm bg-danger-light" data-qa="admin-user-delete-{{$l->id}}">
 																<i class="fe fe-trash"></i> Delete
-															</a>
+								</button>
+							</form>
 														</div>
 													</td>
 												</tr>

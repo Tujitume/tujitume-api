@@ -41,10 +41,10 @@ class SignInGate
         }
 
         // An account opened by Request a Proposal / Start a Pilot: only its request, outside the dashboard, until its
-        // first invoice is paid. No session; a short-lived request-only key takes it straight back to the request.
+        // first invoice is paid (or once its 7-day trial ended unpaid). No session; a short-lived request-only key takes it straight back to the request.
         if (RequestOnly::forUser($user)) {
             return [
-                'message' => RequestOnly::MESSAGE, 'code' => RequestOnly::CODE, 'auth' => false,
+                'message' => RequestOnly::messageFor($user), 'code' => RequestOnly::CODE, 'auth' => false,
                 'proposal_access_token' => ExpiredDemoAccess::issue($user),
                 'request_type' => ExpiredDemoAccess::requestType($user) ?? 'proposal',
             ];
