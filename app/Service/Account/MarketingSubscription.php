@@ -20,7 +20,7 @@ class MarketingSubscription
             $prospect = Prospects::query()->where('email', $email)->lockForUpdate()->firstOrFail();
             $prospect->update(['consent_at' => now(), 'confirmed_at' => null, 'withdrawn_at' => null, 'unsubscribe_token_hash' => hash('sha256', $token)]);
             ActionAcknowledgement::record($userId, 'marketing_subscription', $locale === 'sw' ? ActionAcknowledgement::MARKETING_STATEMENT_SW : ActionAcknowledgement::MARKETING_STATEMENT, [
-                ['type' => 'privacy_policy', 'url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                ActionAcknowledgement::privacyPolicy(),
             ], 'marketing_prospect', $prospect->id);
         });
 

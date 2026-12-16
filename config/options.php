@@ -662,6 +662,55 @@ return [
         $o('Months', 'Months', 'Miezi'),
     ],
 
+    // Video guides (owner 2026-12-15): who a video is for. Each portal shows its own videos on its Video guides page.
+    // Program team = the organization's owner and its team members (they share one portal).
+    'video_guide_portals' => [
+        $o('program_team', 'Program team', 'Timu ya mpango'),
+        $o('entrepreneur', 'Entrepreneurs', 'Wajasiriamali'),
+        $o('service_provider', 'Service providers', 'Watoa huduma'),
+        $o('business_coach', 'Business Coaches', 'Wakufunzi wa biashara'),
+    ],
+
+    // Video guides: the part of the app a video explains (video_guides.topic). meta.portals = the portals whose Video
+    // guides page lists it; meta.amari = Amari feature ids (appKnowledge meta.id) whose answer offers "Watch a video".
+    // A screen links to its section with ?topic=<value>. Add a section here, then run npm run options:snapshot.
+    'video_guide_topics' => [
+        // Program team
+        $o('program.getting_started', 'Getting started', 'Kuanza', [], ['description' => ['en' => 'A tour of the program portal and what to do first.', 'sw' => 'Ziara ya lango la mpango na cha kufanya kwanza.'], 'meta' => ['portals' => ['program_team'], 'amari' => []]]),
+        $o('program.team_member_start', 'Joining as a team member', 'Kujiunga kama mwanatimu', [], ['description' => ['en' => 'Accepting an invitation and what your access level lets you do.', 'sw' => 'Kukubali mwaliko na unachoweza kufanya kwa kiwango chako cha ufikiaji.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['auth.accept-invitation', 'team.accessLevels']]]),
+        $o('program.create', 'Create a program', 'Unda mpango', [], ['description' => ['en' => 'Basic information, funding amounts, dates and rounds.', 'sw' => 'Taarifa za msingi, kiasi cha ufadhili, tarehe na awamu.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['programs.create', 'programs.manage']]]),
+        $o('program.import', 'Import a program', 'Ingiza mpango', [], ['description' => ['en' => 'Bring a program you already run into Tujitume from your sheets.', 'sw' => 'Leta mpango unaouendesha tayari kwenye Tujitume kutoka kwa majedwali yako.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['programs.import-program', 'programs.import-existing-program', 'programs.import-upload', 'programs.import-sheets', 'programs.import-run']]]),
+        $o('program.round_setup', 'Round setup', 'Kuweka awamu', [], ['description' => ['en' => 'Questions, documents, scoring and how applicants move on.', 'sw' => 'Maswali, nyaraka, alama na jinsi waombaji wanavyosonga mbele.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['programs.round-config', 'programs.round-setup', 'programs.round-questions']]]),
+        $o('program.applications', 'Review applications', 'Kukagua maombi', [], ['description' => ['en' => 'Reading, scoring and deciding on applications, and finalizing a round.', 'sw' => 'Kusoma, kutoa alama na kuamua maombi, na kukamilisha awamu.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['applications.review', 'applications.detail', 'applications.ai-review', 'applications.finalize-round']]]),
+        $o('program.business_coaches', 'Business Coaches', 'Wakufunzi wa biashara', [], ['description' => ['en' => 'Inviting Business Coaches and assigning them reviews.', 'sw' => 'Kualika wakufunzi wa biashara na kuwapa ukaguzi.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['team.reviewers']]]),
+        $o('program.team_members', 'Team members and access', 'Wanatimu na ufikiaji', [], ['description' => ['en' => 'Inviting your team and choosing what each person can do.', 'sw' => 'Kualika timu yako na kuchagua kila mtu anachoweza kufanya.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['team.invite', 'team.accessLevels']]]),
+        $o('program.funding_setup', 'Funding setup', 'Kuweka ufadhili', [], ['description' => ['en' => 'Milestones, budgets and suppliers for each funded business.', 'sw' => 'Hatua, bajeti na wasambazaji kwa kila biashara iliyofadhiliwa.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['dealroom.funding-setup']]]),
+        $o('program.fund_release', 'Agreements and fund release', 'Makubaliano na kutoa fedha', [], ['description' => ['en' => 'The agreement, mid-milestone review, final approval and paying out.', 'sw' => 'Makubaliano, ukaguzi wa katikati, idhini ya mwisho na malipo.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['dealroom.mprv', 'dealroom.mid-milestone', 'dealroom.final-approval', 'dealroom.fund-release']]]),
+        $o('program.monitoring', 'Monitoring and evaluation', 'Ufuatiliaji na tathmini', [], ['description' => ['en' => 'Check-ins, reports and evidence after funding.', 'sw' => 'Ufuatiliaji, ripoti na ushahidi baada ya ufadhili.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['dealroom.monitoring']]]),
+        $o('program.site_visits', 'Site visits', 'Ziara za eneo', [], ['description' => ['en' => 'Requesting a site visit and reading its report.', 'sw' => 'Kuomba ziara ya eneo na kusoma ripoti yake.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['program-org.site-visit-requests', 'program-work.inspection-requests']]]),
+        $o('program.wallet_billing', 'Wallet and billing', 'Pochi na malipo', [], ['description' => ['en' => 'Funding the organization wallet, invoices and your plan.', 'sw' => 'Kuweka pesa kwenye pochi ya shirika, ankara na mpango wako.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['programs.organization-wallet', 'billing.overview']]]),
+        $o('program.analytics', 'Analytics', 'Takwimu', [], ['description' => ['en' => 'Reading your program numbers and exporting them.', 'sw' => 'Kusoma takwimu za mpango wako na kuzipakua.'], 'meta' => ['portals' => ['program_team'], 'amari' => ['analytics.program']]]),
+
+        // Entrepreneurs (program side)
+        $o('entrepreneur.getting_started', 'Getting started', 'Kuanza', [], ['description' => ['en' => 'A tour of your dashboard and what to do first.', 'sw' => 'Ziara ya dashibodi yako na cha kufanya kwanza.'], 'meta' => ['portals' => ['entrepreneur'], 'amari' => ['entrepreneur.dashboard-home']]]),
+        $o('entrepreneur.verify', 'Verify your account', 'Thibitisha akaunti yako', [], ['description' => ['en' => 'The identity check you need before applying.', 'sw' => 'Uthibitisho wa utambulisho unaohitajika kabla ya kuomba.'], 'meta' => ['portals' => ['entrepreneur'], 'amari' => ['account.verify']]]),
+        $o('entrepreneur.apply', 'Find and apply to programs', 'Tafuta na uombe mipango', [], ['description' => ['en' => 'Finding a program, filling in the form and following your application.', 'sw' => 'Kutafuta mpango, kujaza fomu na kufuatilia ombi lako.'], 'meta' => ['portals' => ['entrepreneur'], 'amari' => ['programs.apply', 'programs.apply-form', 'programs.my-applications']]]),
+        $o('entrepreneur.program_dealroom', 'Your program deal room', 'Chumba chako cha makubaliano', [], ['description' => ['en' => 'Your plan, agreement, milestones and payouts once you are funded.', 'sw' => 'Mpango wako, makubaliano, hatua na malipo baada ya kufadhiliwa.'], 'meta' => ['portals' => ['entrepreneur'], 'amari' => ['programs.dealroom-applicant']]]),
+        $o('entrepreneur.services', 'Book services', 'Weka huduma', [], ['description' => ['en' => 'Finding a service, booking it and paying by milestone.', 'sw' => 'Kutafuta huduma, kuiweka na kulipa kwa hatua.'], 'meta' => ['portals' => ['entrepreneur'], 'amari' => ['shared.bookings']]]),
+
+        // Service providers
+        $o('service_provider.getting_started', 'Getting started', 'Kuanza', [], ['description' => ['en' => 'A tour of your portal and what to do first.', 'sw' => 'Ziara ya lango lako na cha kufanya kwanza.'], 'meta' => ['portals' => ['service_provider'], 'amari' => ['service-provider.dashboard-home']]]),
+        $o('service_provider.services', 'Add and manage services', 'Ongeza na simamia huduma', [], ['description' => ['en' => 'Listing a service, its price and its milestones.', 'sw' => 'Kuorodhesha huduma, bei yake na hatua zake.'], 'meta' => ['portals' => ['service_provider'], 'amari' => ['services.add', 'services.manage', 'services.milestones']]]),
+        $o('service_provider.bookings', 'Bookings', 'Uwekaji', [], ['description' => ['en' => 'Accepting bookings, delivering and getting paid.', 'sw' => 'Kukubali uwekaji, kutoa huduma na kulipwa.'], 'meta' => ['portals' => ['service_provider'], 'amari' => ['services.bookings-incoming']]]),
+        $o('service_provider.program_work', 'Program work', 'Kazi za mipango', [], ['description' => ['en' => 'Reviews, site visits and orders you do for programs.', 'sw' => 'Ukaguzi, ziara za eneo na oda unazofanya kwa mipango.'], 'meta' => ['portals' => ['service_provider'], 'amari' => ['program-work.service-provider', 'program-work.inspections']]]),
+        $o('service_provider.pm_audits', 'Project Manager audits', 'Ukaguzi wa msimamizi wa mradi', [], ['description' => ['en' => 'Audits at each funding stage and how you are paid.', 'sw' => 'Ukaguzi katika kila hatua ya ufadhili na jinsi unavyolipwa.'], 'meta' => ['portals' => ['service_provider'], 'amari' => ['audits.pm']]]),
+
+        // Business Coaches (external, and internal coaches on their coach pages)
+        $o('business_coach.getting_started', 'Getting started', 'Kuanza', [], ['description' => ['en' => 'Accepting a request and finding your work.', 'sw' => 'Kukubali ombi na kupata kazi yako.'], 'meta' => ['portals' => ['business_coach'], 'amari' => ['reviewer.programs', 'reviewer.stat-cards']]]),
+        $o('business_coach.reviews', 'Review and score applications', 'Kagua na upe maombi alama', [], ['description' => ['en' => 'Reading an application, scoring it and sending your review.', 'sw' => 'Kusoma ombi, kulipa alama na kutuma ukaguzi wako.'], 'meta' => ['portals' => ['business_coach'], 'amari' => ['reviews.applications', 'reviews.scoring']]]),
+        $o('business_coach.site_visits', 'Site visits and orders', 'Ziara za eneo na oda', [], ['description' => ['en' => 'Doing a site visit, writing its report and getting paid.', 'sw' => 'Kufanya ziara ya eneo, kuandika ripoti yake na kulipwa.'], 'meta' => ['portals' => ['business_coach'], 'amari' => ['reviewer.site-visits', 'reviewer.site-visits-and-orders']]]),
+    ],
+
     // Time zones (Settings, events, office hours): generated from the server's own list, so a saved zone always validates
     'timezones' => array_map(fn ($zone) => $o($zone, str_replace('_', ' ', $zone), str_replace('_', ' ', $zone)), \DateTimeZone::listIdentifiers()),
 ];

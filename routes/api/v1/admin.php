@@ -96,6 +96,17 @@ Route::prefix('admin')->group(function () { //->name('admin.')
             Route::post('/amari/users/{user}/limit', 'saveUserLimit')->whereNumber('user')->name('admin.amari.user.limit');
         });
 
+        // Video guides: how-to videos per section of each portal (Program team, Entrepreneurs, Service providers, Business Coaches)
+        Route::controller(\App\Http\Controllers\Admin\VideoGuideAdminController::class)->group(function () {
+            Route::get('/video-guides', 'index')->name('admin.video_guides.index');
+            Route::get('/video-guides/create', 'create')->name('admin.video_guides.create');
+            Route::post('/video-guides', 'store')->name('admin.video_guides.store');
+            Route::get('/video-guides/{video}/edit', 'edit')->whereNumber('video')->name('admin.video_guides.edit');
+            Route::post('/video-guides/{video}', 'update')->whereNumber('video')->name('admin.video_guides.update');
+            Route::post('/video-guides/{video}/publish', 'togglePublish')->whereNumber('video')->name('admin.video_guides.publish');
+            Route::post('/video-guides/{video}/delete', 'destroy')->whereNumber('video')->name('admin.video_guides.delete');
+        });
+
         // Test Mode: switch, default mailbox of generated applicants, AI review cost by application size
         Route::controller(\App\Http\Controllers\Admin\TestModeAdminController::class)->group(function () {
             Route::get('/test-mode', 'index')->name('admin.test_mode.index');

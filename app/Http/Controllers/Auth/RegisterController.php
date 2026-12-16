@@ -36,10 +36,7 @@ class RegisterController extends Controller
                 if (! $userId) {
                     throw new \LogicException('Registration did not return the created user ID.');
                 }
-                ActionAcknowledgement::record((int) $userId, 'account_creation', $request->input('consent_locale') === 'sw' ? ActionAcknowledgement::ACCOUNT_STATEMENT_SW : ActionAcknowledgement::ACCOUNT_STATEMENT, [
-                        'terms' => ['url' => 'https://tujitume.com/terms', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
-                        'privacy' => ['url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
-                    ], 'user', (int) $userId);
+                ActionAcknowledgement::record((int) $userId, 'account_creation', $request->input('consent_locale') === 'sw' ? ActionAcknowledgement::ACCOUNT_STATEMENT_SW : ActionAcknowledgement::ACCOUNT_STATEMENT, ActionAcknowledgement::accountPolicies(), 'user', (int) $userId);
             }
 
             return $response;

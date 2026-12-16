@@ -45,6 +45,10 @@
 								</a>
 							</li>
 
+							<li class="{{ Request::is('admin/video-guides*') ? 'active' : '' }}">
+								<a href="{{ route('admin.video_guides.index') }}"><i class="fe fe-play"></i> <span>Video guides</span></a>
+							</li>
+
 							<li class="{{ Request::is('admin/test-mode*') ? 'active' : '' }}">
 								<a href="{{ route('admin.test_mode.index') }}"><i class="fe fe-check-verified"></i> <span>Test Mode</span>
 									@if(\App\Service\TestMode\TestMode::enabled())<span class="badge badge-pill badge-warning ml-1" title="Test Mode is on">ON</span>@endif

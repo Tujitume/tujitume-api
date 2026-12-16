@@ -112,3 +112,6 @@ Route::get('metadata/{type}', [MetadataController::class, 'show']);
 
 // Server error log for the debug panel: signed in, and a debug admin (see MiscController::canReadErrorLogs)
 Route::get('/error-logs', [\App\Http\Controllers\Misc\MiscController::class, 'errorLogs']);
+
+// Video guides: the published how-to videos of one portal (Admin › Video guides adds them)
+Route::get('video-guides', [\App\Http\Controllers\Guides\VideoGuideController::class, 'index']);

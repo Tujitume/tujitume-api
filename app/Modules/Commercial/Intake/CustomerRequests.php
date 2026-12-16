@@ -113,7 +113,7 @@ class CustomerRequests
                 ]);
                 Audit::record($updated ? 'lead.form_updated' : 'lead.form_submitted', $lead, $before, $lead->only(['contact_email', 'org_name']), ['user', $user->id]);
                 ActionAcknowledgement::record($user->id, 'enquiry_privacy_notice', $consentLocale === 'sw' ? ActionAcknowledgement::ENQUIRY_NOTICE_SW : ActionAcknowledgement::ENQUIRY_NOTICE, [
-                    ['type' => 'privacy_policy', 'url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                    ActionAcknowledgement::privacyPolicy(),
                 ], 'commercial_lead', $lead->id);
                 $this->scopes->refresh($lead);
             });

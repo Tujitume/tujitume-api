@@ -67,7 +67,7 @@ class DemoRequestService
         $request = DB::transaction(function () use ($data, $consentLocale, $marketingOptIn, $actorId, &$marketingToken): DemoRequest {
             $request = DemoRequest::create($data + ['status' => DemoRequest::STATUS_PENDING]);
             ActionAcknowledgement::record($actorId, 'enquiry_privacy_notice', $consentLocale === 'sw' ? ActionAcknowledgement::ENQUIRY_NOTICE_SW : ActionAcknowledgement::ENQUIRY_NOTICE, [
-                ['type' => 'privacy_policy', 'url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                ActionAcknowledgement::privacyPolicy(),
             ], 'demo_request', $request->id);
             if ($marketingOptIn) {
                 $marketingToken = app(MarketingSubscription::class)->recordOptIn($request->email, $consentLocale, $actorId);

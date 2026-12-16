@@ -89,7 +89,7 @@ class KycController extends Controller
             $document = DB::transaction(function () use ($verification, $request, $personId, $path, $file): KycDocument {
                 $document = KycDocument::updateOrCreate(['kyc_verification_id' => $verification->id, 'document_type' => $request->document_type, 'kyc_person_id' => $personId], ['disk' => 'kyc', 'path' => $path, 'original_filename' => $file->getClientOriginalName(), 'mime_type' => $file->getMimeType(), 'file_size' => $file->getSize(), 'uploaded_at' => now()]);
                 ActionAcknowledgement::record($request->user()->id, 'kyc_document_privacy_notice', $request->input('consent_locale') === 'sw' ? ActionAcknowledgement::KYC_DOCUMENT_NOTICE_SW : ActionAcknowledgement::KYC_DOCUMENT_NOTICE, [
-                    ['type' => 'privacy_policy', 'url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                    ActionAcknowledgement::privacyPolicy(),
                 ], 'kyc_document', $document->id);
 
                 return $document;

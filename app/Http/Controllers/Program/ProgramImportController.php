@@ -53,7 +53,9 @@ class ProgramImportController extends Controller
     /** For "add to a program you have": the program must be one this organization runs. */
     private function authorizeProgram(?int $programId): void
     {
-        if (! $programId) return;
+        if (! $programId) {
+            return;
+        }
         abort_unless(ProgramAccess::owns(Program::find($programId)), 403, ProgramAccess::DENIED);
     }
 
@@ -65,11 +67,15 @@ class ProgramImportController extends Controller
     {
         $programId = $data['program_id'] ?? $import?->program_id;
         $stage = $data['stage'] ?? $import?->stage;
-        if (! $programId || ! $stage) return;
+        if (! $programId || ! $stage) {
+            return;
+        }
         $state = ExistingProgramState::of(Program::findOrFail($programId));
         $data['current_stage'] = $state['stage'];
         // An older import of new rounds (chosen as "setup" before the stage could be picked) keeps working
-        if ($stage === 'setup' && ! ExistingProgramState::addsFunding($stage)) return;
+        if ($stage === 'setup' && ! ExistingProgramState::addsFunding($stage)) {
+            return;
+        }
         abort_unless(in_array($stage, $state['allowed'], true), 422, 'This program is at '.$state['stage'].'. Choose a stage from there on: '.implode(', ', $state['allowed']).'.');
     }
 
@@ -95,7 +101,9 @@ class ProgramImportController extends Controller
             'step' => ['sometimes', Rule::in(ProgramImport::STEPS)],
             // What the page holds after the person fixed it: program details, rounds and question rows
             'data' => ['sometimes', 'nullable', 'array', function ($attribute, $value, $fail) {
-                if (strlen(json_encode($value)) > self::MAX_DATA_BYTES) $fail('This import is too large to save. Split it into smaller files.');
+                if (strlen(json_encode($value)) > self::MAX_DATA_BYTES) {
+                    $fail('This import is too large to save. Split it into smaller files.');
+                }
             }],
         ];
     }
@@ -118,13 +126,21 @@ class ProgramImportController extends Controller
     {
         $organizationId = $this->organizationId();
         $data = $request->validate($this->choiceRules(true));
-        if ($data['mode'] !== 'existing') $data['program_id'] = null;
+        if ($data['mode'] !== 'existing') {
+            $data['program_id'] = null;
+        }
         // Bring programs: the stage chosen applies to every program in the file; none chosen yet → mixed
-        if ($data['mode'] === 'many' && empty($data['stage'])) $data['stage'] = ProgramImport::MIXED_STAGE;
+        if ($data['mode'] === 'many' && empty($data['stage'])) {
+            $data['stage'] = ProgramImport::MIXED_STAGE;
+        }
         $this->authorizeProgram($data['program_id'] ?? null);
-        if ($data['mode'] === 'existing') $this->checkExistingStage($data);
+        if ($data['mode'] === 'existing') {
+            $this->checkExistingStage($data);
+        }
         // Start from a form: one program set up from a Google Form's questions
-        if ($data['mode'] === 'form') $data['stage'] = 'setup';
+        if ($data['mode'] === 'form') {
+            $data['stage'] = 'setup';
+        }
 
         $import = ProgramImport::create($data + [
             'organization_id' => $organizationId,
@@ -153,15 +169,25 @@ class ProgramImportController extends Controller
         abort_unless($import->editable(), 422, 'This import is running or finished and can no longer be changed.');
         $data = $request->validate($this->choiceRules(false));
         $mode = $data['mode'] ?? $import->mode;
-        if ($mode !== 'existing') $data['program_id'] = null;
-        if ($mode !== 'many' && ($data['stage'] ?? $import->stage) === ProgramImport::MIXED_STAGE) abort(422, 'Choose the stage your program has reached.');
+        if ($mode !== 'existing') {
+            $data['program_id'] = null;
+        }
+        if ($mode !== 'many' && ($data['stage'] ?? $import->stage) === ProgramImport::MIXED_STAGE) {
+            abort(422, 'Choose the stage your program has reached.');
+        }
         $this->authorizeProgram($data['program_id'] ?? null);
-        if ($mode === 'existing' && (array_key_exists('stage', $data) || array_key_exists('program_id', $data))) $this->checkExistingStage($data, $import);
-        if ($mode === 'form') $data['stage'] = 'setup';
+        if ($mode === 'existing' && (array_key_exists('stage', $data) || array_key_exists('program_id', $data))) {
+            $this->checkExistingStage($data, $import);
+        }
+        if ($mode === 'form') {
+            $data['stage'] = 'setup';
+        }
 
         $choiceChanged = collect(['mode', 'program_id', 'program_industry_id', 'stage'])
             ->contains(fn ($key) => array_key_exists($key, $data) && (string) $data[$key] !== (string) $import->{$key});
-        if ($choiceChanged) $this->forgetFile($import);
+        if ($choiceChanged) {
+            $this->forgetFile($import);
+        }
 
         $import->update($data);
 
@@ -575,7 +601,9 @@ class ProgramImportController extends Controller
         foreach (array_chunk($ids, 200) as $chunk) {
             foreach (\App\Models\Programs\ProgramApplication::whereIn('id', $chunk)->with('currentRound')->get() as $application) {
                 try {
-                    if ($dispatcher->dispatchFor($application)) $queued++;
+                    if ($dispatcher->dispatchFor($application)) {
+                        $queued++;
+                    }
                 } catch (\Throwable $e) {
                     \Log::warning('Program import: an application could not be queued for AI review', ['import' => $import->id, 'application' => $application->id, 'error' => $e->getMessage()]);
                 }
@@ -609,8 +637,12 @@ class ProgramImportController extends Controller
     {
         // Without a queue worker (sync) the next part runs on the next check; with one, only a stopped run is restarted
         $quiet = config('queue.default') === 'sync' ? now()->subSeconds(2) : now()->subMinute();
-        if ($import->status !== 'importing' || $import->updated_at?->gt($quiet)) return;
-        if (! Cache::lock("program-import:{$import->id}", 1)->get()) return;
+        if ($import->status !== 'importing' || $import->updated_at?->gt($quiet)) {
+            return;
+        }
+        if (! Cache::lock("program-import:{$import->id}", 1)->get()) {
+            return;
+        }
         Cache::lock("program-import:{$import->id}")->forceRelease();
         $import->touch();
         config('queue.default') === 'sync'
@@ -632,12 +664,18 @@ class ProgramImportController extends Controller
             'inspectors' => [\App\Jobs\NotifyImportedInspectorsJob::class, 'program-import-inspectors'],
         ];
         $quiet = config('queue.default') === 'sync' ? now()->subSeconds(5) : now()->subMinutes(2);
-        if ($import->updated_at?->gt($quiet)) return;
+        if ($import->updated_at?->gt($quiet)) {
+            return;
+        }
         foreach ($jobs as $key => [$job, $lockName]) {
-            if (($import->progress[$key]['status'] ?? null) !== 'sending') continue;
+            if (($import->progress[$key]['status'] ?? null) !== 'sending') {
+                continue;
+            }
             // A run still holding its lock is working: leave it
             $lock = Cache::lock("{$lockName}:{$import->id}", 1);
-            if (! $lock->get()) continue;
+            if (! $lock->get()) {
+                continue;
+            }
             $lock->release();
             $import->touch();
             config('queue.default') === 'sync' ? $job::dispatchAfterResponse($import->id) : $job::dispatch($import->id);

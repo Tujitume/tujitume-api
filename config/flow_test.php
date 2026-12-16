@@ -23,6 +23,13 @@ return [
     // Database names (MySQL) or SQLite file names that the sandbox may use. Never the normal dev or a production database.
     'allowed_databases' => $list('FLOW_TEST_DATABASES', 'tujitume_flow,flow.sqlite,flow_pest.sqlite,:memory:'),
 
+    // Browser origins the sandbox API answers (CORS): the frontend dev server (5173) and the Playwright one (5174)
+    'frontend_origins' => $list('FLOW_TEST_FRONTEND_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174'),
+
+    // false: API rate limits never build up (the browser tests send every request from 127.0.0.1). Keep it on for
+    // flow:run, whose rate-limit steps (NEG cases) need the real limits.
+    'rate_limits' => filter_var(env('FLOW_TEST_RATE_LIMITS', true), FILTER_VALIDATE_BOOLEAN),
+
     // Key the sandbox-only HTTP simulator routes (/api/__flow/...) require in the X-Flow-Key header (empty: no key needed)
     'key' => env('FLOW_TEST_KEY', ''),
 

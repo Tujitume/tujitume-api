@@ -25,7 +25,9 @@ describe('Capital sign-up', function () {
         $receipt = \Illuminate\Support\Facades\DB::table('action_acknowledgements')->where('user_id', $user->id)->where('action', 'account_creation')->first();
         expect($receipt)->not->toBeNull()
             ->and($receipt->statement)->toBe(\App\Service\Account\ActionAcknowledgement::ACCOUNT_STATEMENT)
-            ->and(json_decode($receipt->policies, true)['terms']['version'])->toBe(\App\Service\Account\ActionAcknowledgement::TUJITUME_POLICY_VERSION);
+            ->and(json_decode($receipt->policies, true)['terms']['version'])->toBe(\App\Service\Account\ActionAcknowledgement::TUJITUME_POLICY_VERSION)
+            ->and(json_decode($receipt->policies, true)['privacy'])->toBe(['url' => 'https://tujitume.com/privacy-policy', 'version' => '2026-12-10'])
+            ->and(json_decode($receipt->policies, true)['acceptable_use']['url'])->toBe('https://tujitume.com/acceptable-use');
         expect($user->user_type_id)->toBe(5)->and($user->isCapital())->toBeTrue()->and($user->display_name)->toBe('Acacia Ventures');
         $profile = CapitalProfile::where('user_id', $user->id)->first();
         expect($profile->role_id)->toBeNull()

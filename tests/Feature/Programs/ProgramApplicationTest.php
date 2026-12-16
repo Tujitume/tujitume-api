@@ -40,6 +40,8 @@ describe('Application endpoints', function () {
             ->where('action', 'program_application_sharing_notice')->first();
         expect(json_decode($terms->policies, true)[0])->toMatchArray(['url' => 'https://example.org/program-terms', 'version' => '2026-12'])
             ->and(json_decode($sharing->policies, true)[0])->toMatchArray(['url' => 'https://example.org/privacy', 'version' => 'v3'])
+            ->and(json_decode($terms->policies, true)[1])->toBe(['type' => 'privacy_policy', 'url' => 'https://tujitume.com/privacy-policy', 'version' => '2026-12-10'])
+            ->and($terms->statement)->toContain('AI-assisted review')
             ->and($terms->accepted_at)->not->toBeNull();
     });
 

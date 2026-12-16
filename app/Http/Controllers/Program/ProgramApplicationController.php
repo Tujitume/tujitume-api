@@ -486,7 +486,10 @@ class ProgramApplicationController extends Controller
                 $applicantId,
                 'program_application_submission',
                 $swahili ? ActionAcknowledgement::APPLICATION_STATEMENT_SW : ActionAcknowledgement::APPLICATION_STATEMENT,
-                [['type' => 'application_terms', 'url' => $termsUrl, 'version' => $program->application_terms_url ? ($program->application_terms_version ?: 'unversioned') : ActionAcknowledgement::TUJITUME_POLICY_VERSION]],
+                [
+                    ['type' => 'application_terms', 'url' => $termsUrl, 'version' => $program->application_terms_url ? ($program->application_terms_version ?: 'unversioned') : ActionAcknowledgement::TUJITUME_POLICY_VERSION],
+                    ActionAcknowledgement::privacyPolicy(),
+                ],
                 'program_application',
                 $application->id
             );
@@ -498,7 +501,7 @@ class ProgramApplicationController extends Controller
                 $applicantId,
                 'program_application_sharing_notice',
                 $sharingNotice,
-                [['type' => 'privacy_notice', 'url' => $privacyUrl, 'version' => $program->privacy_notice_url ? ($program->privacy_notice_version ?: 'unversioned') : ActionAcknowledgement::TUJITUME_POLICY_VERSION]],
+                [['type' => 'privacy_notice', 'url' => $privacyUrl, 'version' => $program->privacy_notice_url ? ($program->privacy_notice_version ?: 'unversioned') : ActionAcknowledgement::PRIVACY_POLICY_VERSION]],
                 'program_application',
                 $application->id
             );
@@ -508,7 +511,7 @@ class ProgramApplicationController extends Controller
                     $applicantId,
                     'program_application_ai_notice',
                     $aiNotice,
-                    [['type' => 'privacy_notice', 'url' => $privacyUrl, 'version' => $program->privacy_notice_url ? ($program->privacy_notice_version ?: 'unversioned') : ActionAcknowledgement::TUJITUME_POLICY_VERSION]],
+                    [['type' => 'privacy_notice', 'url' => $privacyUrl, 'version' => $program->privacy_notice_url ? ($program->privacy_notice_version ?: 'unversioned') : ActionAcknowledgement::PRIVACY_POLICY_VERSION]],
                     'program_application',
                     $application->id
                 );

@@ -27,10 +27,14 @@ yarn-error.log
 
 # Flow test sandbox (docs/qa/FLOW_TEST_STRATEGY.md): local state, reports, snapshots and generated fixtures
 .env.flow
+# The frontend browser tests' own sandbox (tujitume-frontend: npm run test:e2e:setup)
+.env.e2e
 /storage/flow/
 /storage/flow-reports/
 /storage/flow-snapshots/
 /storage/flow-pest/
 /storage/flow-snapshots-pest/
+/storage/flow-e2e/
+/storage/flow-snapshots-e2e/
 /tests/Fixtures/.generated/
 /tests/Fixtures/ProgramFlow/files/

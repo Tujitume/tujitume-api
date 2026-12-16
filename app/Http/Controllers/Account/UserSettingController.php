@@ -87,7 +87,7 @@ class UserSettingController extends Controller
     public function update(Request $request, ImageUploadService $imageUpload)
     {
         if (Auth::user()->isOrganizationTeamMember()) {
-            return $this->teamMemberDenied();
+            return $this->updateTeamMemberMode($request);
         }
 
         try {
@@ -132,6 +132,37 @@ class UserSettingController extends Controller
             return response()->json(['message' => 'Validation failed.', 'errors' => $e->errors()], 422);
         } catch (\Exception $e) {
             ErrorLogService::report($e, ['input' => $request->except(['password', 'token'])]);
+            return response()->json(['message' => 'Something went wrong, please try again later.'], 500);
+        }
+    }
+
+    /**
+     * A team member wears the organization's colours but light / dark mode is their own: it is the only setting
+     * they save, on their own row. Anything else they send is the organization's and is left alone.
+     */
+    private function updateTeamMemberMode(Request $request)
+    {
+        if (! $request->has('mode')) {
+            return $this->teamMemberDenied();
+        }
+
+        try {
+            $validated = $request->validate([
+                'mode' => 'required|in:' . implode(',', UserSetting::MODE_KEYS),
+            ]);
+
+            $user = Auth::user();
+            $settings = UserSetting::firstOrCreate(['user_id' => $user->id], UserSetting::defaults());
+            $settings->update(['mode' => $validated['mode']]);
+
+            return response()->json([
+                'message' => 'Settings updated successfully',
+                'data'    => $user->effectiveSettings()->toFrontendArray(),
+            ], 200);
+        } catch (ValidationException $e) {
+            return response()->json(['message' => 'Validation failed.', 'errors' => $e->errors()], 422);
+        } catch (\Exception $e) {
+            ErrorLogService::report($e, ['input' => $request->only('mode')]);
             return response()->json(['message' => 'Something went wrong, please try again later.'], 500);
         }
     }

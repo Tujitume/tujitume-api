@@ -206,18 +206,35 @@ class User extends Authenticatable
         return $ownerId && (int) $ownerId !== (int) $this->id;
     }
 
-    /** The settings this user's dashboard runs on: the organization owner's for a team member, else their own. */
+    /**
+     * The settings this user's dashboard runs on: the organization owner's for a team member, else their own.
+     * Light / dark mode is never shared: it is each person's own choice, so a team member keeps theirs.
+     */
     public function effectiveSettings(): UserSetting
     {
         if ($this->isOrganizationTeamMember()) {
             $ownerSettings = UserSetting::where('user_id', $this->organization->owner_user_id)->first();
 
             if ($ownerSettings) {
-                return $ownerSettings;
+                $settings = $ownerSettings->replicate();
+                $settings->id = $ownerSettings->id;
+                $settings->created_at = $ownerSettings->created_at;
+                $settings->updated_at = $ownerSettings->updated_at;
+                $settings->mode = $this->personalMode();
+
+                return $settings;
             }
         }
 
         return $this->getSettings();
+    }
+
+    /** This person's own light / dark / system choice, whoever's colours their workspace wears. */
+    public function personalMode(): string
+    {
+        $mode = UserSetting::where('user_id', $this->id)->value('mode');
+
+        return in_array($mode, UserSetting::MODE_KEYS, true) ? $mode : UserSetting::DEFAULTS['mode'];
     }
 
     public function getSettings(): UserSetting

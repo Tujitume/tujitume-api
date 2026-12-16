@@ -64,7 +64,6 @@ class WorkspaceDirectory
             'name'         => self::displayName($workspace),
             'logo'         => $settings?->logo,
             'theme'        => $settings?->theme,
-            'mode'         => $settings?->mode,
             'accent_color' => $settings?->accent_color,
             'accent_style' => $settings?->custom['accent_style'] ?? null,
             'gradient'     => $settings?->custom['gradient'] ?? null,

@@ -683,10 +683,7 @@ class UserController extends Controller
                         'invitation_token_hash' => null,
                         'invitation_expires_at' => null,
                     ]);
-                    ActionAcknowledgement::record($user->id, 'account_activation', ($data['consent_locale'] ?? 'en') === 'sw' ? ActionAcknowledgement::ACCOUNT_STATEMENT_SW : ActionAcknowledgement::ACCOUNT_STATEMENT, [
-                        'terms' => ['url' => 'https://tujitume.com/terms', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
-                        'privacy' => ['url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
-                    ], 'user', $user->id);
+                    ActionAcknowledgement::record($user->id, 'account_activation', ($data['consent_locale'] ?? 'en') === 'sw' ? ActionAcknowledgement::ACCOUNT_STATEMENT_SW : ActionAcknowledgement::ACCOUNT_STATEMENT, ActionAcknowledgement::accountPolicies(), 'user', $user->id);
 
                     return [
                         'external' => true,
@@ -713,10 +710,7 @@ class UserController extends Controller
                     'invitation_token_hash' => null,
                     'invitation_expires_at' => null,
                 ]);
-                ActionAcknowledgement::record($membership->user_id, 'account_activation', ($data['consent_locale'] ?? 'en') === 'sw' ? ActionAcknowledgement::ACCOUNT_STATEMENT_SW : ActionAcknowledgement::ACCOUNT_STATEMENT, [
-                    'terms' => ['url' => 'https://tujitume.com/terms', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
-                    'privacy' => ['url' => 'https://tujitume.com/privacy-policy', 'version' => ActionAcknowledgement::TUJITUME_POLICY_VERSION],
-                ], 'user', $membership->user_id);
+                ActionAcknowledgement::record($membership->user_id, 'account_activation', ($data['consent_locale'] ?? 'en') === 'sw' ? ActionAcknowledgement::ACCOUNT_STATEMENT_SW : ActionAcknowledgement::ACCOUNT_STATEMENT, ActionAcknowledgement::accountPolicies(), 'user', $membership->user_id);
 
                 return $membership->fresh(['user.organizationRole.role']);
             });

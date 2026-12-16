@@ -44,3 +44,23 @@ it('still credits an older deposit row that has no owner recorded', function () 
 
     ($this->status)($this->owner, 'DEP-OLD')->assertOk()->assertJsonPath('status', 'completed');
 });
+
+/*
+ * The app checks a deposit every 5 seconds while the customer answers the M-Pesa prompt. A prompt not answered yet,
+ * and a deposit already credited (a second check, another tab), are normal answers: never a 500.
+ */
+it('answers pending while the customer has not paid yet, and credits nothing', function () {
+    depositRow('DEP-WAIT', $this->owner->id, 'deposit', 'pending');
+
+    ($this->status)($this->owner, 'DEP-WAIT')->assertOk()->assertJsonPath('status', 'pending');
+    expect(LiprPayment::where('reference_id', 'DEP-WAIT')->value('status'))->toBe('pending');
+});
+
+it('answers completed again for a deposit already credited, without crediting it twice', function () {
+    depositRow('DEP-TWICE', $this->owner->id);
+    ($this->status)($this->owner, 'DEP-TWICE')->assertOk()->assertJsonPath('status', 'completed');
+    $credited = \Illuminate\Support\Facades\DB::table('transactions')->where('user_id', $this->owner->id)->count();
+
+    ($this->status)($this->owner, 'DEP-TWICE')->assertOk()->assertJsonPath('status', 'completed');
+    expect(\Illuminate\Support\Facades\DB::table('transactions')->where('user_id', $this->owner->id)->count())->toBe($credited);
+});

@@ -77,7 +77,10 @@ final class Sandbox
             'queue.connections.flow' => ['driver' => 'sync'],
             'queue.default' => config('flow_test.queue', 'flow'),
             // Rate limits live in their own store, which the runner clears between steps (the rate-limit NEG steps keep it)
-            'cache.stores.flow_limiter' => ['driver' => 'file', 'path' => $state.'/limiter'],
+            // FLOW_TEST_RATE_LIMITS=false (browser tests): an array store, so every request starts with no hits
+            'cache.stores.flow_limiter' => config('flow_test.rate_limits', true)
+                ? ['driver' => 'file', 'path' => $state.'/limiter']
+                : ['driver' => 'array'],
             'cache.limiter' => 'flow_limiter',
             // The app cache lives in the sandbox state folder too: snapshots save it (AI "reports ready" batching keeps
             // its counters there) and a reset never touches the developer's own storage/framework/cache
@@ -125,6 +128,12 @@ final class Sandbox
             $overrides['services.lipr.verify_callbacks'] = true;
         }
         $overrides['services.sightengine.enabled'] = false;
+
+        // The frontend under test (npm run dev, Playwright) runs on its own local port: let the browser call the sandbox
+        $overrides['cors.allowed_origins'] = array_values(array_unique(array_merge(
+            (array) config('cors.allowed_origins', []),
+            (array) config('flow_test.frontend_origins', []),
+        )));
 
         if ($fakes['ai'] ?? true) {
             $overrides['ai_review.enabled'] = true;

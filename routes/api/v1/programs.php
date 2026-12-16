@@ -11,41 +11,39 @@ use App\Http\Controllers\CheckoutStripeController;
 
 use App\Http\Controllers\Misc\AnalyticsController;
 use App\Http\Controllers\Misc\MatchController;
-use App\Http\Controllers\Organizations\ExternalReviewerController;
 use App\Http\Controllers\Program\Ai\AiReviewController;
 use App\Http\Controllers\Program\ApplicationRoundProgressController;
+use App\Http\Controllers\Program\GoogleFormImportController;
 use App\Http\Controllers\Program\MEAnalyticsController;
 use App\Http\Controllers\Program\MEController;
 use App\Http\Controllers\Program\MilestonePreAgreementController;
 use App\Http\Controllers\Program\MilestoneVerificationController;
 use App\Http\Controllers\Program\ProgramApplicationController;
 use App\Http\Controllers\Program\ProgramApplicationsOverviewController;
-use App\Http\Controllers\Program\ProgramImportController;
-use App\Http\Controllers\Program\ProgramDashboardStatsController;
 use App\Http\Controllers\Program\ProgramController;
+use App\Http\Controllers\Program\ProgramDashboardStatsController;
 use App\Http\Controllers\Program\ProgramDealRoomController;
 use App\Http\Controllers\Program\ProgramDisbursementController;
 use App\Http\Controllers\Program\ProgramEmailTemplateController;
-use App\Http\Controllers\Program\ProgramMilestoneController;
-use App\Http\Controllers\Program\ProgramMetadataController;
+use App\Http\Controllers\Program\ProgramImportController;
 use App\Http\Controllers\Program\ProgramMediaController;
+use App\Http\Controllers\Program\ProgramMetadataController;
+use App\Http\Controllers\Program\ProgramMilestoneController;
 use App\Http\Controllers\Program\ProgramServiceController;
 use App\Http\Controllers\Program\ProgramSupplierController;
 use App\Http\Controllers\Program\ProgramWalletController;
-use App\Http\Controllers\Program\SiteVisitController;
+use App\Http\Controllers\Program\ReviewerOrderController;
 use App\Http\Controllers\Program\Rounds\ApplicationScoreController;
 use App\Http\Controllers\Program\Rounds\ProgramRoundController;
 use App\Http\Controllers\Program\Rounds\RoundDocumentController;
 use App\Http\Controllers\Program\Rounds\RoundQuestionController;
-use App\Http\Controllers\Program\GoogleFormImportController;
 use App\Http\Controllers\Program\Rounds\RoundReviewerController;
-use App\Http\Controllers\Program\ReviewerOrderController;
+use App\Http\Controllers\Program\SiteVisitController;
 use App\Http\Controllers\Program\SupplierDirectoryController;
 use App\Http\Controllers\TestData\TestApplicationGeneratorController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('programs/{program_id}/sme/applications', [ProgramApplicationController::class, 'application_info']);
-
 
 Route::prefix('/programs')->middleware(['program', 'program.response'])->group(function () {
     Route::get('ai/usage/me', [\App\Http\Controllers\AiUsageController::class, 'me']);
@@ -258,20 +256,19 @@ Route::prefix('/programs')->middleware(['program', 'program.response'])->group(f
         Route::delete('/answers/{question_id}', [RoundQuestionController::class, 'deleteAnswer']);
     });
 
-    //Route::get('reviewer/assigned-rounds', [RoundReviewerController::class, 'rounds']); // added by owen
+    // Route::get('reviewer/assigned-rounds', [RoundReviewerController::class, 'rounds']); // added by owen
     Route::get('reviewer/assigned-rounds', [RoundReviewerController::class, 'rounds']); // added by owen
 
     Route::apiResource('rounds/{round}/reviewers', RoundReviewerController::class)->shallow();
     Route::patch('reviewers/{reviewer}', [RoundReviewerController::class, 'update']); // added by owen
 
     // ─── REVIEWER Assignments & ORDERS ──────────────────────────────────────────────────
-    Route::post('rounds/{round}/reviewers/accept',   [RoundReviewerController::class, 'accept']);
-    Route::post('rounds/{round}/reviewers/decline',  [RoundReviewerController::class, 'decline']);
+    Route::post('rounds/{round}/reviewers/accept', [RoundReviewerController::class, 'accept']);
+    Route::post('rounds/{round}/reviewers/decline', [RoundReviewerController::class, 'decline']);
     Route::post('rounds/{round}/reviewers/{reviewer}/assign-applications', [RoundReviewerController::class, 'assignApplications']);
     Route::delete('rounds/{round}/applications/{application}/assignment', [RoundReviewerController::class, 'unassignApplication']);
-    Route::post('rounds/{round}/applications/{application}/start-review',  [RoundReviewerController::class, 'startReview']);
-    Route::get('rounds/{round}/my-applications',     [RoundReviewerController::class, 'myAssignedApplications']);
-
+    Route::post('rounds/{round}/applications/{application}/start-review', [RoundReviewerController::class, 'startReview']);
+    Route::get('rounds/{round}/my-applications', [RoundReviewerController::class, 'myAssignedApplications']);
 
     Route::get('reviewer/assigned-requests', [RoundReviewerController::class, 'myAssignedRequests']);
     Route::get('reviewer/assignment-counts', [RoundReviewerController::class, 'assignmentCounts']);

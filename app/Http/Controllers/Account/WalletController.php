@@ -448,6 +448,15 @@ class WalletController extends Controller
                     return response()->json(['message' => 'This payment was not a wallet deposit.'], 422);
                 }
 
+                // The app asks every few seconds while the customer answers the prompt: a deposit already credited
+                // (a second check, another tab) and one not paid yet are normal answers, never an error
+                if (strtolower((string) $payment->status) === 'completed') {
+                    return response()->json(['status' => 'completed', 'updated_at' => now()], 200);
+                }
+                if (strtolower((string) $payment->status) !== 'successful') {
+                    return response()->json(['status' => 'pending', 'updated_at' => now()], 200);
+                }
+
             DB::transaction(function () use ($request, $user, &$amount, &$payment)
             {
 

@@ -184,8 +184,8 @@ it('creates the programs as hidden drafts, one at a time, and carries on after a
         ->and(Program::where('program_title', 'Imported Two')->exists())->toBeFalse();
     $round1 = $created->rounds()->where('round_number', 1)->first();
     expect($round1->open_date->toDateString())->toBe('2026-01-10')
-        ->and(\App\Models\Programs\Rounds\RoundCustomQuestion::where("round_id", $round1->id)->count())->toBe(3)
-        ->and(\App\Models\Programs\Rounds\RoundCustomQuestion::where("round_id", $round1->id)->where('question_type', 'file_upload')->first()->options)->toBe(['document', 'photo', 'type:pdf', 'type:image', 'max_files:2'])
+        ->and(\App\Models\Programs\Rounds\RoundCustomQuestion::where('round_id', $round1->id)->count())->toBe(3)
+        ->and(\App\Models\Programs\Rounds\RoundCustomQuestion::where('round_id', $round1->id)->where('question_type', 'file_upload')->first()->options)->toBe(['document', 'photo', 'type:pdf', 'type:image', 'max_files:2'])
         ->and($created->rounds()->where('round_number', 2)->first()->max_advancing)->toBe(20);
 
     // Fixed and started again: P1 is not created twice, P2 is created now
@@ -219,13 +219,13 @@ it('brings in applicants as submitted, with quiet accounts, their answers and th
             ['round_number' => 1, 'round_name' => 'Application', 'status' => 'finished', 'rubric_mode' => 'weighted', 'assignment_type' => 'owner_only', 'assignment_method' => 'manual', 'min_reviewers_required' => 1,
                 'scoring_criteria' => [['name' => 'Viability', 'description' => 'Can it last?', 'weight' => 60, 'scoreRange' => '0-10'], ['name' => 'Impact', 'description' => '', 'weight' => 40, 'scoreRange' => '0-5']],
                 'questions' => [
-                $field(),
-                $field(['question_text' => 'Sectors', 'question_type' => 'checkbox', 'options' => ['Agri', 'Tech']]),
-                $field(['question_text' => 'Employees', 'question_type' => 'number', 'use_in_match_score' => true, 'match_points' => 30, 'match_answers' => ['min' => 3]]),
-            ], 'applications' => [
-                $person('New.Person@Example.org', [['question' => 0, 'response' => 'Amina Farms'], ['question' => 1, 'response' => '["Agri"]'], ['question' => 2, 'response' => '5']], ['amount_requested' => 120000]),
-                $person('known@example.org', [['question' => 0, 'response' => 'Known Ltd'], ['question' => 2, 'response' => '1']], ['business_name' => 'Known Ltd']),
-            ]],
+                    $field(),
+                    $field(['question_text' => 'Sectors', 'question_type' => 'checkbox', 'options' => ['Agri', 'Tech']]),
+                    $field(['question_text' => 'Employees', 'question_type' => 'number', 'use_in_match_score' => true, 'match_points' => 30, 'match_answers' => ['min' => 3]]),
+                ], 'applications' => [
+                    $person('New.Person@Example.org', [['question' => 0, 'response' => 'Amina Farms'], ['question' => 1, 'response' => '["Agri"]'], ['question' => 2, 'response' => '5']], ['amount_requested' => 120000]),
+                    $person('known@example.org', [['question' => 0, 'response' => 'Known Ltd'], ['question' => 2, 'response' => '1']], ['business_name' => 'Known Ltd']),
+                ]],
             ['round_number' => 2, 'round_name' => 'Pitch', 'status' => 'in_review', 'questions' => [$field(['question_text' => 'Pitch summary', 'question_type' => 'long_text'])], 'applications' => [
                 $person('new.person@example.org', [['question' => 0, 'response' => 'We grow food.']], ['submitted_on' => '2026-03-05']),
             ]],
@@ -391,7 +391,7 @@ it('adds Business Coaches like Round Config, invites them only when asked, and r
         // The new team member gets the team invitation, and their place on the team now has its token
         ->and($mails['new.team@example.org'][0]['subject'])->toContain("You've been invited to join")
         ->and(\App\Models\Auth\OrganizationUserRole::where('user_id', $newTeam->id)->value('invitation_token_hash'))->not->toBeNull()
-        ->and(\App\Models\Communication\Notifications::where("receiver_id", $teammate->id)->exists() || $mails->has('team@example.org'))->toBeTrue();
+        ->and(\App\Models\Communication\Notifications::where('receiver_id', $teammate->id)->exists() || $mails->has('team@example.org'))->toBeTrue();
     $this->actingAsOrgOwner()->postJson(IMPORTS."/$id/invite-coaches")->assertStatus(422);
 });
 
@@ -718,7 +718,9 @@ it('carries on a "Let applicants know" that stopped part way, on the next progre
     expect(ProgramImport::find($id)->progress['notify']['status'])->toBe('sent');
     // Starting the import again while emails go out is refused
     $p = ProgramImport::find($id);
-    $pr = $p->progress; $pr['notify']['status'] = 'sending'; $p->forceFill(['progress' => $pr, 'status' => 'partial'])->save();
+    $pr = $p->progress;
+    $pr['notify']['status'] = 'sending';
+    $p->forceFill(['progress' => $pr, 'status' => 'partial'])->save();
     $this->actingAsOrgOwner()->postJson(IMPORTS."/$id/start", ['plan' => $plan])->assertStatus(422);
 });
 
