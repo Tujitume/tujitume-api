@@ -72,3 +72,42 @@ it('pays coaches from the organization\'s main account, charged to the program w
     app()->instance(\App\Service\LiprMpesa\LiprW2W::class, $w2w);
     expect(app(\App\Service\Program\ReviewerPaymentService::class)->pay($order->fresh())['ok'])->toBeTrue();
 });
+
+it('pays a coach from the program owner\'s own wallet when the organization account is short or not set up (for now, 17 Dec 2026)', function () {
+    $coach = payoutCoach($this, 'external');
+    $coach->forceFill(['lipr_wallet' => 'COACH-W'])->save();
+    $this->program->owner->forceFill(['lipr_wallet' => 'OWNER-W'])->save();
+    $this->organization->forceFill(['lipr_wallet' => 'ORG-MAIN'])->save();
+    $this->wallet->forceFill(['balance' => 10000])->save();
+    $order = \App\Models\ReviewerOrder::create([
+        'organization_id' => $this->organization->id, 'reviewer_id' => $coach->id, 'program_id' => $this->program->id, 'round_id' => $this->round->id,
+        'order_type' => 'round_review', 'round_reviewer_id' => DB::table('round_reviewers')->where('user_id', $coach->id)->value('id'),
+        'fee_amount' => 75, 'work_status' => 'approved', 'payment_status' => 'unpaid', 'minimum_apps_to_get_paid' => 1,
+    ]);
+    ReviewerApplicationAssignment::where('reviewer_id', $coach->id)->update(['status' => 'completed', 'reviewer_order_id' => $order->id]);
+    $short = ['success' => false, 'message' => 'Insufficient balance to complete request'];
+    $pay = fn () => app(\App\Service\Program\ReviewerPaymentService::class)->pay($order->fresh());
+
+    // LIPR finds too little in the organization account (seen live): the owner's wallet pays instead
+    $w2w = Mockery::mock(\App\Service\LiprMpesa\LiprW2W::class);
+    $w2w->shouldReceive('sendReviewerPayment')->once()->withArgs(fn ($amount, $to, $from) => $from === 'ORG-MAIN')->andReturn($short);
+    $w2w->shouldReceive('sendReviewerPayment')->once()->withArgs(fn ($amount, $to, $from) => $from === 'OWNER-W' && $to === 'COACH-W' && (float) $amount === 75.0)->andReturn(['success' => true]);
+    app()->instance(\App\Service\LiprMpesa\LiprW2W::class, $w2w);
+    expect($pay()['ok'])->toBeTrue()->and($order->fresh()->payment_status)->toBe('pending');
+
+    // Both short: the order can be tried again, and the owner is told what to do
+    $order->update(['payment_status' => 'failed']);
+    $w2w = Mockery::mock(\App\Service\LiprMpesa\LiprW2W::class);
+    $w2w->shouldReceive('sendReviewerPayment')->twice()->andReturn($short);
+    app()->instance(\App\Service\LiprMpesa\LiprW2W::class, $w2w);
+    $result = $pay();
+    expect($result['ok'])->toBeFalse()->and($result['message'])->toContain('not enough money')->toContain("program owner's own wallet")
+        ->and($order->fresh()->payment_status)->toBe('failed');
+
+    // No organization account at all: the owner's wallet pays
+    $this->organization->forceFill(['lipr_wallet' => null])->save();
+    $w2w = Mockery::mock(\App\Service\LiprMpesa\LiprW2W::class);
+    $w2w->shouldReceive('sendReviewerPayment')->once()->withArgs(fn ($amount, $to, $from) => $from === 'OWNER-W')->andReturn(['success' => true]);
+    app()->instance(\App\Service\LiprMpesa\LiprW2W::class, $w2w);
+    expect($pay()['ok'])->toBeTrue();
+});
