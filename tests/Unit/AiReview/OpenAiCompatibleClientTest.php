@@ -23,6 +23,20 @@ it('strips code fences around JSON', function () {
     expect(client()->complete(ask())->json)->toBe(['a' => 2]);
 });
 
+it('finds the report after a sentence that holds a brace of its own', function () {
+    expect(client()->parseJson('Plan: give {one score} each. {"summary":"s","scores":[{"criterion":"Impact","score":7}]}'))
+        ->toBe(['summary' => 's', 'scores' => [['criterion' => 'Impact', 'score' => 7]]])
+        ->and(client()->parseJson("{\n\n\n\n   "))->toBeNull();
+});
+
+it('asks for JSON in the prompt alone, with no reply format, for a provider set to neither (DeepInfra)', function () {
+    Http::fake(['*' => Http::response(['choices' => [['message' => ['content' => '{"a":3}'], 'finish_reason' => 'stop']]])]);
+    expect(client(['supports_json_mode' => false])->complete(ask())->json)->toBe(['a' => 3])
+        ->and(config('ai_review.providers.deepinfra.supports_json_schema'))->toBeFalse()
+        ->and(config('ai_review.providers.deepinfra.supports_json_mode'))->toBeFalse();
+    Http::assertSent(fn ($req) => ! isset($req['response_format']) && str_contains(json_encode($req['messages']), 'Reply with a single JSON object only'));
+});
+
 it('classifies a 429 with Retry-After', function () {
     Http::fake(['*' => Http::response(['error' => 'slow down'], 429, ['Retry-After' => '17'])]);
     try { client()->complete(ask()); } catch (LlmException $e) {

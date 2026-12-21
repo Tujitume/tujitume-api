@@ -410,13 +410,12 @@ class WalletController extends Controller
     }
 
 
-    public function lipr_deposit_status(Request $request, NotificationService $notification)
+    public function lipr_deposit_status(Request $request)
     {
         if (!Auth::check()) {
             return response()->json(['message' => 'Unauthorized!'], 401);
         }
         $user = Auth::user();
-        $amount = null;
 
         try {
             $request->validate([
@@ -424,16 +423,14 @@ class WalletController extends Controller
                 //'amount' => 'required|numeric',//KES
             ]);
 
-
-                $payment = LiprPayment::where('reference_id', $request->referenceId)
-                    //->where('user_id', $user->id)
-                    ->lockForUpdate()->first();
+                $payment = LiprPayment::where('reference_id', $request->referenceId)->first();
 
                 if (!$payment) {
                     return response()->json([ 'status' => 'pending', 'updated_at' => now() ],200);
                 }
 
-                if (strtolower($payment->status) === "failed") {
+                $status = strtolower((string) $payment->status);
+                if (in_array($status, \App\Service\LiprMpesa\WalletDepositCredit::FAILED, true)) {
                     return response()->json([
                         'status' => 'failed', 'updated_at' => now(),
                         'message' =>  'Customer rejected payment or did not pay',
@@ -448,49 +445,22 @@ class WalletController extends Controller
                     return response()->json(['message' => 'This payment was not a wallet deposit.'], 422);
                 }
 
-                // The app asks every few seconds while the customer answers the prompt: a deposit already credited
-                // (a second check, another tab) and one not paid yet are normal answers, never an error
-                if (strtolower((string) $payment->status) === 'completed') {
-                    return response()->json(['status' => 'completed', 'updated_at' => now()], 200);
-                }
-                if (strtolower((string) $payment->status) !== 'successful') {
-                    return response()->json(['status' => 'pending', 'updated_at' => now()], 200);
-                }
-
-            DB::transaction(function () use ($request, $user, &$amount, &$payment)
-            {
-
-                if ($payment->status === 'completed') {
-                    throw new \Exception('Payment already completed.', 409);
-                }
-
-                if (strtolower($payment->status) !== 'successful') {
-                    throw new \Exception('Payment not ready for crediting.', 422);
-                }
-                $amount = $payment->amount;
-                //Balance Update $
-                $this->balance->updateBalance($user->id, $amount, 'lipr');
-                $payment->update([ 'status' => 'completed' ]);
-
-                //Transaction
-                $this->transaction->create(
-                    $user->id,'deposit','lipr', $payment->amount, $request->referenceId
-                );
-            });
-
-            //NotificationService
-            $link = 'account';
-            if(in_array((int) $user->user_type_id, [3, 4, 5], true)){
-                $link = 'overview/account';
+            // The deposit records the payment as pending when the prompt is sent: until LIPR's result arrives the answer
+            // is "pending", not an error (it used to be a 500 "Payment not ready for crediting" on every check)
+            if ($status !== 'successful' && $status !== 'completed') {
+                return response()->json(['status' => 'pending', 'updated_at' => now()], 200);
             }
-            $text = 'Hi, your wallet was credited by KES '. $amount .' from deposit.';
-            $notification->create($user->id, $user->id, $text, $link, 'deposit');
-            //NotificationService
+
+            // Credited here, or already by LIPR's callback (or an earlier check): the same answer either way
+            \App\Service\LiprMpesa\WalletDepositCredit::credit((string) $payment->reference_id, (int) $user->id);
 
             return response()->json([
                 'status' => 'completed',
                 'updated_at' => now(),
             ],200);
+        }
+        catch (ValidationException $e) {
+            return response()->json(['message' => 'Validation failed.', 'errors' => $e->errors()], 422);
         }
         catch (\Exception $e) {
             ErrorLogService::report($e, [

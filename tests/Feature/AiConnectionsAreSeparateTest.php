@@ -26,13 +26,15 @@ it('gives application review DeepInfra as the main provider, with OpenAI then Gr
 });
 
 it('reads AI_REVIEW_FALLBACKS: empty = OpenAI then Groq, a list = that list, none = no backup', function () {
+    // Set where env() reads it first ($_SERVER, as in a parallel run's worker) as well as in $_ENV, and restore both
     $read = function (string $value) {
-        $before = $_ENV['AI_REVIEW_FALLBACKS'] ?? null;
-        $_ENV['AI_REVIEW_FALLBACKS'] = $value;
+        $before = [$_ENV['AI_REVIEW_FALLBACKS'] ?? null, $_SERVER['AI_REVIEW_FALLBACKS'] ?? null];
+        $_ENV['AI_REVIEW_FALLBACKS'] = $_SERVER['AI_REVIEW_FALLBACKS'] = $value;
         try {
             return (require config_path('ai_review.php'))['fallbacks'];
         } finally {
-            if ($before === null) unset($_ENV['AI_REVIEW_FALLBACKS']); else $_ENV['AI_REVIEW_FALLBACKS'] = $before;
+            if ($before[0] === null) unset($_ENV['AI_REVIEW_FALLBACKS']); else $_ENV['AI_REVIEW_FALLBACKS'] = $before[0];
+            if ($before[1] === null) unset($_SERVER['AI_REVIEW_FALLBACKS']); else $_SERVER['AI_REVIEW_FALLBACKS'] = $before[1];
         }
     };
 

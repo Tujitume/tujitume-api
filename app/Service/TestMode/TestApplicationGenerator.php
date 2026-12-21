@@ -36,6 +36,12 @@ class TestApplicationGenerator
 {
     private const MIXED = ['small' => 40, 'medium' => 40, 'large' => 20];
 
+    /**
+     * True only while this generator submits as one of its test applicants (set in code, never by a request): the
+     * program's minimum match score does not stop a test application, so a round can be filled whatever its rules.
+     */
+    public static bool $submitting = false;
+
     public function __construct(private User $actor, private string $batch)
     {
     }
@@ -401,9 +407,12 @@ class TestApplicationGenerator
         $level = DB::transactionLevel();
         $sanctum->setUser($user);
         $web->setUser($user);
+        $submitting = self::$submitting;
+        self::$submitting = true;
         try {
             return $work();
         } finally {
+            self::$submitting = $submitting;
             while (DB::transactionLevel() > $level) DB::rollBack();
             $previous ? $sanctum->setUser($previous) : $sanctum->forgetUser();
             $previous ? $web->setUser($previous) : $web->forgetUser();

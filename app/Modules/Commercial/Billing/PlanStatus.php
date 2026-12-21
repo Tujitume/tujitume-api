@@ -53,6 +53,8 @@ class PlanStatus
             'ends_on' => $endsOn?->toDateString(),
             'days_left' => $endsOn ? max(0, (int) $today->diffInDays($endsOn, false)) : null,
             'trial_days' => (int) config('commercial.starter.days', 7),
+            // Opened by Request a Proposal / Start a Pilot: when the trial ends unpaid the account is locked until it is paid
+            'locks_after_trial' => $contract->startsWithTrial() && \App\Modules\Commercial\Intake\RequestOnly::openedByRequest($contract->organization_id ? (int) $contract->organization_id : null),
             // The plan stops on ends_on (contract end) instead of renewing with the next invoice
             'renews' => $state === 'active' && $endsOn !== null && (! $contract->end_date || ! Carbon::parse($contract->end_date)->equalTo($endsOn)),
             'invoice' => $pay ? self::invoice($pay) : null,

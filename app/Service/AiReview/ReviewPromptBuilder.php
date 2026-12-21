@@ -32,7 +32,8 @@ RULES
 TXT;
     }
 
-    public function schema(bool $withScores): array
+    /** @param array<int,string> $criteria the round's criterion names: a provider that enforces the schema can then only name one of them */
+    public function schema(bool $withScores, array $criteria = []): array
     {
         $schema = [
             'type' => 'object',
@@ -43,10 +44,11 @@ TXT;
             ],
         ];
         if ($withScores) {
+            $names = array_values(array_unique(array_filter(array_map(fn ($n) => trim((string) $n), $criteria), fn ($n) => $n !== '')));
             $schema['required'][] = 'scores';
             $schema['properties']['scores'] = ['type' => 'array', 'items' => [
                 'type' => 'object', 'required' => ['criterion', 'score', 'rationale'],
-                'properties' => ['criterion' => ['type' => 'string'], 'score' => ['type' => 'number'], 'max' => ['type' => 'number'], 'rationale' => ['type' => 'string']],
+                'properties' => ['criterion' => $names ? ['type' => 'string', 'enum' => $names] : ['type' => 'string'], 'score' => ['type' => 'number'], 'max' => ['type' => 'number'], 'rationale' => ['type' => 'string']],
             ]];
         }
 
@@ -94,9 +96,10 @@ TXT;
             return "<applicant_data id=\"{$head}\">\n{$b['text']}\n</applicant_data>";
         })->implode("\n");
 
+        // The exact shape, written out: a provider that does not enforce the schema follows it from here
         $task = $withScores
-            ? 'Return {"summary","scores","missing_items"}. Give one score per scoring criterion with a short, plain-language rationale written for the Business Coach (one or two sentences). The summary is two or three sentences. Do not write findings.'
-            : 'Return {"summary","missing_items"}. The summary is two or three sentences. Do not give scores or findings.';
+            ? 'Return one JSON object exactly like {"summary": "...", "scores": [{"criterion": "<exact criterion name>", "score": <number>, "max": <number>, "rationale": "..."}], "missing_items": ["..."]}. "scores" is a list with one entry per scoring criterion, each with a short, plain-language rationale written for the Business Coach (one or two sentences). The summary is two or three sentences. Do not write findings.'
+            : 'Return one JSON object exactly like {"summary": "...", "missing_items": ["..."]}. The summary is two or three sentences. Do not give scores or findings.';
 
         return [
             ['role' => 'system', 'content' => $this->system()],

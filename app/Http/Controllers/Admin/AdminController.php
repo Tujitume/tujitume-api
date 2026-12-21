@@ -344,9 +344,12 @@ class AdminController extends Controller
     }
 
 
-    public function deleteUser(Request $id)
+    public function deleteUser(Request $request, $id)
     {
         $user = User::with('balance')->find($id);
+        if (! $user) {
+            return $this->deleteUserResult($request, 'This user no longer exists.', 404);
+        }
         $type = $user->user_type_id;
 
 //        if($id != Auth::id()){
@@ -354,18 +357,14 @@ class AdminController extends Controller
 //        }
 
         if($user->balance?->balance > 0){
-            return response(['message' => 'Account deletion not allowed. Account has available balance.'],400);
+            return $this->deleteUserResult($request, 'Account deletion not allowed. Account has available balance.', 400);
         }
 
         //deletion eligibility checks
         $checker = new AccountDeletionEligibilityService($user);
 
         if( !$checker->isDeletable() ){
-            return response()->json([
-                'message' => 'Account deletion is not allowed',
-                'reasons' => $checker->preventingReason(),
-            ], 400);
-
+            return $this->deleteUserResult($request, 'Account deletion is not allowed', 400, $checker->preventingReason());
         }
 
         \Illuminate\Support\Facades\DB::beginTransaction();
@@ -417,7 +416,7 @@ class AdminController extends Controller
                         unlink($filePath);
                     }
                 }
-                $cap->delete();
+                $cap?->delete();
                 $capitals = CapitalOffer::where('user_id', $id)->get();
                 foreach ($capitals as $capital) {
                     $filePath = public_path($capital->offer_brief_pdf);
@@ -474,19 +473,28 @@ class AdminController extends Controller
 
             User::where('id',$id)->delete();
             DB::commit();
-            return response(['message' => 'Account removed. All documents deleted.'],200);
+            return $this->deleteUserResult($request, 'Account removed. All documents deleted.', 200);
         }
-        catch (\Exception $e) {
+        catch (\Throwable $e) {
             DB::rollBack();
 
             ErrorLogService::report($e, [
                 'input' => request()->except(['password', 'token']),
             ]);
 
-            return response()->json([
-                'message' => 'Something went wrong, please try again later.'
-            ], 500);
+            return $this->deleteUserResult($request, 'Something went wrong, please try again later.', 500);
         }
+    }
+
+    /** The admin Users page gets a redirect with a message; a JSON caller gets the same message as JSON. */
+    private function deleteUserResult(Request $request, string $message, int $status, array $reasons = [])
+    {
+        if ($request->expectsJson()) {
+            return response()->json($reasons ? ['message' => $message, 'reasons' => $reasons] : ['message' => $message], $status);
+        }
+        $why = implode(' ', array_filter(array_map(fn ($r) => is_array($r) ? ($r['message'] ?? null) : $r, $reasons)));
+
+        return redirect()->route('users')->with($status === 200 ? 'success' : 'error', $why ? "$message: $why" : $message);
     }
 
     // ==================== Disputes ====================

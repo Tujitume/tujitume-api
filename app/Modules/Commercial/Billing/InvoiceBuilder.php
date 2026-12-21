@@ -121,6 +121,8 @@ class InvoiceBuilder
             // The first invoice of a 7-day trial tells them the trial started and that payment is due when it ends
             if ($invoice->kind === 'first' && Contract::find($invoice->contract_id)?->startsWithTrial()) {
                 $data += ['trial' => true, 'days' => (int) config('commercial.starter.days', 7), 'due_date_label' => $invoice->due_date?->format('j F Y')];
+                // An account opened by a request is locked if the trial ends unpaid: it is told, with a link that pays without signing in
+                if (\App\Modules\Commercial\Intake\RequestOnly::openedByRequest((int) $invoice->organization_id)) $data += ['locks' => true, 'trial_pay_url' => $invoice->payUrl()];
             }
             app(CommercialNotifier::class)->customer('commercial.invoice_issued', OrgAccess::accountAdmins((int) $invoice->organization_id), $data);
         } else {

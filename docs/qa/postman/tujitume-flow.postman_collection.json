@@ -1,6 +1,6 @@
 {
     "info": {
-        "_postman_id": "99e4bbb5-4be6-4fc2-8f04-042ceb010a6c",
+        "_postman_id": "4d1b8084-6a13-4759-8232-85cde5ff5487",
         "name": "Tujitume program flow (generated)",
         "description": "Generated from tests/Flow/spec by `php artisan flow:postman --env=flow`. Do not edit: regenerate.\nRun against a sandbox server only (FLOW_TEST_MODE=true). See docs/qa/newman.md.",
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
@@ -3805,7 +3805,7 @@
                     ]
                 },
                 {
-                    "name": "S1.11 admin1 launches the contract (active; first invoice USD 3,700 issued and emailed; 300 credits)",
+                    "name": "S1.11 admin1 launches the contract (active; first invoice USD 3,700 issued; the trial email tells the owner the account locks if the trial ends unpaid, with a pay link; 300 credits)",
                     "request": {
                         "method": "POST",
                         "header": [],

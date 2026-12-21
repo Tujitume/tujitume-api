@@ -94,9 +94,12 @@ class ReviewerPaymentService
                     // DECISION-2: the coach reviewed without payouts; now they are reminded to set them up
                     return ['error' => "{$name} has no LIPR wallet set up yet, so they cannot be paid. We have reminded them to set one up.", 'remind' => $reviewer];
                 }
-                // DECISION-4/5 (owner, 27 Nov): charged to the program wallet, sent from the organization's main LIPR account
+                // DECISION-4/5 (owner, 27 Nov): charged to the program wallet, sent from the organization's main LIPR account.
+                // For now (owner, 17 Dec 2026) the program owner's personal LIPR wallet pays when the organization account is
+                // not set up or LIPR finds too little money in it, so a coach is not left unpaid.
                 $mainAccount = \App\Service\Program\OrganizationMainWallet::account($program);
-                if (! $mainAccount) {
+                $ownerWallet = filled($owner?->lipr_wallet) ? trim((string) $owner->lipr_wallet) : null;
+                if (! $mainAccount && ! $ownerWallet) {
                     return ['error' => \App\Service\Program\OrganizationMainWallet::MISSING];
                 }
                 if (! $wallet) {
@@ -112,7 +115,9 @@ class ReviewerPaymentService
                     'order' => $lockedOrder,
                     'amount' => $amount,
                     'reviewer_wallet' => trim((string) $reviewer->lipr_wallet),
-                    'owner_wallet' => $mainAccount, // the payer: the organization's main account (DECISION-5)
+                    'owner_wallet' => $mainAccount ?: $ownerWallet, // the payer: the organization's main account (DECISION-5)
+                    'fallback_wallet' => $mainAccount && $ownerWallet && $ownerWallet !== $mainAccount ? $ownerWallet : null,
+                    'organization_wallet' => $mainAccount,
                 ];
             });
 
@@ -143,10 +148,27 @@ class ReviewerPaymentService
 
             LOG::info('Reviewer LIPR payment transfer result', ['order_id' => $order->id, 'transfer' => $transfer]);
 
+            // The organization account is short at LIPR: the owner's personal wallet pays instead (for now, see above)
+            $refusal = (string) ($transfer['message'] ?? implode(' ', $transfer['errors'] ?? []));
+            if (! ($transfer['success'] ?? false) && $payment['fallback_wallet'] && preg_match('/insufficient|balance/i', $refusal)) {
+                Log::info('Reviewer payment: organization account short, paying from the owner\'s wallet', ['order_id' => $order->id, 'reason' => $refusal]);
+                $transfer = $this->liprW2W->sendReviewerPayment($payment['amount'], $payment['reviewer_wallet'], $payment['fallback_wallet'], $payment['order']);
+                LOG::info('Reviewer LIPR payment transfer result (owner wallet)', ['order_id' => $order->id, 'transfer' => $transfer]);
+            }
+
             if (! ($transfer['success'] ?? false)) {
                 $payment['order']->update(['payment_status' => 'failed']);
                 $reason = $transfer['message'] ?? implode(' ', $transfer['errors'] ?? []) ?: 'LIPR did not accept the transfer';
                 Log::warning('Reviewer LIPR payment was refused', ['order_id' => $order->id, 'reason' => $reason]);
+
+                // Too little money at LIPR is something the owner can fix, so say so; other refusals stay generic
+                if (preg_match('/insufficient|balance/i', (string) $reason)) {
+                    $tried = $payment['owner_wallet'] === $payment['organization_wallet']
+                        ? 'the organization wallet'.($payment['fallback_wallet'] ? " or the program owner's own wallet" : '')
+                        : "the program owner's own wallet (the organization wallet is not set up)";
+
+                    return ['ok' => false, 'message' => "LIPR refused this payment: there is not enough money in {$tried}. Deposit to the Organization wallet, then try again."];
+                }
 
                 return ['ok' => false, 'message' => 'Something went wrong while sending this payment. Please try again.'];
             }

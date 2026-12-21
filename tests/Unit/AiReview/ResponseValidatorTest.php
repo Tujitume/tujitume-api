@@ -21,6 +21,33 @@ it('rejects malformed output', function () {
     expect($v->validate(['summary' => 's', 'findings' => []], ['Impact'], true)['errors'])->toContain('scores must be an array');
 });
 
+it('drops an extra entry that is not a criterion when every criterion is scored, and flags it when one is missing', function () {
+    $v = new ResponseValidator();
+    $rubric = [['name' => 'Impact', 'max' => 10], ['name' => 'Viability', 'max' => 10]];
+    $scores = [['criterion' => 'Impact', 'score' => 7, 'rationale' => 'r'], ['criterion' => 'Viability', 'score' => 6, 'rationale' => 'r']];
+
+    // "missing_items" put in the scores list by mistake (seen live): it never counts and needs no repair
+    $extra = $v->validate(['summary' => 's', 'scores' => [...$scores, ['criterion' => 'missing_items', 'score' => ['Tax certificate']]]], $rubric, true);
+    expect($extra['errors'])->toBe([])->and($extra['rubric_issues'])->toBe([])
+        ->and(array_column($extra['data']['scores'], 'criterion'))->toBe(['Impact', 'Viability']);
+
+    // A criterion under another name: the unknown name and the unscored criterion are both reported
+    $renamed = $v->validate(['summary' => 's', 'scores' => [$scores[0], ['criterion' => 'Business viability', 'score' => 6, 'rationale' => 'r']]], $rubric, true);
+    expect(implode(' ', $renamed['rubric_issues']))->toContain('"Business viability" is not one of')->toContain('no score for criterion "Viability"');
+});
+
+it('reads scores keyed by criterion and a rationale under another name, as a model writes them without the schema', function () {
+    $rubric = [['name' => 'Business viability', 'max' => 10], ['name' => 'Market opportunity', 'max' => 10], ['name' => 'Impact', 'max' => 10]];
+    $out = (new ResponseValidator())->validate(['summary' => 's', 'scores' => [
+        'business_viability' => ['score' => 7, 'reason' => 'Sales grew.'],
+        'market_opportunity' => ['criterion' => 'Market opportunity', 'score' => 6, 'justification' => 'A clear market.'],
+        'Impact' => ['score' => 8, 'rationale' => 'Jobs created.'],
+    ]], $rubric, true);
+    expect($out['errors'])->toBe([])->and($out['rubric_issues'])->toBe([])
+        ->and(array_column($out['data']['scores'], 'rationale', 'criterion'))
+        ->toBe(['Business viability' => 'Sales grew.', 'Market opportunity' => 'A clear market.', 'Impact' => 'Jobs created.']);
+});
+
 it('maps a criterion echoed with its description and checks each score against its range (ISSUE-35)', function () {
     $v = new \App\Service\AiReview\ResponseValidator();
     $rubric = [['name' => 'Market demand', 'max' => 100], ['name' => 'Plan clarity', 'max' => 100]];

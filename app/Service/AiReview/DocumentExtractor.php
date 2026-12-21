@@ -332,12 +332,27 @@ class DocumentExtractor
     public function isExcluded(?string $value): bool
     {
         if (! $value) return false;
-        $slug = trim(preg_replace('/[^a-z0-9]+/', '_', strtolower($value)), '_');
+        // Whole words: "id" is an ID card ("National ID", "id-front.jpg"), never the letters inside "GreenGrid" or "guide"
+        $words = $this->words($value);
+        $padded = '_'.implode('_', $words).'_';
+        $compact = implode('', $words);
         foreach (config('ai_review.excluded_document_types', []) as $type) {
-            $type = trim(preg_replace('/[^a-z0-9]+/', '_', strtolower($type)), '_');
-            if ($type !== '' && ($slug === $type || str_contains($slug, $type))) return true;
+            $parts = $this->words((string) $type);
+            if (! $parts) continue;
+            if (str_contains($padded, '_'.implode('_', $parts).'_')) return true;
+            // Run together ("passportscan", "taxpin"): only names too long to hide inside an ordinary word
+            $joined = implode('', $parts);
+            if (strlen($joined) > 2 && str_contains($compact, $joined)) return true;
         }
 
         return false;
+    }
+
+    /** @return array<int,string> lower-case words, camelCase split ("NationalID" → national, id) */
+    private function words(string $value): array
+    {
+        $value = (string) preg_replace('/([a-z])([A-Z])/', '$1 $2', $value);
+
+        return array_values(array_filter(preg_split('/[^a-z0-9]+/', strtolower($value)) ?: [], fn ($w) => $w !== ''));
     }
 }

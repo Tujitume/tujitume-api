@@ -94,11 +94,12 @@ class ServiceListsTest extends TestCase
     {
         $a = $this->service($this->provider, ['name' => 'Audit']);
         $b = $this->service($this->provider, ['name' => 'Logistics', 'category' => 'transport']);
+        // Fixed names: a random one can be "Amina" too (a common fake first name), and the search below must find only her
         foreach (range(1, 14) as $i) {
-            $this->booking($a, User::factory()->create(['user_type_id' => 1]));
+            $this->booking($a, User::factory()->create(['user_type_id' => 1, 'first_name' => 'Customer', 'last_name' => "Number {$i}", 'email' => "customer{$i}@example.test"]));
         }
         $this->booking($b, $this->customer, ['note' => 'Need it soon']);
-        $this->booking($a, User::factory()->create(['user_type_id' => 1]), ['status' => 'confirmed']); // not a request any more
+        $this->booking($a, User::factory()->create(['user_type_id' => 1, 'first_name' => 'Customer', 'last_name' => 'Confirmed', 'email' => 'customer.confirmed@example.test']), ['status' => 'confirmed']); // not a request any more
         $this->booking($this->service($this->other), $this->customer); // another provider's
 
         // the inbox: pending requests only

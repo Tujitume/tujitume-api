@@ -299,7 +299,8 @@ class DemoRequestFlowTest extends TestCase
 
         $first = $this->actingAs($admin, 'admin')->post(route('admin.demo_requests.commercial', [$r, 'proposal']));
         $lead = \App\Modules\Commercial\Models\Lead::firstOrFail();
-        $first->assertRedirect(url('/admin/commercial').'#/leads/'.$lead->id);
+        // The staff panel is on the API's address (ADMIN_URL / API_BASE_URL), which need not be APP_URL (the website)
+        $first->assertRedirect(\App\Support\AdminUrl::to('/admin/commercial').'#/leads/'.$lead->id);
         $this->assertSame('request_proposal', $lead->source);
         $this->assertSame((int) $r->trial_user_id, (int) $lead->account_user_id);
         $this->assertSame(strtolower($r->email), $lead->contact_email);

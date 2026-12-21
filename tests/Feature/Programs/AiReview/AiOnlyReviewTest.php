@@ -5,6 +5,7 @@ use App\Models\Programs\Ai\ApplicationAiReview;
 use App\Models\Programs\Rounds\ApplicationScore;
 use App\Service\AiReview\AiReviewDispatcher;
 use App\Service\AiReview\AiSystemUser;
+use App\Service\AiReview\LlmResponse;
 use Tests\Feature\Programs\AiReview\AiReviewTestCase;
 
 uses(AiReviewTestCase::class);
@@ -95,6 +96,30 @@ it('never sends notifications to the system AI user', function () {
     expect($system->user_type_id)->toBeNull(); // so it appears in no reviewer or provider list
 });
 
+it('asks afresh, without the reply format and with more room, when a reply is cut off at the token limit', function () {
+    $this->aiRound('ai_only');
+    // Seen live: the model got stuck inside the JSON until the token limit
+    $cut = new LlmResponse("{\n  \"summary\": \"Strong growth\n\n\n\n\n", null, 7000, 2500, 'length', 'groq', 'fake-model');
+    $this->llm->push($cut, $this->report());
+    app(AiReviewDispatcher::class)->dispatchFor($this->application);
+
+    [$first, $second] = $this->llm->requests;
+    expect(ApplicationAiReview::first()->status)->toBe('ready')->and(ApplicationAiReview::first()->quality['schema_repairs'])->toBe(1)
+        // The reply format names only this round's criteria
+        ->and($first->jsonSchema['properties']['scores']['items']['properties']['criterion']['enum'])->toBe(['Impact', 'Viability'])
+        // The second try is the same question asked again, never the stuck reply sent back
+        ->and($second->jsonSchema)->toBeNull()->and($second->maxTokens)->toBeGreaterThan($first->maxTokens)
+        ->and(count($second->messages))->toBe(count($first->messages) + 1)
+        ->and(json_encode($second->messages))->not->toContain('Strong growth')->not->toContain('Your reply was invalid');
+
+    // Cut off twice: the review stops after the second try and says why
+    ApplicationAiReview::query()->delete();
+    $this->llm->requests = [];
+    $this->llm->push($cut, $cut);
+    app(AiReviewDispatcher::class)->dispatchFor($this->application);
+    expect(count($this->llm->requests))->toBe(2)
+        ->and(ApplicationAiReview::first()->error)->toContain('cut off at the token limit');
+});
 it('asks once more when the answer is off the rubric, and is ready when the repair fits (ISSUE-35)', function () {
     $this->aiRound('ai_only');
     $off = $this->report(['scores' => [0 => ['score' => 100, 'rationale' => '']]]);

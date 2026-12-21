@@ -14,7 +14,7 @@ function tx(array $o): Transactions
 beforeEach(function () {
     $this->me = User::factory()->create(['first_name' => 'Mina', 'last_name' => 'Me', 'user_type_id' => 1]);
     $this->other = User::factory()->create(['first_name' => 'Otto', 'last_name' => 'Other', 'user_type_id' => 1]);
-    $this->stranger = User::factory()->create(['user_type_id' => 1]);
+    $this->stranger = User::factory()->create(['first_name' => 'Sam', 'last_name' => 'Stranger', 'user_type_id' => 1]); // fixed: a random name could hold "otto"
 
     tx(['user_id' => $this->me->id, 'type' => 'deposit', 'direction' => 'credit', 'net_amount' => 500, 'gross_amount' => 520, 'fee_amount' => 20, 'reference_id' => 'REF-A']);
     tx(['user_id' => $this->me->id, 'type' => 'withdraw', 'direction' => 'debit', 'net_amount' => 200, 'gross_amount' => 200, 'method' => 'bank_transfer', 'reference_id' => 'REF-B']);

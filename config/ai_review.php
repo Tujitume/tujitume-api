@@ -116,8 +116,11 @@ return [
             'model' => env('DEEPINFRA_MODEL', 'openai/gpt-oss-120b'),
             'vision_model' => env('DEEPINFRA_VISION_MODEL'),
             'extra' => array_filter(['reasoning_effort' => env('DEEPINFRA_REASONING_EFFORT', 'low')]),
-            'supports_json_schema' => env('DEEPINFRA_JSON_SCHEMA', true),
-            'supports_json_mode' => env('DEEPINFRA_JSON_MODE', true),
+            // Off: with a reply format (json_schema or json_object) gpt-oss-120b here got stuck until the token limit on most
+            // reviews (live simulation, 2026-12-11: ~2,500 wasted output tokens and a second call per application). Asked
+            // in the prompt for JSON only, it answers cleanly; the reply is still checked against the schema in code.
+            'supports_json_schema' => env('DEEPINFRA_JSON_SCHEMA', false),
+            'supports_json_mode' => env('DEEPINFRA_JSON_MODE', false),
             'context_tokens' => (int) env('DEEPINFRA_CONTEXT_TOKENS', 128000),
             'max_output_tokens' => (int) env('DEEPINFRA_MAX_OUTPUT', 4096),
             'limits' => ['rpm' => (int) env('DEEPINFRA_RPM', 60), 'tpm' => (int) env('DEEPINFRA_TPM', 1000000), 'rpd' => (int) env('DEEPINFRA_RPD', 20000), 'reset_tz' => 'UTC'],

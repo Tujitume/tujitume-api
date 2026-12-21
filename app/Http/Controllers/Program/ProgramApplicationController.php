@@ -528,8 +528,9 @@ class ProgramApplicationController extends Controller
 
             // The program's minimum match score is checked here, on the score the server just worked out from the answers
             // (never one sent by the browser), so it cannot be bypassed by calling the API directly. Rolls everything back.
+            // Test Mode's generator is the one exception: its test applications are submitted whatever their score.
             $minimum = $program->match_score_limit;
-            if ($program->use_match_score && $minimum !== null && $scoreResult['match_score'] !== null && (float) $scoreResult['match_score'] < (float) $minimum) {
+            if (! \App\Service\TestMode\TestApplicationGenerator::$submitting && $program->use_match_score && $minimum !== null && $scoreResult['match_score'] !== null && (float) $scoreResult['match_score'] < (float) $minimum) {
                 throw ValidationException::withMessages([
                     'match_score' => ["Your match score of {$scoreResult['match_score']}% is below this program's minimum of {$minimum}%, so the application cannot be submitted. Improve your answers and try again."],
                 ]);

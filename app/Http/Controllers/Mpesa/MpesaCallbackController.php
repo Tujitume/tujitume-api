@@ -112,6 +112,12 @@ class MpesaCallbackController extends Controller
 
             $lipr = $this->recordLiprPayment($referenceId, $transactionId, $status, $amount, $amountUsd);
 
+            // A wallet deposit (Account › Add Funds) is credited as soon as LIPR reports it paid, so it reaches the wallet
+            // even when the page stopped checking before LIPR answered. Once only (WalletDepositCredit locks the row).
+            if ($lipr->purpose === 'deposit' && (int) $lipr->user_id > 0 && strtolower((string) $status) === 'successful') {
+                \App\Service\LiprMpesa\WalletDepositCredit::credit((string) $referenceId, (int) $lipr->user_id);
+            }
+
             return response()->json(['message' => 'Callback received'], 200);
         } catch (\Exception $e) {
             ErrorLogService::report($e, [

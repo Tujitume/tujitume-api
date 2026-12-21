@@ -599,7 +599,7 @@ steps:
     ui: "Staff console › Contracts › contract"
 
   - id: S1.11
-    title: admin1 launches the contract (active; first invoice USD 3,700 issued and emailed; 300 credits)
+    title: "admin1 launches the contract (active; first invoice USD 3,700 issued; the trial email tells the owner the account locks if the trial ends unpaid, with a pay link; 300 credits)"
     finding: F-107
     actor: admin1
     at: "D-3 09:00"
@@ -611,7 +611,7 @@ steps:
         - { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: first }, count: 1, has: { status: issued, total_minor: 370000, due_date: "{{D+11}}" } }
         - { table: commercial_credit_allotments, where: { contract_id: "{{ref:contract.id}}" }, sum: { column: credits_total, approx: 300 } }
       mail:
-        - { to: po@hff.test, subject: "from Tujitume" }
+        - { to: po@hff.test, subject: "7-day Tujitume trial has started", text: "your account is locked", link: /invoice/ }
     capture:
       invoice.first.pay_token: { mail: { to: po@hff.test, link: /invoice/ }, regex: '~/invoice/([A-Za-z0-9]+)~' }
       invoice.first.id: { db: { table: commercial_invoices, where: { contract_id: "{{ref:contract.id}}", kind: first }, column: id } }
