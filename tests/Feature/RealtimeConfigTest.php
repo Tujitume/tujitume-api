@@ -29,4 +29,17 @@ describe('Real-time config for the frontend', function () {
         Config::set('broadcasting.connections.pusher.key', null);
         $this->getJson('/api/v1/config/realtime')->assertOk()->assertExactJson(['enabled' => false]);
     });
+
+    it('never sends a public browser to the browser own loopback address', function () {
+        Config::set('broadcasting.default', 'pusher');
+        Config::set('broadcasting.connections.pusher.key', 'public-key');
+        Config::set('broadcasting.connections.pusher.client', ['host' => '127.0.0.1', 'port' => 6001, 'scheme' => 'https']);
+        Config::set('app.url', 'https://api.tujitume.com');
+
+        $this->getJson('/api/v1/config/realtime')
+            ->assertOk()
+            ->assertJsonPath('host', 'api.tujitume.com')
+            ->assertJsonPath('port', 443)
+            ->assertJsonPath('scheme', 'https');
+    });
 });

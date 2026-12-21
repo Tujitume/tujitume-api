@@ -17,7 +17,20 @@ class RealtimeConfigController
         $pusher = config('broadcasting.connections.pusher');
         $client = $pusher['client'] ?? [];
 
-        if (config('broadcasting.default') !== 'pusher' || empty($pusher['key']) || empty($client['host'])) {
+        // A loopback address is valid for the websocket daemon itself, but it must never be handed to a browser
+        // visiting the public site: there it means the customer's own computer. Use the API's public host and its
+        // reverse-proxied HTTPS socket instead. Local development requests keep their loopback configuration.
+        $host = (string) ($client['host'] ?? '');
+        $publicUrl = parse_url((string) config('app.url')) ?: [];
+        $publicHost = (string) ($publicUrl['host'] ?? '');
+        if ($this->isLoopback($host) && $publicHost !== '' && ! $this->isLoopback($publicHost)) {
+            $host = $publicHost;
+            $secure = ($publicUrl['scheme'] ?? '') === 'https';
+            $client['port'] = (int) ($publicUrl['port'] ?? ($secure ? 443 : 80));
+            $client['scheme'] = $secure ? 'https' : 'http';
+        }
+
+        if (config('broadcasting.default') !== 'pusher' || empty($pusher['key']) || $host === '') {
             return response()->json(['enabled' => false]);
         }
 
@@ -25,9 +38,14 @@ class RealtimeConfigController
             'enabled' => true,
             'key' => $pusher['key'],
             'cluster' => $pusher['options']['cluster'] ?? 'mt1',
-            'host' => $client['host'],
+            'host' => $host,
             'port' => (int) ($client['port'] ?? 443),
             'scheme' => $client['scheme'] ?? 'https',
         ]);
+    }
+
+    private function isLoopback(string $host): bool
+    {
+        return in_array(strtolower(trim($host, '[]')), ['127.0.0.1', 'localhost', '::1'], true);
     }
 }
