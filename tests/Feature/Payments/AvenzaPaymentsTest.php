@@ -13,8 +13,6 @@ uses(Tests\TestCase::class, RefreshDatabase::class);
 /*
  * Avenza takes its hotels' invoice payments into one Tujitume account (app/Modules/AvenzaPayments). LIPR is faked: no prompt is sent.
  */
-const AVENZA_TEST_KEY = 'test-key-test-key-test-key-test-key-1234';
-
 class FakeLiprWallet extends WalletController
 {
     public static array $sent = [];
@@ -34,12 +32,11 @@ beforeEach(function () {
     FakeLiprWallet::$sent = [];
     $this->app->bind(WalletController::class, fn ($app) => new FakeLiprWallet($app->make(StripeClient::class)));
 
-    $this->owner = User::factory()->create(['user_type_id' => 1, 'lipr_wallet' => 'tujitume-021']);
+    $this->owner = User::factory()->create(['id' => 7, 'user_type_id' => 1, 'lipr_wallet' => 'tujitume-021']);
     $this->other = User::factory()->create(['user_type_id' => 1, 'lipr_wallet' => 'tujitume-999']);
-    config(['avenza_payments.key' => AVENZA_TEST_KEY, 'avenza_payments.user_id' => $this->owner->id, 'avenza_payments.wallet' => 'tujitume-021']);
 
-    $this->ask = fn (string $path, array $body, ?string $key = AVENZA_TEST_KEY) => $this->postJson('/api/v1/avenza/'.$path, $body, $key ? ['Authorization' => 'Bearer '.$key] : []);
-    $this->pay = fn (array $change = [], ?string $key = AVENZA_TEST_KEY) => ($this->ask)('deposit', [...['amount' => 23, 'acc_number' => '254712345678', 'purpose' => 'Avenza invoice INV-000002'], ...$change], $key);
+    $this->ask = fn (string $path, array $body) => $this->postJson('/api/v1/avenza/'.$path, $body);
+    $this->pay = fn (array $change = []) => ($this->ask)('deposit', [...['amount' => 23, 'acc_number' => '254712345678', 'purpose' => 'Avenza invoice INV-000002'], ...$change]);
     $this->status = fn (string $ref) => ($this->ask)('deposit-status', ['referenceId' => $ref]);
     $this->balance = fn (User $user) => (float) ($user->fresh()->load('balance')->balance?->balance ?? 0);
 });
@@ -80,18 +77,15 @@ it('never touches a payment of another Tujitume user', function () {
     expect(LiprPayment::where('reference_id', 'THEIRS')->value('status'))->toBe('successful');
 });
 
-it('refuses a missing or wrong key, and is off without one', function () {
-    ($this->pay)([], null)->assertUnauthorized();
-    ($this->pay)([], 'wrong')->assertUnauthorized();
-    config(['avenza_payments.key' => null]);
-    ($this->pay)()->assertNotFound();
-    config(['avenza_payments.key' => 'short']);
-    ($this->pay)([], 'short')->assertNotFound();
-    expect(FakeLiprWallet::$sent)->toBe([]);
+it('does not flood one phone with prompts, and other phones still get theirs', function () {
+    foreach (range(1, 5) as $_) ($this->pay)()->assertOk();
+    ($this->pay)()->assertStatus(429);
+    ($this->pay)(['acc_number' => '254700000001'])->assertOk();
+    expect(FakeLiprWallet::$sent)->toHaveCount(6);
 });
 
 it('sends nothing when the account and the wallet do not belong together', function () {
-    config(['avenza_payments.user_id' => $this->other->id]);
+    $this->owner->update(['lipr_wallet' => 'tujitume-000']);
     ($this->pay)()->assertForbidden();
     expect(FakeLiprWallet::$sent)->toBe([]);
 });
@@ -101,6 +95,6 @@ it('refuses a bad amount or phone number', function (array $change) {
     expect(FakeLiprWallet::$sent)->toBe([]);
 })->with([[['amount' => 5]], [['amount' => 250001]], [['amount' => 10.5]], [['acc_number' => '0712345678']], [['acc_number' => '14155550100']]]);
 
-it('opens nothing else in the account', function () {
-    $this->postJson('/api/v1/lipr/deposit-status', ['referenceId' => 'X'], ['Authorization' => 'Bearer '.AVENZA_TEST_KEY])->assertUnauthorized();
+it('leaves nobody signed in for anything else', function () {
+    $this->postJson('/api/v1/lipr/deposit-status', ['referenceId' => 'X'])->assertUnauthorized();
 });
