@@ -104,6 +104,10 @@ class TeamMemberList
 
         $ownerId = (int) $this->organization->owner_user_id;
         $items = $rows->map(fn (OrganizationUserRole $m) => self::payload($m, true, $ownerId))->values();
+        // Access engine on: department, job title, last sign-in and extra roles (new fields only)
+        if (\App\Modules\Access\Access::on($request->user())) {
+            $items = collect(\App\Modules\Access\TeamExtras::enrich((int) $this->organization->id, $items->all()));
+        }
 
         $data = [
             'items' => $items,

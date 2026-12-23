@@ -54,6 +54,7 @@ class OwnerAwardedList
         $types = fn () => Program::whereIn('id', $this->programIds())->pluck('program_type', 'id');
         $milestones = fn (array $statuses) => fn ($m) => $m->select(DB::raw(1))->from('program_milestones')
             ->whereColumn('program_milestones.app_id', 'program_applications.id')
+            ->whereNull('program_milestones.not_chosen_at') // Phase 10C: set-aside milestones (not chosen) do not count
             ->when($statuses, fn ($w) => $w->whereIn(DB::raw('LOWER(program_milestones.status)'), $statuses));
         $exists = fn (Closure $sub) => fn (Builder $q, bool $yes) => $yes ? $q->whereExists($sub) : $q->whereNotExists($sub);
 
@@ -90,7 +91,7 @@ class OwnerAwardedList
                 countBy: fn (Builder $q) => ListShapes::derivedFacet($q, ['headquarters_location'], fn ($a) => ListShapes::place($a->headquarters_location)))
             ->numberRange('awarded', 'awarded_amount', label: 'app:exportAmountAwarded')
             ->numberRange('requested', 'total_amount_requested', label: 'app:amountRequested')
-            ->numberRange('milestones', DB::raw('(select count(*) from program_milestones where program_milestones.app_id = program_applications.id)'), label: 'app:milestones')
+            ->numberRange('milestones', DB::raw('(select count(*) from program_milestones where program_milestones.app_id = program_applications.id and program_milestones.not_chosen_at is null)'), label: 'app:milestones')
             ->boolean('to_review', $exists($milestones(self::MILESTONE_TO_REVIEW)), label: 'app:listFilterMilestonesToReview')
             ->boolean('has_milestones', $exists($milestones([])), label: 'app:listFilterHasMilestones')
             // M&E: the awardee's program has a monitoring plan (any checkpoint), and the awardee has checkpoints of their own

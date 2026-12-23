@@ -5,7 +5,7 @@
         <!-- Body -->
         <p>Hi {{ $recipientName }},</p>
 
-        <p>All application rounds for <strong>{{ $program_title }}</strong> have been completed and awardees have been finalized. Funding setup is now ready to begin.</p>
+        <p>All application rounds for <strong>{{ $program_title }}</strong> have been completed and awardees have been finalized. Funding and mentorship setup is now ready to begin.</p>
 
         <div style="background-color:#f3f4f6;padding:1rem;border-radius:0.5rem;margin:1.5rem 0;">
             <p style="margin:0.5rem 0;"><strong>Program:</strong> {{ $program_title }}</p>
@@ -13,9 +13,9 @@
             <p style="margin:0.5rem 0;"><strong>Total Funding:</strong> {{ $total_amount }}</p>
         </div>
 
-        <p>The selected businesses are now ready to begin their funding setup. Please log in to review and approve their milestone plans.</p>
+        <p>The selected businesses are now ready to begin their funding and mentorship setup. Please log in to review and approve their milestone plans.</p>
 
-        @include('programs.partials.brand_button', ['label' => 'Go to Funding Setup'])
+        @include('programs.partials.brand_button', ['label' => 'Go to Funding and Mentorship Setup'])
 
         @include('programs.partials.brand_footer')
     </div>

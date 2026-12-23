@@ -36,10 +36,10 @@ class OrganizationWalletController extends Controller
         return $organization;
     }
 
-    private function manageable(Request $request): Organization
+    private function manageable(Request $request, string $permission): Organization
     {
         $organization = $this->organization($request);
-        if (! OrgWallet::canManage($request->user(), $organization)) {
+        if (! OrgWallet::canManage($request->user(), $organization, $permission)) {
             throw new RuntimeException('Only a Super Admin can do this with the organization wallet.', 403);
         }
 
@@ -66,7 +66,7 @@ class OrganizationWalletController extends Controller
     public function setup(Request $request, OrganizationWalletLipr $lipr)
     {
         return $this->guard(function () use ($request, $lipr) {
-            $organization = $this->manageable($request);
+            $organization = $this->manageable($request, 'wallet.deposit');
             if (filled($organization->lipr_wallet)) {
                 return response()->json(['message' => 'The organization wallet is already set up.', 'data' => OrgWallet::summary($organization)]);
             }
@@ -93,7 +93,7 @@ class OrganizationWalletController extends Controller
         $data = $request->validate(['amount' => 'required|numeric|min:10', 'phone' => 'required|string|max:20']);
 
         return $this->guard(function () use ($request, $lipr, $data) {
-            $organization = $this->manageable($request);
+            $organization = $this->manageable($request, 'wallet.deposit');
             if (! filled($organization->lipr_wallet)) throw new RuntimeException(OrgWallet::MISSING, 422);
             $stk = $lipr->stkDeposit($organization, round((float) $data['amount'], 2), preg_replace('/\D/', '', $data['phone']));
             if (! $stk['success']) throw new RuntimeException($stk['message'], 422);
@@ -108,7 +108,7 @@ class OrganizationWalletController extends Controller
         $data = $request->validate(['reference' => 'required|string']);
 
         return $this->guard(function () use ($request, $data, $transactions) {
-            $organization = $this->manageable($request);
+            $organization = $this->manageable($request, 'wallet.deposit');
 
             // 'success' keeps the program response wrapper from dropping 'status', which the page polls for
             return DB::transaction(function () use ($organization, $data, $transactions, $request) {
@@ -134,7 +134,7 @@ class OrganizationWalletController extends Controller
         $data = $request->validate(['amount' => 'required|numeric|min:10|max:10000000']);
 
         return $this->guard(function () use ($request, $data) {
-            $organization = $this->manageable($request);
+            $organization = $this->manageable($request, 'wallet.withdraw');
             $email = OrganizationWithdrawal::sendCode($request->user(), $organization, round((float) $data['amount'], 2));
 
             return response()->json(['message' => 'We emailed a code to '.$email.'.', 'data' => [
@@ -152,7 +152,7 @@ class OrganizationWalletController extends Controller
         $data = $request->validate(['amount' => 'required|numeric|min:10|max:10000000', 'code' => 'required|digits:6']);
 
         return $this->guard(function () use ($request, $data) {
-            $organization = $this->manageable($request);
+            $organization = $this->manageable($request, 'wallet.withdraw');
             OrganizationWithdrawal::withdraw($request->user(), $organization, round((float) $data['amount'], 2), $data['code']);
 
             return response()->json(['message' => 'Sent to your My Wallet.', 'data' => OrgWallet::summary($organization->fresh())]);
@@ -165,7 +165,7 @@ class OrganizationWalletController extends Controller
         $data = $request->validate(['amount' => 'required|numeric|min:1']);
 
         return $this->guard(function () use ($request, $wallet, $data) {
-            $organization = $this->manageable($request);
+            $organization = $this->manageable($request, 'wallet.transfer');
             if (OrgWallet::organizationOf($wallet->program)?->id !== $organization->id) throw new RuntimeException('This program is not your organization\'s.', 403);
             OrgWallet::moveBack($organization, $wallet, round((float) $data['amount'], 2));
 

@@ -114,6 +114,13 @@ Route::prefix('admin')->group(function () { //->name('admin.')
             Route::post('/test-mode/settings', 'saveSettings')->name('admin.test_mode.settings');
         });
 
+        // Access engine (program expansion, Phase 1): switch the new roles and permissions on per organization
+        Route::controller(\App\Modules\Access\Http\Controllers\Admin\AccessEngineAdminController::class)->group(function () {
+            Route::get('/access-engine', 'index')->name('admin.access_engine.index');
+            Route::post('/access-engine/{organization}', 'switch')->whereNumber('organization')->name('admin.access_engine.switch');
+            Route::post('/access-engine/{organization}/modules/{module}', 'switchModule')->whereNumber('organization')->whereAlpha('module')->name('admin.access_engine.module');
+        });
+
         // Error logs
         Route::get('/error-logs', [AdminController::class, 'errorLogs'])->name('error_logs');
 

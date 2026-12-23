@@ -2,7 +2,9 @@
 
 namespace App\Service\Program;
 
+use App\Models\Auth\OrganizationUserRole;
 use App\Models\Auth\User;
+use App\Models\Organizations\Organization;
 use App\Models\Programs\MilestoneVerification;
 use App\Models\Programs\Program;
 use App\Models\Programs\ProgramMilestone;
@@ -10,6 +12,10 @@ use App\Models\Programs\ProgramApplication;
 use App\Models\Programs\Rounds\ProgramRound;
 use App\Models\Programs\Rounds\ReviewerApplicationAssignment;
 use App\Models\Programs\Rounds\RoundReviewer;
+use App\Modules\Access\AccessEngine;
+use App\Modules\Access\Anchors;
+use App\Modules\Access\Features;
+use App\Modules\Access\SystemRoles;
 use Illuminate\Auth\Access\AuthorizationException;
 
 /**
@@ -38,6 +44,8 @@ class ProgramAccess
     {
         $user = auth()->user();
         if (!$user || !$program) return false;
+        // Access engine on for the program's organization (A2): on the team = a program permission reaching this program
+        if (self::engineFor($program)) return AccessEngine::onTeamOf($user, $program);
         if ((int) $user->id === (int) $program->user_id) return true;
         if ((int) $user->user_type_id !== 4 || !$user->organization_id) return false;
 
@@ -56,15 +64,37 @@ class ProgramAccess
     public function ownsProgram(?User $user, Program $program): bool
     {
         if (!$user) return false;
+        if (self::engineFor($program)) return AccessEngine::onTeamOf($user, $program);
         if ((int) $user->id === (int) $program->user_id) return true;
 
-        // The program's organization (ISSUE-38: by the program, not only by who created it)
+        // The program's organization (ISSUE-38: by the program, not only by who created it). Only its team counts: an
+        // account that is merely linked to the organization (an external Business Coach) is not part of it (S-25).
         $orgId = $program->organizationId();
         if ($orgId && $user->organization_id && (int) $user->organization_id === (int) $orgId) {
+            return self::isTeamMember($user, (int) $orgId);
+        }
+
+        return $user->organization_id
+            && (int) $user->organizationOwnerId() === (int) $program->user_id
+            && self::isTeamMember($user, (int) $user->organization_id);
+    }
+
+    /**
+     * Is the person on the organization's team: its owner, or a member whose membership has not ended (the same people
+     * OrganizationPermission lets through)? External Business Coaches are linked to the organization by organization_id
+     * only, without a membership, so they are not.
+     */
+    public static function isTeamMember(User $user, int $organizationId): bool
+    {
+        if ((int) Organization::whereKey($organizationId)->value('owner_user_id') === (int) $user->id) {
             return true;
         }
 
-        return (int) $user->organizationOwnerId() === (int) $program->user_id;
+        return OrganizationUserRole::query()
+            ->where('organization_id', $organizationId)
+            ->where('user_id', $user->id)
+            ->whereNotIn('status', ['revoked', 'declined'])
+            ->exists();
     }
 
     /** The business that applied (the applicant and their organisation's team). */
@@ -82,6 +112,8 @@ class ProgramAccess
     public function isReviewer(?User $user, ProgramApplication $application): bool
     {
         if (!$user) return false;
+        // Access engine on (Q-14 b): only an accepted Business Coach the application was given to
+        if (self::engineFor($application->program)) return Anchors::isAssigned($application, $user);
         if ($application->assigned_reviewer_id && (int) $application->assigned_reviewer_id === (int) $user->id) return true;
 
         if (ReviewerApplicationAssignment::where('application_id', $application->id)->where('reviewer_id', $user->id)->exists()) {
@@ -111,7 +143,24 @@ class ProgramAccess
             || ($user && $application->program_owner_id && (int) $application->program_owner_id === (int) $user->id)
             || ($program && $this->ownsProgram($user, $program))
             || $this->isReviewer($user, $application)
-            || $this->isAuditor($user, $application);
+            || $this->isAuditor($user, $application)
+            || $this->reachesThroughCohort($user, $application);
+    }
+
+    /**
+     * Cohort Management (Phase 3, engine on): staff given a role for a cohort open the deal room workspace of that
+     * cohort's members, when the current route's permission reaches the application through the cohort. Nothing
+     * else of the program opens for them.
+     */
+    private function reachesThroughCohort(?User $user, ProgramApplication $application): bool
+    {
+        if (! $user || ! $application->program || ! self::engineFor($application->program) || ! app()->bound('request')) {
+            return false;
+        }
+        $entry = \App\Modules\Access\RouteMap::entryFor(request());
+
+        return $entry !== null && ! \App\Modules\Access\RouteMap::isCategory($entry)
+            && AccessEngine::reachesThroughCohort($user, $entry, $application);
     }
 
     // ── Guards (throw → 403) ─────────────────────────────────────────────────
@@ -131,6 +180,13 @@ class ProgramAccess
     {
         $program = $round->program;
 
+        if (self::engineFor($program)) {
+            // Q-14 b: the program's team, or a Business Coach who accepted this round
+            $this->allow($user && (AccessEngine::onTeamOf($user, $program) || Anchors::isAssigned($round, $user)));
+
+            return;
+        }
+
         $this->allow(
             ($program && $this->ownsProgram($user, $program))
             || ($user && RoundReviewer::where('round_id', $round->id)->where('user_id', $user->id)->exists())
@@ -148,12 +204,74 @@ class ProgramAccess
     /** Everything about a program's applicants: the program's own team and its reviewers. */
     public function authorizeProgramStaff(?User $user, Program $program): void
     {
+        if (self::engineFor($program)) {
+            // Q-14 b: the program's team, or a Business Coach who accepted one of its rounds
+            $this->allow($user && (AccessEngine::onTeamOf($user, $program) || Anchors::isAssigned($program, $user)));
+
+            return;
+        }
+
         $this->allow(
             $this->ownsProgram($user, $program)
             || ($user && RoundReviewer::where('user_id', $user->id)
                 ->whereIn('round_id', ProgramRound::where('program_id', $program->id)->select('id'))
                 ->exists())
         );
+    }
+
+    /**
+     * The "program creator only" checks (Q-08 b): the person who created the program; with the access engine on for
+     * its organization, also the organization's owner, Super Admins and Admins. Editors and custom roles stay creator
+     * only until the approval engine takes these decisions over (Phase 2).
+     */
+    public static function actsAsCreator(User|int|null $user, ?Program $program): bool
+    {
+        if (! $program || ! $user) {
+            return false;
+        }
+        $id = $user instanceof User ? (int) $user->id : (int) $user;
+        if ($id && $id === (int) $program->user_id) {
+            return true;
+        }
+
+        return self::engineFor($program) && self::leadsOrganizationOf($user instanceof User ? $user : User::find($id), $program);
+    }
+
+    /** The same for checks on an application's program_owner_id (the program's creator, saved on the application) */
+    public static function actsAsProgramOwner(User|int|null $user, ?ProgramApplication $application): bool
+    {
+        if (! $application || ! $user) {
+            return false;
+        }
+        $id = $user instanceof User ? (int) $user->id : (int) $user;
+        if ($id && $application->program_owner_id !== null && $id === (int) $application->program_owner_id) {
+            return true;
+        }
+        $program = $application->program;
+
+        return self::engineFor($program) && self::leadsOrganizationOf($user instanceof User ? $user : User::find($id), $program);
+    }
+
+    /** The owner, a Super Admin or an Admin of the program's organization (the engine decides) */
+    private static function leadsOrganizationOf(?User $user, Program $program): bool
+    {
+        if (! $user || ! AccessEngine::sameOrganization($user, $program)) {
+            return false;
+        }
+        $held = AccessEngine::entitlements($user);
+
+        return ($held['__owner'] ?? false)
+            || isset($held['__roles'][SystemRoles::SUPER_ADMIN])
+            || isset($held['__roles'][SystemRoles::ADMIN]);
+    }
+
+    /**
+     * Is the access engine on for the program's organization? Then it decides for everyone acting on the program: its
+     * team (by their roles and scopes) and its Business Coaches, external ones included (by the work given to them).
+     */
+    public static function engineFor(?Program $program): bool
+    {
+        return $program !== null && Features::platformOn() && Features::on($program->organizationId());
     }
 
     private function allow(bool $ok): void

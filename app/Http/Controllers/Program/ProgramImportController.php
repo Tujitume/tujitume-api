@@ -116,6 +116,13 @@ class ProgramImportController extends Controller
             ->select(['id', 'organization_id', 'user_id', 'mode', 'program_id', 'program_industry_id', 'stage', 'current_stage', 'step', 'file_path', 'file_name', 'file_size', 'status', 'progress', 'started_at', 'finished_at', 'created_at', 'updated_at'])
             ->with(['program:id,program_title', 'user:id,first_name,last_name'])
             ->where('organization_id', $this->organizationId())
+            // Access engine on: someone whose imports.view reaches only some programs sees those imports and their own
+            ->when(\App\Modules\Access\Access::on(auth()->user()), function ($q) {
+                $ids = \App\Modules\Access\AccessEngine::programIds(auth()->user(), 'imports.view');
+                if ($ids !== null) {
+                    $q->where(fn ($w) => $w->whereIn('program_id', $ids ?: [0])->orWhere('user_id', auth()->id()));
+                }
+            })
             ->latest('updated_at')
             ->get();
 

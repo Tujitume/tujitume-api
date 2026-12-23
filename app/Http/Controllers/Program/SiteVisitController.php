@@ -9,7 +9,10 @@ use App\Models\Programs\Monitoring\MECheckpoint;
 use App\Models\Programs\Monitoring\MESiteVisit;
 use App\Models\Programs\Monitoring\MESiteVisitFile;
 use App\Models\ReviewerOrder;
+use App\Modules\Meetings\Exceptions\MeetingException;
 use App\Service\Program\ReviewerPaymentService;
+use App\Service\Program\SiteVisitMeetings;
+use App\Service\Program\SiteVisitNotices;
 use App\Service\Misc\ErrorLogService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -35,6 +38,10 @@ class SiteVisitController extends Controller
             return response()->json(['error' => 'This checkpoint does not require a site visit'], 422);
         }
 
+        // Phase 10D: with the meetings module on for the program's organization a visit is in person or online, has a time,
+        // and gets a meeting once the checkpoint is sent (SiteVisitMeetings). Off, assigning works exactly as before.
+        $meetingsOn = SiteVisitMeetings::onForProgram($checkpoint->application->program);
+
         DB::beginTransaction();
         try {
             $validated = $request->validate([
@@ -51,7 +58,7 @@ class SiteVisitController extends Controller
                 'objective'   => 'nullable|string',
                 'kpi_targets' => 'nullable|array',
                 'reviewer_fee' => 'nullable|numeric|min:0',
-            ]);
+            ] + ($meetingsOn ? SiteVisitMeetings::rules() : []));
 
             $validated['checkpoint_id'] = $checkpoint->id;
             $validated['app_id']        = $checkpoint->app_id;
@@ -66,11 +73,20 @@ class SiteVisitController extends Controller
 
             $existingVisit = MESiteVisit::where('checkpoint_id', $checkpoint->id)->first();
             $order = $existingVisit ? ReviewerOrder::where('site_visit_id', $existingVisit->id)->first() : null;
-            if ($order && (in_array($order->payment_status, ['pending', 'leg1_processing', 'completed'], true)
+            // A visit the program cancelled (Phase 10D cancel route) can be planned again, whoever had accepted it
+            $ownerCancelled = (bool) $existingVisit?->cancelled_at;
+            if (! $ownerCancelled && $order && (in_array($order->payment_status, ['pending', 'leg1_processing', 'completed'], true)
                 || $order->acceptance_status === 'accepted'
                 || in_array($order->work_status, ['delivered', 'approved'], true))) {
                 DB::rollBack();
                 return response()->json(['error' => 'An accepted, delivered, approved, or paid site visit cannot be reassigned.'], 422);
+            }
+
+            if ($meetingsOn) {
+                $validated = array_merge($validated, SiteVisitMeetings::fields($validated, $request->user(), $existingVisit));
+            }
+            if ($ownerCancelled) {
+                $validated += ['cancelled_at' => null, 'cancelled_by' => null, 'cancel_reason' => null];
             }
 
             $validated['status'] = 'scheduled';
@@ -101,6 +117,18 @@ class SiteVisitController extends Controller
                 ]
             );
 
+            // The visit's meeting (once the checkpoint is sent): booked, moved, or given to the new officer
+            $meetingChange = null;
+            if ($meetingsOn) {
+                try {
+                    $meetingChange = app(SiteVisitMeetings::class)->sync($siteVisit->fresh(), $request->user());
+                    $siteVisit->refresh();
+                } catch (MeetingException $e) {
+                    DB::rollBack();
+                    return ApiResponseResource::error($e->getMessage(), ['code' => $e->reason()], $e->status);
+                }
+            }
+
             // commit the transaction
             DB::commit();
 
@@ -115,6 +143,11 @@ class SiteVisitController extends Controller
                     'fee' => $order->fee_amount,
                     'currency' => $order->currency,
                 ]);
+            }
+            // Phase 10D: a new meeting is booked quietly, so the applicant gets the planned email with its date, time and
+            // the link or address (a moved or cancelled meeting tells its people itself)
+            if ($meetingsOn) {
+                app(SiteVisitNotices::class)->afterSync($siteVisit, $meetingChange, false);
             }
 
             return new ApiResponseResource('Site visit assigned successfully', new MESiteVisitResource($siteVisit->load(['checkpoint', 'files', 'reviewerOrder'])), 201);
@@ -140,6 +173,7 @@ class SiteVisitController extends Controller
         if (!$order || $order->order_type !== 'site_visit' || $order->acceptance_status !== 'pending') {
             return response()->json(['error' => 'This site visit assignment cannot be accepted.'], 422);
         }
+        if ($visit->cancelled_at) return $this->cancelledByProgram();
         if ($order->fee_status === 'pending_owner') {
             return response()->json(['error' => 'Wait for the organization to answer your proposed fee, or the visit would be accepted at the original fee.'], 422);
         }
@@ -188,8 +222,17 @@ class SiteVisitController extends Controller
         if (!$order || $order->order_type !== 'site_visit' || $order->acceptance_status !== 'pending') {
             return response()->json(['error' => 'This site visit assignment cannot be declined.'], 422);
         }
+        if ($visit->cancelled_at) return $this->cancelledByProgram();
         $order->update(['acceptance_status' => 'declined', 'work_status' => 'rejected', 'rejection_reason' => $validated['reason'] ?? null]);
         $visit->update(['status' => 'cancelled']);
+        // Phase 10D: the officer declining cancels the visit's meeting (the meeting tells the applicant)
+        if (SiteVisitMeetings::on($visit)) {
+            try {
+                app(SiteVisitMeetings::class)->cancelMeeting($visit, auth()->user(), 'The site visit officer declined the visit.');
+            } catch (\Throwable $e) {
+                ErrorLogService::report($e, ['site_visit_id' => $visit->id]);
+            }
+        }
         $this->programNotification->send('reviewer.site_visit_declined', \App\Service\Program\ProgramTeam::members($order->program)->all(), [
             'program_id' => $order->program_id, 'program_title' => $order->program->program_title,
             'order_id' => $order->id, 'site_visit_id' => $visit->id,
@@ -228,6 +271,7 @@ class SiteVisitController extends Controller
         $validated = $request->validate(['proposed_fee' => 'required|numeric|min:0|max:99999999.99', 'note' => 'nullable|string|max:500']);
         $order = ReviewerOrder::where('site_visit_id', $visit->id)->first();
         if (!$order || $order->order_type !== 'site_visit' || $order->acceptance_status !== 'pending') return response()->json(['error' => 'A fee can only be proposed before the visit is accepted.'], 422);
+        if ($visit->cancelled_at) return $this->cancelledByProgram();
         $order->update(['proposed_fee' => $validated['proposed_fee'], 'fee_status' => 'pending_owner', 'fee_proposal_note' => $validated['note'] ?? null, 'fee_proposed_at' => now()]);
         $program = $order->program;
         $this->programNotification->send('reviewer.fee_proposed', \App\Service\Program\ProgramTeam::members($program)->all(), [
@@ -331,6 +375,12 @@ class SiteVisitController extends Controller
             : response()->json(['error' => 'This site visit has not been sent yet. You will be told when the program owner sends it.'], 422);
     }
 
+    /** Phase 10D: the program cancelled the visit (the officer's answer no longer applies) */
+    private function cancelledByProgram(): \Illuminate\Http\JsonResponse
+    {
+        return response()->json(['error' => 'The program cancelled this site visit.'], 422);
+    }
+
     private function isSiteVisitOrder(ReviewerOrder $order): bool
     {
         $visit = $order->siteVisit;
@@ -384,6 +434,10 @@ class SiteVisitController extends Controller
             }
 
             unset($validated['files']);
+            // Phase 10D: an online visit has no place to confirm, so its report keeps the visit's location as it is
+            if ($visit->isOnline() && SiteVisitMeetings::on($visit)) {
+                unset($validated['gps_lat'], $validated['gps_lng']);
+            }
 
             $visit->update(array_merge($validated, ['status' => 'completed']));
 
@@ -424,7 +478,7 @@ class SiteVisitController extends Controller
         $userId      = auth()->id();
         $application = $visit->checkpoint->application;
 
-        $isProgramOwner = $application->program->user_id === $userId;
+        $isProgramOwner = \App\Service\Program\ProgramAccess::actsAsCreator($userId, $application->program);
         $isReviewer   = $visit->reviewer_id === $userId;
         $isApplicant  = $application->user_id === $userId;
 

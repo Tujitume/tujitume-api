@@ -321,7 +321,7 @@ class MilestoneVerificationController extends Controller
     {
         // Authorization: only program owner can approve
         $milestone = $verification->milestone; $owner_id = Auth::id();
-        if ($milestone->application->program_owner_id !== $owner_id) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner($owner_id, $milestone->application)) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
@@ -409,7 +409,7 @@ class MilestoneVerificationController extends Controller
     {
         // Authorization: only program owner can reject
         $milestone = $verification->milestone;
-        if ($milestone->application->program_owner_id !== auth()->id()) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner(auth()->user(), $milestone->application)) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
@@ -475,7 +475,7 @@ class MilestoneVerificationController extends Controller
     public function requestModification(Request $request, MilestoneVerification $verification)
     {
         $milestone = $verification->milestone;
-        if ($milestone->application->program_owner_id !== auth()->id()) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner(auth()->user(), $milestone->application)) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
         if (\App\Service\Program\RepeatedRejectionAudit::waiting($verification)) {
@@ -540,6 +540,12 @@ class MilestoneVerificationController extends Controller
             ->orderBy('sequence_order')
             ->first();
         if (! $nextMilestone) return null;
+
+        // Phase 10C: a mentorship milestone moves no money: it opens (the applicant books sessions) and stays locked
+        if ($nextMilestone->isMentorship()) {
+            ProgramMilestone::mentorshipOpened($nextMilestone);
+            return $nextMilestone;
+        }
 
         if ($nextMilestone->status === 'pending') {
             // program_milestones has no `notes` column (this assignment made save() fail); the note goes to an existing one
@@ -842,8 +848,17 @@ class MilestoneVerificationController extends Controller
 
         // Authorization: only program owner can approve
         $milestone = $completion->milestone;
-        if ($milestone->application->program_owner_id !== $userId) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner($userId, $milestone->application)) {
             return response()->json(['error' => 'Unauthorized'], 403);
+        }
+
+        // Phase 10C: a mentorship milestone's answers are decided on its own routes (approval templates, no self-approval)
+        if ($milestone->isMentorship()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Decide mentorship answers from the mentorship milestone.',
+                'errors' => ['code' => 'use_mentorship_routes'],
+            ], 422);
         }
 
         // Check if already decided
@@ -922,8 +937,17 @@ class MilestoneVerificationController extends Controller
 
         // Authorization: only program owner can reject
         $milestone = $completion->milestone;
-        if ($milestone->application->program_owner_id !== $userId) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner($userId, $milestone->application)) {
             return response()->json(['error' => 'Unauthorized'], 403);
+        }
+
+        // Phase 10C: a mentorship milestone's answers are decided on its own routes (approval templates, no self-approval)
+        if ($milestone->isMentorship()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Decide mentorship answers from the mentorship milestone.',
+                'errors' => ['code' => 'use_mentorship_routes'],
+            ], 422);
         }
 
         // Check if already decided

@@ -45,7 +45,7 @@ class PendingTasks
 
         // The program owner's decisions (approve work, fund the wallet, finalize, decide...) are only for team
         // members who may act on them: a viewer or an internal Business Coach cannot, so they do not see them
-        $manages = $type !== 4 || \App\Service\Organization\OrganizationPermission::can($user, 'edit');
+        $manages = $type !== 4 || \App\Modules\Access\Access::decide($user, 'programs.edit', fn () => \App\Service\Organization\OrganizationPermission::can($user, 'edit'));
 
         $groups = [];
         foreach (self::registry() as $key => $scenario) {

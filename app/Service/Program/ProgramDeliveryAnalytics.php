@@ -96,7 +96,9 @@ class ProgramDeliveryAnalytics
                 'by_type' => [
                     'round_review' => $sum($coachPaid->where('order_type', 'round_review'), 'fee_amount'),
                     'site_visit' => $sum($coachPaid->where('order_type', 'site_visit'), 'fee_amount'),
-                ],
+                ] + ($coachOrders->contains('order_type', 'mentorship')
+                    // Phase 10C: shown only once a coach has mentorship sessions to be paid for
+                    ? ['mentorship' => $sum($coachPaid->where('order_type', 'mentorship'), 'fee_amount')] : []),
             ],
             'impact' => $this->impact($appIds),
         ];

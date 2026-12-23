@@ -576,8 +576,12 @@ class RegisterService
             ->whereHas('role', fn ($query) => $query->where('name', 'super_admin'))
             ->exists();
 
-        if (! $isOrganizationOwner && ! $isOrganizationAdmin) {
+        if (! \App\Modules\Access\TeamSeams::allows($inviter, (int) $organization->id, 'team.invite', fn () => $isOrganizationOwner || $isOrganizationAdmin)) {
             return response()->json(['message' => 'Only an organization super admin can invite team members.'], 403);
+        }
+        // Access engine on: no self-escalation, and only the owner or a Super Admin invites a Super Admin
+        if ($refusal = \App\Modules\Access\TeamSeams::inviteRefusal($inviter, (int) $data['role_id'])) {
+            return $refusal;
         }
         // One account belongs to one organization: say clearly when the email is already used
         if ($conflict = \App\Service\Organization\InviteEmailCheck::conflict($data['email'], (int) $organization->id)) {
@@ -686,7 +690,7 @@ class RegisterService
             ->whereHas('role', fn($query) => $query->where('name', 'super_admin'))
             ->exists();
 
-        if (! $isOrganizationOwner && ! $isOrganizationAdmin) {
+        if (! \App\Modules\Access\TeamSeams::allows($inviter, (int) $organization->id, 'reviews.invite', fn () => $isOrganizationOwner || $isOrganizationAdmin)) {
             return response()->json(['message' => 'Only an organization super admin can invite reviewers.'], 403);
         }
         // One account belongs to one organization: say clearly when the email is already used

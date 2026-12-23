@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Program;
 
 use App\Http\Controllers\Controller;
 use App\Models\Programs\ProgramMetadata;
+use App\Service\Account\PlatformAdmin;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -35,6 +36,12 @@ class ProgramMetadataController extends Controller
 
     public function store(Request $request)
     {
+        // S-02: these labels and defaults are shared by every organization, so only a platform admin may change them.
+        // It used to accept any signed-in user.
+        if (! PlatformAdmin::check($request->user())) {
+            return response()->json(['message' => 'Only a Tujitume admin can change program metadata.'], 403);
+        }
+
         $validated = $request->validate([
             'program_industry_id' => 'required|integer|exists:program_industries,id',
         ]);

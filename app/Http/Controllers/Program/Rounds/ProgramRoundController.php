@@ -93,12 +93,10 @@ class ProgramRoundController extends Controller
     //added by owen
     public function showRound(ProgramRound $round)
     {
-        $userId = auth()->id();
-
-        $roleUser = auth()->user()?->organization_id === $round->program->user?->organization_id;
-
-
-        if (!\App\Service\Program\ProgramAccess::owns($round->program) && !$roleUser) {
+        // The program's team only (the round set-up page). The old check compared organization ids, which let in anyone
+        // linked to the organization and, when neither had an organization, anyone at all (null === null) (S-25).
+        if (!\App\Service\Program\ProgramAccess::owns($round->program)
+            && !(new \App\Service\Program\ProgramAccess())->ownsProgram(auth()->user(), $round->program)) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
         return response()->json([

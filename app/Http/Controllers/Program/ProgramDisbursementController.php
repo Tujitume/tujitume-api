@@ -137,7 +137,7 @@ class ProgramDisbursementController extends Controller
         $userId = auth()->id();
 
         // Authorization: only program owner can mark as completed
-        if ($disbursement->milestone->application->program_owner_id !== $userId) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner($userId, $disbursement->milestone->application)) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
@@ -258,7 +258,7 @@ class ProgramDisbursementController extends Controller
         $userId = auth()->id();
 
         // Authorization: only program owner can mark as failed
-        if ($disbursement->milestone->application->program_owner_id !== $userId) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner($userId, $disbursement->milestone->application)) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
@@ -332,7 +332,7 @@ class ProgramDisbursementController extends Controller
         $userId = auth()->id();
 
         // Authorization: only program owner can reverse
-        if ($disbursement->milestone->application->program_owner_id !== $userId) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner($userId, $disbursement->milestone->application)) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
@@ -409,8 +409,13 @@ class ProgramDisbursementController extends Controller
             'type' => 'required|string|in:pay_from_escrow,pay_from_wallet',
         ]);
 
-        if ($application->program->user_id !== $userId) {
+        if (! \App\Service\Program\ProgramAccess::actsAsCreator($userId, $application->program)) {
             return response()->json(['message' => 'Unauthorized.'], 403);
+        }
+
+        // Phase 10C: a mentorship milestone moves no money
+        if ($milestone->isMentorship()) {
+            return response()->json(['message' => 'A mentorship milestone has no money to release.'], 422);
         }
 
         // applicant can fund the total application amount to escrow, then release milestone by milestone with type=pay_from_escrow
@@ -472,7 +477,14 @@ class ProgramDisbursementController extends Controller
                     ], 422);
                 }
             }
-    
+
+            // Program expansion Phase 2 (Q-04): when an approval template covers this release, it is sent for approval
+            // (202) and no money moves; after the last approval the approval engine runs this same release as the
+            // submitter, and this line lets it through. Module off or no template: null, as before.
+            if ($held = \App\Modules\Approvals\Adapters\FundingRelease::intercept($request, $milestone, $amountKes)) {
+                return $held;
+            }
+
             $transfer = null;
 
             DB::transaction(function () use (

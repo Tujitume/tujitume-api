@@ -33,7 +33,11 @@ class SubscriptionHolder
     /** May this person buy, renew or cancel it? */
     public static function canManage(User $user): bool
     {
-        return ! self::isOrganisation($user) || OrganizationPermission::isAdmin($user);
+        if (! self::isOrganisation($user)) {
+            return true;
+        }
+        // Access engine on (A3): the plan is paid with billing.pay
+        return \App\Modules\Access\Access::decide($user, 'billing.pay', fn () => OrganizationPermission::isAdmin($user));
     }
 
     private static function organizationOf(User $user): ?Organization

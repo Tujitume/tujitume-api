@@ -34,7 +34,7 @@ class MESiteVisitResource extends JsonResource
     {
         $reviewer = $this->reviewer;
         $service = $reviewer ? self::serviceOf($reviewer->id, $request) : null;
-        return [
+        $row = [
             'id' => $this->id,
             'inspector' => $this->inspector,
             'start_date' => $this->start_date?->toDateString(),
@@ -77,5 +77,14 @@ class MESiteVisitResource extends JsonResource
                 'approved_at' => $this->reviewerOrder->approved_at?->toISOString(),
             ] : null),
         ];
+
+        // Phase 10D: in person or online, its time and the meeting booked for it, only while the meetings module is on
+        // for the program's organization (off, the answer is the same as before)
+        if ($this->resource instanceof \App\Models\Programs\Monitoring\MESiteVisit && $this->resource->exists
+            && \App\Service\Program\SiteVisitMeetings::on($this->resource)) {
+            $row += app(\App\Service\Program\SiteVisitMeetings::class)->present($this->resource, $request);
+        }
+
+        return $row;
     }
 }

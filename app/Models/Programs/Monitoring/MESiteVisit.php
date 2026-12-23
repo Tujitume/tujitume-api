@@ -44,6 +44,9 @@ class MESiteVisit extends Model
         'location', 'gps_lat', 'gps_lng', 'confirm_location', 'objective', 'kpi_targets', 'assign_type', 'email',
         'data_collection_fields', 'objectives_assessment', 'observed_actions',
         'evidence_found', 'risk_notes', 'recommendation_notes', 'visit_comments', 'status',
+        // Phase 10D (meetings module): in person or online, its time and the meeting booked for it
+        'visit_type', 'start_time', 'timezone', 'duration_minutes', 'meeting_link', 'meeting_group_key',
+        'cancelled_at', 'cancelled_by', 'cancel_reason',
     ];
 
     protected $casts = [
@@ -51,7 +54,26 @@ class MESiteVisit extends Model
         'data_collection_fields' => 'array',
         'start_date'             => 'date',
         'confirm_location'       => 'boolean',
+        'duration_minutes'       => 'integer',
+        'cancelled_at'           => 'datetime',
     ];
+
+    /**
+     * The Phase 10D columns stay out of raw model output (orders lists embed the visit), so those answers are the same
+     * as before; MESiteVisitResource shows them while the meetings module is on.
+     */
+    protected $hidden = [
+        'visit_type', 'start_time', 'timezone', 'duration_minutes', 'meeting_link', 'meeting_group_key',
+        'cancelled_at', 'cancelled_by', 'cancel_reason',
+    ];
+
+    public const TYPE_IN_PERSON = 'in_person';
+    public const TYPE_ONLINE = 'online';
+
+    public function isOnline(): bool
+    {
+        return $this->visit_type === self::TYPE_ONLINE;
+    }
 
     public function checkpoint() { return $this->belongsTo(MECheckpoint::class, 'checkpoint_id'); }
 

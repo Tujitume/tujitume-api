@@ -55,6 +55,10 @@
 								</a>
 							</li>
 
+							<li class="{{ Request::is('admin/access-engine*') ? 'active' : '' }}">
+								<a href="{{ route('admin.access_engine.index') }}"><i class="fe fe-lock"></i> <span>Access engine</span></a>
+							</li>
+
 							<li  class="{{ Request::is('admin/listings-active') ? 'active' : '' }}">
 								<a href="{{ url('admin/listings-active') }}"><i style="font-size: 18px;" class="fa fa-list fa-1x"></i> <span>Active Businesses</span></a>
 							</li>

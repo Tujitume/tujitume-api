@@ -87,7 +87,7 @@ class ProgramMilestoneController extends Controller
 
             // Auto-calculate sequence_order if not provided
             if (!isset($validated['sequence_order'])) {
-                $lastMilestone = ProgramMilestone::where('app_id', $application->id)
+                $lastMilestone = ProgramMilestone::withoutGlobalScope('chosen')->where('app_id', $application->id)
                     ->orderBy('sequence_order', 'desc')
                     ->first();
                 $validated['sequence_order'] = $lastMilestone ? $lastMilestone->sequence_order + 1 : 1;
@@ -153,7 +153,7 @@ class ProgramMilestoneController extends Controller
     public function award(Request $request, ProgramApplication $application)
     {
         $user_id = Auth::id();
-        if ($application->program_owner_id !== $user_id) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner($user_id, $application)) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
@@ -206,6 +206,12 @@ class ProgramMilestoneController extends Controller
     {
         $userId = auth()->id();
 
+        // Phase 10C: a mentorship milestone (or an unknown kind) is made by the mentorship module; a funding one as today
+        $kind = $request->input('milestone_type');
+        if ($kind !== null && $kind !== '' && $kind !== ProgramMilestone::TYPE_FUNDING) {
+            return $this->storeMentorshipTemplate($request, $applicationId, (string) $kind);
+        }
+
         DB::beginTransaction();
         try {
             $application = ProgramApplication::findOrFail($applicationId);
@@ -228,6 +234,7 @@ class ProgramMilestoneController extends Controller
                 'purpose_type' => ['nullable', Options::in('purpose_types')],
                 'document' => 'nullable|file|mimes:pdf,doc,docx,ppt,pptx',
                 'sequence_order' => 'nullable|integer|min:1',
+                'start_date' => 'nullable|date',
                 'target_completion_date' => 'nullable|date',
                 'mprv_required' => 'nullable|boolean',
                 'mid_milestone_required' => 'nullable|boolean',
@@ -254,11 +261,14 @@ class ProgramMilestoneController extends Controller
 
             // Auto-calculate sequence_order if not provided
             if (!isset($validated['sequence_order'])) {
-                $lastMilestone = ProgramMilestone::where('app_id', $application->id)
+                $lastMilestone = ProgramMilestone::withoutGlobalScope('chosen')->where('app_id', $application->id)
                     ->orderBy('sequence_order', 'desc')
                     ->first();
                 $validated['sequence_order'] = $lastMilestone ? $lastMilestone->sequence_order + 1 : 1;
             }
+
+            // Phase 10C: a funding milestone's target date is a period, from its start date to its end date
+            self::checkPeriod($validated['start_date'] ?? null, $validated['target_completion_date'] ?? null);
 
             $restrictedForApplicant = [
                 'amount',
@@ -288,6 +298,7 @@ class ProgramMilestoneController extends Controller
                 'expected_outcomes' => $validated['expected_outcomes'] ?? null,
                 'purpose_type' => $validated['purpose_type'] ?? null,
                 'sequence_order' => $validated['sequence_order'],
+                'start_date' => $validated['start_date'] ?? null,
                 'estimated_completion_date' => $validated['target_completion_date'] ?? null,
                 'status' => 'pending',
                 'fund_release_status' => 'locked',
@@ -341,6 +352,11 @@ class ProgramMilestoneController extends Controller
                 $application->update(['funding_setup_status' => 'in_progress']);
             }
 
+            // Phase 10C: the plan changed after the awardee chose funding or mentorship: they choose again
+            if ($application->award_choice) {
+                app(\App\Modules\Mentorship\Services\MentorshipService::class)->resetChoice($application, 'the plan changed');
+            }
+
             DB::commit();
 
             return response()->json([
@@ -361,6 +377,79 @@ class ProgramMilestoneController extends Controller
             DB::rollBack();
             ErrorLogService::report($e, ['input' => request()->except(['password', 'token'])]);
             return response()->json(['message' => 'Something went wrong, please try again later.'], 500);
+        }
+    }
+
+    /** Phase 10C: a mentorship milestone in Milestone Setup (MentorshipTemplates); an unknown kind is refused */
+    private function storeMentorshipTemplate(Request $request, $applicationId, string $kind)
+    {
+        $application = ProgramApplication::find($applicationId);
+        if (! $application) {
+            return response()->json(['error' => 'Resource not found'], 404);
+        }
+        if (!\App\Service\Program\ProgramAccess::owns($application->program)) {
+            return response()->json(['error' => 'Unauthorized'], 403);
+        }
+        if ($application->status !== 'awarded') {
+            return response()->json(['error' => 'Application must be awarded'], 400);
+        }
+        try {
+            if ($kind !== ProgramMilestone::TYPE_MENTORSHIP) {
+                throw ValidationException::withMessages(['milestone_type' => ['Choose a funding or a mentorship milestone.']]);
+            }
+
+            return app(\App\Modules\Mentorship\Services\MentorshipTemplates::class)->store($request, $application);
+        } catch (\App\Modules\Access\AccessRefused $e) {
+            return $e->render();
+        } catch (ValidationException $e) {
+            return response()->json(['message' => 'Validation failed.', 'errors' => $e->errors()], 422);
+        } catch (\Exception $e) {
+            ErrorLogService::report($e, ['input' => request()->except(['password', 'token'])]);
+            return response()->json(['message' => 'Something went wrong, please try again later.'], 500);
+        }
+    }
+
+    /** Phase 10C: each mentorship milestone's progress (set on it) and the plan's award option, when mentorship is on or in use */
+    private function mentorshipSummary(ProgramApplication $application, $templates, bool $viewerIsApplicant): array
+    {
+        $hasMentorship = $templates->contains(fn ($m) => $m->isMentorship());
+        $on = \App\Modules\Mentorship\Support\MentorshipModule::on($application);
+        $option = $application->award_option ?: 'all';
+        if (! $hasMentorship && ! $on && $option === 'all') {
+            return [];
+        }
+        $service = app(\App\Modules\Mentorship\Services\MentorshipService::class);
+        foreach ($templates as $milestone) {
+            if (! $milestone->isMentorship()) {
+                continue;
+            }
+            $progress = $service->progress($milestone, true);
+            if ($viewerIsApplicant) {
+                // The applicant does not see the coach's fee or payment
+                unset($progress['coach_payment'], $progress['approval']);
+                $milestone->makeHidden(['coach_fee_per_session', 'coach_order_id', 'late_notified_at']);
+            }
+            $milestone->setAttribute('mentorship', $progress);
+        }
+
+        return [
+            'award_option' => $option,
+            'award_choice' => $application->award_choice,
+            'not_chosen' => $service->notChosen($application),
+            'mentorship' => [
+                'on' => $on,
+                'booking_on' => \App\Modules\Mentorship\Support\MentorshipModule::bookingOn(\App\Modules\Mentorship\Support\MentorshipModule::organizationOf($application)),
+                'has_funding' => $templates->contains(fn ($m) => ! $m->isMentorship()),
+                'has_mentorship' => $hasMentorship,
+            ],
+        ];
+    }
+
+    /** Phase 10C: a funding milestone's period ends on or after the day it starts */
+    private static function checkPeriod(?string $start, ?string $end): void
+    {
+        if ($start && $end && strtotime(substr($end, 0, 10)) < strtotime(substr($start, 0, 10))) {
+            throw ValidationException::withMessages(['target_completion_date' => ['The end date cannot be before the start date.']]);
         }
     }
 
@@ -392,20 +481,25 @@ class ProgramMilestoneController extends Controller
             $totalAmount = $templates->sum('amount');
             $approvedAmount = $application->total_amount_requested;
 
+            $summary = [
+                'total_milestones' => $templates->count(),
+                'total_allocated' => $totalAmount,
+                'approved_amount' => $approvedAmount,
+                'remaining' => $approvedAmount - $totalAmount,
+                'is_complete' => abs($approvedAmount - $totalAmount) < 0.01, // Account for floating point
+                'funding_setup_status' => $application->funding_setup_status,
+                // Which deal room step the person is on, and what is left in funding setup (decided here, not in the browser)
+                'dealroom_progress' => \App\Service\Program\DealRoomProgress::forApplication(
+                    $application, $templates, (float) $totalAmount, (float) $approvedAmount
+                ),
+            ];
+            // Phase 10C: mentorship milestones carry where they stand, and the summary says whether the awardee chooses
+            // between funding and mentorship (only while mentorship is on or in use: otherwise the answer is as before)
+            $summary += $this->mentorshipSummary($application, $templates, (int) $application->user_id === (int) $userId);
+
             return response()->json([
                 'data' => $templates,
-                'summary' => [
-                    'total_milestones' => $templates->count(),
-                    'total_allocated' => $totalAmount,
-                    'approved_amount' => $approvedAmount,
-                    'remaining' => $approvedAmount - $totalAmount,
-                    'is_complete' => abs($approvedAmount - $totalAmount) < 0.01, // Account for floating point
-                    'funding_setup_status' => $application->funding_setup_status,
-                    // Which deal room step the person is on, and what is left in funding setup (decided here, not in the browser)
-                    'dealroom_progress' => \App\Service\Program\DealRoomProgress::forApplication(
-                        $application, $templates, (float) $totalAmount, (float) $approvedAmount
-                    ),
-                ],
+                'summary' => $summary,
             ], 200);
 
         } catch (\Exception $e) {
@@ -433,7 +527,7 @@ class ProgramMilestoneController extends Controller
             $milestone = ProgramMilestone::where('is_template', true)->findOrFail($milestoneId);
 
             $application = $milestone->application;
-            $isProgramOwner = $application->program->user_id === $userId;
+            $isProgramOwner = \App\Service\Program\ProgramAccess::actsAsCreator($userId, $application->program);
             $isApplicant = $application->user_id === $userId;
 
             // Laravel keeps the HTTP method override in the input payload for
@@ -448,10 +542,29 @@ class ProgramMilestoneController extends Controller
             if ($documentUpload instanceof \Illuminate\Http\UploadedFile) {
                 $requestData['document'] = $documentUpload;
             }
+            // The create form sends the target date as target_completion_date; editing used to ignore it (Phase 10C fix)
+            $requestData = \App\Modules\Mentorship\Services\MentorshipTemplates::withDateAlias($requestData);
+
+            // Phase 10C: a mentorship milestone is edited by the mentorship module (the owner), or by the applicant
+            // within what the owner allowed while the module is on
+            if ($milestone->isMentorship()) {
+                if ($isProgramOwner) {
+                    try {
+                        return app(\App\Modules\Mentorship\Services\MentorshipTemplates::class)
+                            ->update($request, $milestone, $requestData, $documentUpload instanceof \Illuminate\Http\UploadedFile ? $documentUpload : null);
+                    } catch (\App\Modules\Access\AccessRefused $e) {
+                        return $e->render();
+                    }
+                }
+                if (! \App\Modules\Mentorship\Support\MentorshipModule::on($milestone)) {
+                    return response()->json(['error' => 'Mentorship milestones are switched off for this program.'], 403);
+                }
+            }
 
             $baseRules = [
                 'title' => 'sometimes|required|string|max:255',
                 'description' => 'sometimes|string',
+                'start_date' => 'nullable|date',
                 'estimated_completion_date' => 'nullable|date',
                 'expected_outcomes' => 'sometimes|string',
                 'document' => 'sometimes|file|mimes:pdf,doc,docx,ppt,pptx',
@@ -492,6 +605,10 @@ class ProgramMilestoneController extends Controller
 
                 // Only keep allowed fields from baseRules
                 $rules = array_intersect_key($baseRules, array_flip($allowedEdits));
+                // The period's start goes with its end date (Phase 10C); a mentorship milestone has no start date
+                if (isset($rules['estimated_completion_date']) && ! $milestone->isMentorship()) {
+                    $rules['start_date'] = $baseRules['start_date'];
+                }
 
                 // Check if request contains forbidden fields
                 $unauthorizedFields = array_diff(array_keys($requestData), array_keys($rules));
@@ -516,6 +633,12 @@ class ProgramMilestoneController extends Controller
             // Validate all rules
             //$validated = $request->validate($rules);
             $validated = validator($requestData, $rules)->validate();
+            if (array_key_exists('start_date', $validated) || array_key_exists('estimated_completion_date', $validated)) {
+                self::checkPeriod(
+                    array_key_exists('start_date', $validated) ? $validated['start_date'] : ($milestone->start_date ? (string) $milestone->start_date : null),
+                    array_key_exists('estimated_completion_date', $validated) ? $validated['estimated_completion_date'] : ($milestone->estimated_completion_date ? (string) $milestone->estimated_completion_date : null)
+                );
+            }
 
             if ($isProgramOwner) {
                 // Same limits as when the milestone is created
@@ -668,6 +791,9 @@ class ProgramMilestoneController extends Controller
                 return response()->json(['error' => 'No template milestones found'], 400);
             }
 
+            // Phase 10C: the awardee chose (award option "choice"); mentorship milestones need the module and their coach
+            app(\App\Modules\Mentorship\Services\MentorshipTemplates::class)->assertActivatable($application, $templates);
+
             // Validate total allocation equals approved amount
             $totalAmount = $templates->sum('amount');
             $approvedAmount = $application->total_amount_requested;
@@ -711,8 +837,10 @@ class ProgramMilestoneController extends Controller
                 // Only the first milestone can be released initially. Later
                 // milestones wait for the previous milestone's completion.
                 $isFirstMilestone = (int) $template->sequence_order === (int) $firstSequenceOrder;
+                // A mentorship milestone moves no money: its release stays locked (Phase 10C)
                 $releaseStatus = $isFirstMilestone
                     && !$template->mprv_required
+                    && !$template->isMentorship()
                         ? 'approved'
                         : 'locked';
 
@@ -732,6 +860,12 @@ class ProgramMilestoneController extends Controller
 
             DB::commit();
 
+            // Phase 10C: a first milestone that is a mentorship milestone opens now (the applicant books, the coach is told)
+            $first = $templates->first(fn ($t) => (int) $t->sequence_order === (int) $firstSequenceOrder);
+            if ($first && $first->isMentorship()) {
+                ProgramMilestone::mentorshipOpened($first);
+            }
+
             $this->sendProgramNotification('funding_plan.activated', [$application->user], [
                 'application_id' => $application->id,
                 'program_id' => $application->program->id,
@@ -750,6 +884,10 @@ class ProgramMilestoneController extends Controller
 
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             return response()->json(['error' => 'Application not found'], 404);
+
+        } catch (\App\Modules\Access\AccessRefused $e) {
+            if (DB::transactionLevel() > 0) DB::rollBack();
+            return $e->render();
 
         } catch (ValidationException $e) {
             DB::rollBack();
@@ -790,6 +928,16 @@ class ProgramMilestoneController extends Controller
                 ], 403);
             }
 
+            // Phase 10C: deleting a mentorship milestone needs mentorship.delete
+            if ($milestone->isMentorship()) {
+                try {
+                    app(\App\Modules\Mentorship\Services\MentorshipTemplates::class)->beforeDestroy(auth()->user(), $milestone);
+                } catch (\App\Modules\Access\AccessRefused $e) {
+                    DB::rollBack();
+                    return $e->render();
+                }
+            }
+
             // Delete associated budget & suppliers
             // One by one so each removed line and supplier is in the organization's audit log
             $milestone->budgetItems()->get()->each->delete();
@@ -798,6 +946,11 @@ class ProgramMilestoneController extends Controller
 
             // Delete milestone
             $milestone->delete();
+
+            // Phase 10C: the plan changed after the awardee chose funding or mentorship: they choose again
+            if ($milestone->application->award_choice) {
+                app(\App\Modules\Mentorship\Services\MentorshipService::class)->resetChoice($milestone->application, 'the plan changed');
+            }
 
             DB::commit();
 
@@ -845,6 +998,15 @@ class ProgramMilestoneController extends Controller
 
                 if ($application->program_milestones->isEmpty()) {
                     return response()->json(['message' => 'No milestones found.'], 422);
+                }
+
+                // Phase 10C: with award option "choice" the awardee picks funding or mentorship before sending the plan back
+                if (($application->award_option ?? 'all') === 'choice' && ! $application->award_choice) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Choose funding or mentorship before you send the plan back.',
+                        'errors' => ['code' => 'award_choice_required'],
+                    ], 422);
                 }
 
                 if($application->program->disbursement_type  == 'supplier'){
@@ -906,6 +1068,11 @@ class ProgramMilestoneController extends Controller
                     [$application->user],
                     $notificationData
                 );
+                // Phase 10C: the plan offers a choice between funding and mentorship: the awardee is asked to choose
+                if (($application->award_option ?? 'all') === 'choice' && ! $application->award_choice
+                    && \App\Modules\Mentorship\Support\MentorshipModule::on($application)) {
+                    app(\App\Modules\Mentorship\Services\MentorshipNotices::class)->choiceOffered($application);
+                }
             }
 
             return response()->json([

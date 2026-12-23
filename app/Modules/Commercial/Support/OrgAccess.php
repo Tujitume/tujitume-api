@@ -25,7 +25,9 @@ class OrgAccess
 
     public static function isAccountAdmin(?User $user): bool
     {
-        return $user && self::organizationId($user) !== null && OrganizationPermission::isAdmin($user);
+        return $user && self::organizationId($user) !== null
+            // Access engine on (A3): billing.pay
+            && \App\Modules\Access\Access::decide($user, 'billing.pay', fn () => OrganizationPermission::isAdmin($user));
     }
 
     /** @return Collection<int,User> */

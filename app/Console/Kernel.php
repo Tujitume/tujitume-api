@@ -32,6 +32,32 @@ class Kernel extends ConsoleKernel
         $schedule->command('subscriptions:remind-ending')->hourly()->withoutOverlapping(30)->onOneServer();
         $schedule->command('demo-trials:sweep')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
 
+        // Program expansion Phase 2: approval reminders, deadlines, escalation, delegates, void on a changed record
+        $schedule->command('approvals:sweep')->everyFifteenMinutes()->withoutOverlapping(15)->onOneServer();
+
+        // Program expansion Phase 7: group messages past their retention (Q-06), removed bodies, deleted groups; channels kept right
+        $schedule->command('groups:purge')->dailyAt('02:30')->withoutOverlapping(60)->onOneServer();
+        $schedule->command('groups:sync-channels')->dailyAt('03:00')->withoutOverlapping(60)->onOneServer();
+
+        // Program expansion Phase 6: library items publish and expire on their dates; analytics past the retention (Q-06)
+        $schedule->command('library:tick')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
+
+        // Program expansion Phase 4: session reminders (each once per session, offset and schedule change)
+        $schedule->command('calendar:send-reminders')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
+
+        // Program expansion Phase 5: remind trainers of deliverables due soon (once each)
+        $schedule->command('trainers:deliverable-reminders')->dailyAt('07:00')->withoutOverlapping(30)->onOneServer();
+
+        // Program expansion Phase 9: delegations start and end by their dates; audit entries past the retention (Q-06)
+        $schedule->command('delegation:sweep')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
+        $schedule->command('governance:purge-audit')->dailyAt('03:30')->withoutOverlapping(60)->onOneServer();
+
+        // Program expansion Phase 10B: meeting reminders, 24 hours and 1 hour before (once each; nothing while the switch is off)
+        $schedule->command('meetings:send-reminders')->everyFiveMinutes()->withoutOverlapping(10)->onOneServer();
+
+        // Program expansion Phase 10C: late mentorship milestones (told once) and coaches without Office Hours (once a day)
+        $schedule->command('mentorship:daily')->dailyAt('07:15')->withoutOverlapping(30)->onOneServer();
+
     }
 
     /**

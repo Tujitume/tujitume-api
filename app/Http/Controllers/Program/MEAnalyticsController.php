@@ -18,7 +18,7 @@ class MEAnalyticsController extends Controller
     {
         $userId = auth()->id();
 
-        $isProgramOwner = $app->program->user_id === $userId;
+        $isProgramOwner = \App\Service\Program\ProgramAccess::actsAsCreator($userId, $app->program);
         $isApplicant = $app->user_id === $userId;
 
         if (!$isProgramOwner && !$isApplicant) {
@@ -35,7 +35,7 @@ class MEAnalyticsController extends Controller
     {
         $userId = auth()->id();
 
-        $isProgramOwner = $app->program->user_id === $userId;
+        $isProgramOwner = \App\Service\Program\ProgramAccess::actsAsCreator($userId, $app->program);
         $isApplicant = $app->user_id === $userId;
 
         if (!$isProgramOwner && !$isApplicant) {

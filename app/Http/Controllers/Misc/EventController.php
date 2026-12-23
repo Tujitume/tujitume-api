@@ -173,12 +173,19 @@ class EventController extends Controller
     /**
      * Update the specified resource in storage.
      */
-    public function update(Request $request)
+    public function update(Request $request, $event = null)
     {
+        // S-08: only the person who created the event may change it (anyone signed in could). PATCH/PUT events/{event}
+        // name it in the address; POST event-update sends it as id.
+        [$owned, $refusal] = $this->ownedEvent($request->input('id', $event));
+        if ($refusal) {
+            return $refusal;
+        }
+
         try {
             //return $request->file('cover_image');
             // Fetch the event
-            $event = Event::findOrFail($request->id);
+            $event = $owned;
 
             // Validate request
             $validated = $request->validate([
@@ -251,6 +258,9 @@ class EventController extends Controller
                 'event' => $event,
             ], 200);
 
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            // A form mistake is a 422 with the fields to fix, not "Something went wrong" (the catch below used to swallow it)
+            throw $e;
         } catch (\Exception $e) {
             ErrorLogService::report($e, [
                 'input' => request()->except(['password', 'token']),
@@ -294,11 +304,14 @@ class EventController extends Controller
 
     public function activate(Request $request)
     {
+        $request->validate(['id' => 'required|integer']);
+        [$owned, $refusal] = $this->ownedEvent($request->input('id'));
+        if ($refusal) {
+            return $refusal;
+        }
+
         try{
-            $request->validate([
-                'id' => 'required|integer|exists:events,id',
-            ]);
-            Event::where('id', $request->id)->update([ 'active' => 1 ]);
+            Event::whereKey($owned->id)->update([ 'active' => 1 ]);
             return response()->json(['message' => 'Success'], 200);
         }
         catch (\Exception $e) {
@@ -313,11 +326,14 @@ class EventController extends Controller
     }
     public function deactivate(Request $request)
     {
+        $request->validate(['id' => 'required|integer']);
+        [$owned, $refusal] = $this->ownedEvent($request->input('id'));
+        if ($refusal) {
+            return $refusal;
+        }
+
         try{
-            $request->validate([
-                'id' => 'required|integer|exists:events,id',
-            ]);
-            Event::where('id', $request->id)->update([ 'active' => 0 ]);
+            Event::whereKey($owned->id)->update([ 'active' => 0 ]);
             return response()->json(['message' => 'Success'], 200);
         }
         catch (\Exception $e) {
@@ -331,6 +347,25 @@ class EventController extends Controller
         }
     }
 
+
+    /**
+     * The event, when the signed-in person created it (S-08: the same rule as deleting). A missing event answers 404 and
+     * someone else's event 403, like destroy().
+     *
+     * @return array{0: ?Event, 1: ?\Illuminate\Http\JsonResponse}
+     */
+    private function ownedEvent($id): array
+    {
+        $event = is_numeric($id) ? Event::find((int) $id) : null;
+        if (! $event) {
+            return [null, response()->json(['message' => 'Event not found'], 404)];
+        }
+        if ((int) $event->user_id !== (int) Auth::id()) {
+            return [null, response()->json(['message' => 'Unauthorized'], 403)];
+        }
+
+        return [$event, null];
+    }
 
 //Class
 }

@@ -9,7 +9,7 @@
 
         <div style="background-color:#f3f4f6;padding:1rem;border-radius:0.5rem;margin:1.5rem 0;">
             <p style="margin:0.5rem 0;"><strong>Program:</strong> {{ $program_title }}</p>
-            <p style="margin:0.5rem 0;"><strong>Next Step:</strong> Funding Setup</p>
+            <p style="margin:0.5rem 0;"><strong>Next Step:</strong> Funding and Mentorship Setup</p>
         </div>
 
         <p>Your milestones have been created. You can now begin working on your first milestone.</p>

@@ -4,7 +4,7 @@
     <div style="padding:20px;font-size:14px;line-height:1.6;">
         <p>Hi {{ $recipientName }},</p>
         <p><strong>{{ $business_name }}</strong> submitted a funding plan for <strong>{{ $program_title }}</strong>.</p>
-        <p>Review the milestones and funding setup in the deal room.</p>
+        <p>Review the milestones and funding and mentorship setup in the deal room.</p>
         @include('programs.partials.brand_button', ['label' => 'Review Funding Plan'])
         @include('programs.partials.brand_footer')
     </div>

@@ -42,18 +42,28 @@ class OrganizationMainWallet
         return filled($account) ? trim((string) $account) : null;
     }
 
-    public static function canManage(?User $user, Organization $organization): bool
+    public static function canManage(?User $user, Organization $organization, string $permission = 'wallet.deposit'): bool
     {
         if (! $user) return false;
+        // Access engine on (A3): the permission for this action (deposit, transfer, withdraw), in this organization only
+        if (\App\Modules\Access\Features::onFor($user)) {
+            return (int) \App\Modules\Access\Features::organizationOf($user) === (int) $organization->id
+                && \App\Modules\Access\AccessEngine::can($user, $permission);
+        }
         if ((int) $organization->owner_user_id === (int) $user->id) return true;
         if ((int) $user->organization_id !== (int) $organization->id) return false;
 
         return in_array(OrganizationPermission::roleOf($user), ['owner', 'super_admin'], true);
     }
 
+    /** The owner and the organization's team read the wallet; an account only linked to it (external coach) does not (S-25). */
     public static function canView(?User $user, Organization $organization): bool
     {
-        return $user && ((int) $user->organization_id === (int) $organization->id || (int) $organization->owner_user_id === (int) $user->id);
+        if (! $user) return false;
+        if ((int) $organization->owner_user_id === (int) $user->id) return true;
+
+        return (int) $user->organization_id === (int) $organization->id
+            && ProgramAccess::isTeamMember($user, (int) $organization->id);
     }
 
     /** The organization's program wallets. */

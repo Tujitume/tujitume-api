@@ -40,7 +40,7 @@ class SupplierDirectoryController extends Controller
 
         try {
             $query = SupplierDirectory::where(function ($q) use ($userId) {
-                $q->where('user_id', $userId)->orWhere('added_by', $userId);
+                self::visibleTo($q, $userId);
             });
 
             if ($request->has('is_active')) {
@@ -140,6 +140,44 @@ class SupplierDirectoryController extends Controller
     ];
 
     /** The details the supplier's payment method needs are filled in (the account money would go to); "other" needs none. */
+    /**
+     * Suppliers this person may see and change: the ones they added or whose account they are (as before); with the
+     * access engine on, the organization's one shared directory (Q-24).
+     */
+    private static function visibleTo($q, $userId): void
+    {
+        $user = auth()->user();
+        if ($user && \App\Modules\Access\Access::on($user)) {
+            $q->where('organization_id', \App\Modules\Access\Features::organizationOf($user))->orWhere('user_id', $userId);
+
+            return;
+        }
+        $q->where('user_id', $userId)->orWhere('added_by', $userId);
+    }
+
+    /** The directory a new supplier is checked against: the person's own, or the organization's with the engine on */
+    private static function directoryOf($q, $userId): void
+    {
+        $user = auth()->user();
+        if ($user && \App\Modules\Access\Access::on($user)) {
+            $q->where('organization_id', \App\Modules\Access\Features::organizationOf($user));
+
+            return;
+        }
+        $q->where('added_by', $userId);
+    }
+
+    /** The program organization of the person adding a supplier (null for anyone else, or before the column exists) */
+    private static function organizationOf($user): ?int
+    {
+        if (! $user || (int) $user->user_type_id !== 4 || ! \Illuminate\Support\Facades\Schema::hasColumn('supplier_directories', 'organization_id')) {
+            return null;
+        }
+
+        return $user->organization_id ? (int) $user->organization_id
+            : (\App\Models\Organizations\Organization::where('owner_user_id', $user->id)->value('id') ?: null);
+    }
+
     private function payoutReady(Builder $q): void
     {
         $filled = fn (Builder $w, string $column) => $w->whereNotNull('supplier_directories.'.$column)->where('supplier_directories.'.$column, '!=', '');
@@ -186,7 +224,7 @@ class SupplierDirectoryController extends Controller
             // The owner's suppliers, as the directory lists them: the ones they added, or their own supplier record
             $supplier = SupplierDirectory::where('id', $supplierId)
                 ->where(function ($q) use ($userId) {
-                    $q->where('user_id', $userId)->orWhere('added_by', $userId);
+                    self::visibleTo($q, $userId);
                 })
                 ->findOrFail($supplierId);
 
@@ -214,7 +252,7 @@ class SupplierDirectoryController extends Controller
             $userId = auth()->id();
             $supplier = SupplierDirectory::where('id', $supplierId)
                 ->where(function ($q) use ($userId) {
-                    $q->where('user_id', $userId)->orWhere('added_by', $userId);
+                    self::visibleTo($q, $userId);
                 })
                 ->findOrFail($supplierId);
 
@@ -327,7 +365,7 @@ class SupplierDirectoryController extends Controller
             ]);
 
             // The same supplier cannot be added (and emailed) twice to one directory
-            $alreadyAdded = SupplierDirectory::where('added_by', $userId)
+            $alreadyAdded = SupplierDirectory::where(fn ($q) => self::directoryOf($q, $userId))
                 ->whereRaw('LOWER(email) = ?', [strtolower($validated['email'])])
                 ->exists();
 
@@ -351,8 +389,11 @@ class SupplierDirectoryController extends Controller
                 ], 422);
             }
 
-            // Add added_by
+            // Add added_by, and the organization whose directory it is (Q-24: kept always, read while the access engine is on)
             $validated['added_by'] = $userId;
+            if ($organizationId = self::organizationOf(auth()->user())) {
+                $validated['organization_id'] = $organizationId;
+            }
 
             // Create supplier
             $supplier = SupplierDirectory::create($validated);
@@ -411,7 +452,7 @@ class SupplierDirectoryController extends Controller
             $supplier = // Only the owner's own suppliers (same scope as the directory list)
                 SupplierDirectory::where('id', $supplierId)
                 ->where(function ($q) use ($userId) {
-                    $q->where('user_id', $userId)->orWhere('added_by', $userId);
+                    self::visibleTo($q, $userId);
                 })
                 ->findOrFail($supplierId);
 
@@ -494,7 +535,7 @@ class SupplierDirectoryController extends Controller
             $supplier = // Only the owner's own suppliers (same scope as the directory list)
                 SupplierDirectory::where('id', $supplierId)
                 ->where(function ($q) use ($userId) {
-                    $q->where('user_id', $userId)->orWhere('added_by', $userId);
+                    self::visibleTo($q, $userId);
                 })
                 ->findOrFail($supplierId);
 
@@ -543,7 +584,7 @@ class SupplierDirectoryController extends Controller
             // Only the owner's own suppliers (same scope as the directory list)
             $supplier = SupplierDirectory::where('id', $supplierId)
                 ->where(function ($q) use ($userId) {
-                    $q->where('user_id', $userId)->orWhere('added_by', $userId);
+                    self::visibleTo($q, $userId);
                 })
                 ->findOrFail($supplierId);
 
@@ -581,7 +622,7 @@ class SupplierDirectoryController extends Controller
             // Only the owner's own suppliers (same scope as the directory list)
             $supplier = SupplierDirectory::where('id', $supplierId)
                 ->where(function ($q) use ($userId) {
-                    $q->where('user_id', $userId)->orWhere('added_by', $userId);
+                    self::visibleTo($q, $userId);
                 })
                 ->findOrFail($supplierId);
 
@@ -662,7 +703,7 @@ class SupplierDirectoryController extends Controller
             $users = $users->take($perPage)->values();
 
             // Already in this person's directory (matched by email)
-            $added = SupplierDirectory::where('added_by', auth()->id())
+            $added = SupplierDirectory::where(fn ($q) => self::directoryOf($q, (int) auth()->id()))
                 ->pluck('email')
                 ->map(fn($email) => strtolower((string) $email))
                 ->all();

@@ -393,6 +393,10 @@ Route::prefix('/programs')->middleware(['program', 'program.response'])->group(f
         Route::post('/reviewer-orders/{order}/site-visit/approve', [SiteVisitController::class, 'approveOrder']);
         Route::post('/reviewer-orders/{order}/site-visit/reject', [SiteVisitController::class, 'rejectOrder']);
         Route::post('/reviewer-orders/{order}/site-visit/retry-payment', [SiteVisitController::class, 'retryPayment']);
+        // Phase 10D (meetings module): move or cancel a visit (program team), set an online visit's link (officer)
+        Route::patch('/site-visits/{visit}/schedule', [\App\Http\Controllers\Program\SiteVisitMeetingController::class, 'reschedule'])->whereNumber('visit');
+        Route::post('/site-visits/{visit}/cancel', [\App\Http\Controllers\Program\SiteVisitMeetingController::class, 'cancel'])->whereNumber('visit');
+        Route::patch('/site-visits/{visit}/meeting-link', [\App\Http\Controllers\Program\SiteVisitMeetingController::class, 'setLink'])->whereNumber('visit');
 
         // Analytics
         Route::get('/applications/{app}/analytics/overview', [MEAnalyticsController::class, 'meOverview']);

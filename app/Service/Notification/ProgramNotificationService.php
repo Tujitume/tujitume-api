@@ -30,6 +30,8 @@ class ProgramNotificationService
         'milestone_verification.modification_requested',
         'applicant.checkpoint_sent',
         'applicant.site_visit_planned',
+        'site_visit.changed',
+        'site_visit.cancelled',
     ];
 
     public function __construct() {
@@ -269,7 +271,7 @@ class ProgramNotificationService
             // The amount is only known once the funding plan is set: never say "awarded you KES 0.00"
             'application.awarded' => "Congratulations! {$program} awarded you " . ((float) ($d['amount'] ?? 0) > 0 ? $this->money($d) : 'funding') . ". Open your funding plan to set up your milestones.",
             'milestones.created' => "{$v('milestone_count')} milestones were created for your funding plan in {$program}. Open your plan to review them.",
-            'funding_plan.submitted' => "{$v('business_name')} submitted a funding plan for {$program}. Review the milestones and funding setup.",
+            'funding_plan.submitted' => "{$v('business_name')} submitted a funding plan for {$program}. Review the milestones and funding and mentorship setup.",
             'funding_plan.revision_requested' => "{$actor} sent your funding plan for {$program} back for revision. Open your deal room to review the plan.",
             'funding_plan.sent_to_applicant' => "{$actor} sent the funding plan for {$program}. Review it in your deal room.",
             'funding_plan.changes_requested' => "{$actor} requested changes to your funding plan for {$program}: {$v('revision_notes')} ({$v('checklist_count')} checklist item(s)).",
@@ -317,7 +319,7 @@ class ProgramNotificationService
             'wallet.low_balance' => "The {$program} wallet is running low (" . ($this->money($d, 'balance') ?: 'low balance') . "). Add funds so payments do not stop.",
             'program.published' => "{$program} is published.",
             'program.opened' => "{$program} is now accepting applications.",
-            'program.awarded' => "All rounds of {$program} are finished and {$v('awarded_count')} awardee(s) were selected. Open the deal room to start funding setup.",
+            'program.awarded' => "All rounds of {$program} are finished and {$v('awarded_count')} awardee(s) were selected. Open Cohort Management to start funding and mentorship setup.",
             'import.finished' => "Your import finished: {$v('created')} of {$v('total')} program(s) created in {$v('duration')}." . ((int) ($d['failed'] ?? 0) > 0 ? " {$v('failed')} need attention: open the import to see why." : ''),
             'program.closed' => "{$program} is closed to new applications.",
             'program.finalized' => "{$program} is complete: {$v('awarded_count')} business(es) funded.",
@@ -344,6 +346,9 @@ class ProgramNotificationService
             'reviewer.payment_completed' => ($this->money($d) ?: 'Your payment') . " for {$program} was sent to your wallet.",
             'reviewer.payment_failed' => "Paying {$v('reviewer_name')} for {$program} failed. Open Orders to retry.",
             'reviewer.declined' => "{$v('reviewer_name')} declined your request to review {$round} of {$program}. Choose another reviewer.",
+            // Phase 10D (meetings module): online site visits
+            'site_visit.changed' => "The site visit on {$v('checkpoint_name')} ({$program}) moved to {$this->visitWhen($d)}.",
+            'site_visit.cancelled' => "The site visit on {$v('checkpoint_name')} ({$program}) was cancelled." . (trim((string) ($d['reason'] ?? '')) !== '' ? " Reason: {$v('reason')}" : ''),
             default => null,
         };
     }
@@ -488,6 +493,28 @@ class ProgramNotificationService
     {
         if (empty($data['site_visit_id'])) return $this->link('dashboard.reviewerGrantOrg.orders');
         return $this->link('dashboard.reviewerGrantOrg.siteVisitDetail', [], '', ['id' => $data['site_visit_id']]);
+    }
+
+    /** Phase 10D: the applicant opens their deal room's monitoring, the officer (any portal) the visit itself */
+    private function siteVisitLinks(array $data): array
+    {
+        $officer = $this->siteVisitLink($data);
+
+        return [
+            1 => $this->link('dashboard.entrepreneur.programsDealroom.monitoring', ['application_id' => $data['app_id'] ?? null]),
+            3 => $officer, 4 => $officer, 6 => $officer, 7 => $officer,
+        ];
+    }
+
+    /** "Monday, 12 January 2027 at 10:00 (Africa/Nairobi)" for a site visit with a time */
+    private function visitWhen(array $data): string
+    {
+        $when = trim((string) ($data['visit_date'] ?? ''));
+        if (! empty($data['visit_time'])) {
+            $when .= ' at ' . $data['visit_time'] . (! empty($data['visit_timezone']) ? ' (' . $data['visit_timezone'] . ')' : '');
+        }
+
+        return $when !== '' ? $when : 'a new time';
     }
 
     public function reviewerOrdersLink(array $data = []): string
@@ -1157,8 +1184,8 @@ class ProgramNotificationService
 
             'program.awarded' => [
                 'title'         => 'Awardees Selected',
-                'message'       => "All rounds completed for {$this->v($data, 'program_title')}. {$this->v($data, 'awarded_count')} awardees selected. Funding setup is ready to begin.",
-                'email_subject' => 'Program Awardees Selected - Funding Setup Ready',
+                'message'       => "All rounds completed for {$this->v($data, 'program_title')}. {$this->v($data, 'awarded_count')} awardees selected. Funding and mentorship setup is ready to begin.",
+                'email_subject' => 'Program Awardees Selected - Funding and Mentorship Setup Ready',
                 'email_view'    => $this->view_base . 'program_awarded',
                 // Program owner → deal room list
                 'link'          => $this->orgAwardedLink($data),
@@ -1322,7 +1349,9 @@ class ProgramNotificationService
             ],
             'applicant.site_visit_planned' => [
                 'title' => 'Site Visit Planned',
-                'message' => 'A site visit has been planned for ' . $this->v($data, 'checkpoint_name') . ' under ' . $this->v($data, 'program_title') . '.',
+                'message' => 'A site visit has been planned for ' . $this->v($data, 'checkpoint_name') . ' under ' . $this->v($data, 'program_title')
+                    // Phase 10D (meetings module): the visit's time when it has one
+                    . (! empty($data['visit_date']) ? ' on ' . $this->visitWhen($data) : '') . '.',
                 'email_subject' => 'A Site Visit Is Planned',
                 'email_view' => $this->view_base . 'applicant_site_visit_planned',
                 'link' => $this->link('dashboard.entrepreneur.grantsDealroom.monitoring', ['application_id' => $data['app_id'] ?? null]),
@@ -1334,6 +1363,22 @@ class ProgramNotificationService
                 'email_subject' => 'Site Visit Assignment Accepted',
                 'email_view'    => $this->view_base . 'reviewer_site_visit_accepted',
                 'link'          => $this->orgOrdersLink('all', $data['order_id'] ?? null),
+            ],
+
+            // Phase 10D (meetings module): a site visit moved (the officer, when no meeting tells them) or was cancelled
+            'site_visit.changed' => [
+                'title'         => 'Site Visit Moved',
+                'message'       => 'The site visit on ' . $this->v($data, 'checkpoint_name') . ' moved.',
+                'email_subject' => 'A Site Visit Was Moved',
+                'email_view'    => $this->view_base . 'site_visit_changed',
+                'links'         => $this->siteVisitLinks($data),
+            ],
+            'site_visit.cancelled' => [
+                'title'         => 'Site Visit Cancelled',
+                'message'       => 'The site visit on ' . $this->v($data, 'checkpoint_name') . ' was cancelled.',
+                'email_subject' => 'A Site Visit Was Cancelled',
+                'email_view'    => $this->view_base . 'site_visit_cancelled',
+                'links'         => $this->siteVisitLinks($data),
             ],
 
             'reviewer.site_visit_declined' => [

@@ -369,7 +369,7 @@ class ReviewerOrderController extends Controller
     {
         $userId = Auth::id();
 
-        $isOwner    = $order->program->user_id === $userId;
+        $isOwner    = \App\Service\Program\ProgramAccess::actsAsCreator($userId, $order->program);
         $isReviewer = $order->reviewer_id === $userId;
 
         if (!$isOwner && !$isReviewer) {
@@ -394,6 +394,7 @@ class ReviewerOrderController extends Controller
     private function canDecide(ReviewerOrder $order): bool
     {
         return \App\Service\Program\ProgramAccess::owns($order->program)
-            && \App\Service\Organization\OrganizationPermission::can(Auth::user(), 'edit');
+            // Access engine on (A3): deciding on coach work is reviews.approve for this program
+            && \App\Modules\Access\Access::decide(Auth::user(), 'reviews.approve', fn () => \App\Service\Organization\OrganizationPermission::can(Auth::user(), 'edit'), $order->program);
     }
 }

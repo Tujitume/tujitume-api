@@ -164,11 +164,17 @@ class UserController extends Controller
                     // The same reply as before, plus the organization's program funds for the Wallet & Funds section
                     $programFunds = $funds->calculateProgramFunds($user);
 
-                    return response()->json([
+                    $reply = [
                         'data' => new UserResource($user),
                         'total_funds' => $programFunds['total_funds'],
                         'available_funds' => $programFunds['available_funds'],
-                    ], 200);
+                    ];
+                    // A4: the person's roles and permissions while the access engine is on for their organization (a new field only)
+                    if (\App\Modules\Access\Access::on($user)) {
+                        $reply['access'] = \App\Modules\Access\BrowserAccess::for($user);
+                    }
+
+                    return response()->json($reply, 200);
 
                 case 5: // Capital provider (owner or team): the capital owner's offers
                     return response()->json($funds->calculateCapitalFunds($user), 200);
@@ -206,7 +212,7 @@ class UserController extends Controller
             return response()->json(['message' => 'You are not a member of an organization.'], 403);
         }
 
-        if (! $this->isOrganizationSuperAdmin($user)) {
+        if (! \App\Modules\Access\TeamSeams::allows($user, (int) $user->organization_id, 'team.view', fn () => $this->isOrganizationSuperAdmin($user))) {
             return response()->json(['message' => 'Only an organization super admin can view team members.'], 403);
         }
 
@@ -227,6 +233,10 @@ class UserController extends Controller
                 ->get();
 
             $members = $memberships->map(fn (OrganizationUserRole $membership) => TeamMemberList::payload($membership))->values();
+            // Access engine on: department, job title, last sign-in and extra roles (new fields only)
+            if (\App\Modules\Access\Access::on($user)) {
+                $members = collect(\App\Modules\Access\TeamExtras::enrich((int) $user->organization_id, $members->all()));
+            }
 
             return response()->json([
                 'organization_id' => $user->organization_id,
@@ -286,9 +296,11 @@ class UserController extends Controller
             $user->password = bcrypt($validated['password']);
             $success = $user->save();
 
-            // Activating role based users
+            // Activating role based users: an invited member who sets their password this way. Never a deactivated
+            // or declined membership: only the organization brings those back (reactivate or re-invite), or a
+            // removed person could let themselves back in with "forgot password" (S-16)
             if ($user->user_type_id == 4) {
-                $user->organizationRole()->whereIn('role_id', [10001, 10002, 10003])
+                $user->organizationRole()->whereIn('role_id', [10001, 10002, 10003])->where('status', 'pending')
                     ->update(['status' => 'active', 'accepted_at' => now()]);
             }
 
@@ -420,7 +432,7 @@ class UserController extends Controller
             return response()->json(['message' => 'You are not a member of an organization.'], 403);
         }
 
-        if (! $this->isOrganizationSuperAdmin($user)) {
+        if (! \App\Modules\Access\TeamSeams::allows($user, (int) $user->organization_id, 'team.delete', fn () => $this->isOrganizationSuperAdmin($user))) {
             return response()->json(['message' => 'Only an organization super admin can remove team members.'], 403);
         }
 
@@ -446,6 +458,10 @@ class UserController extends Controller
             ->exists()) {
             return response()->json(['message' => 'The organization owner cannot be removed as a team member.'], 422);
         }
+        // Access engine on: Super Admins only by the owner or a Super Admin, never the last one
+        if ($refusal = \App\Modules\Access\TeamSeams::touchRefusal($user, $teamMember)) {
+            return $refusal;
+        }
 
         try {
             // Their account is about to be deleted, so tell them first (email only: there is no inbox left for a notification)
@@ -457,6 +473,9 @@ class UserController extends Controller
                 // organization_user_roles.user_id cascades with the user deletion.
                 $teamMember->delete();
             });
+            // Their open browser signs out (engine on), and their extra roles and profile go with the account
+            \App\Modules\Access\TeamSeams::changed($user, $teamMember, true);
+            \App\Modules\Access\TeamSeams::forget((int) $user->organization_id, (int) $teamMember->id);
 
             TeamMemberNotifier::notify($memberSnapshot, $user, 'removed', $roleName, notify: false);
 
@@ -480,7 +499,7 @@ class UserController extends Controller
 
         $user = $request->user();
 
-        if (! $user?->organization_id || ! $this->isOrganizationSuperAdmin($user)) {
+        if (! $user?->organization_id || ! \App\Modules\Access\TeamSeams::allows($user, (int) $user->organization_id, 'team.edit', fn () => $this->isOrganizationSuperAdmin($user))) {
             return response()->json(['message' => 'Only an organization super admin can update team-member status.'], 403);
         }
 
@@ -508,6 +527,14 @@ class UserController extends Controller
             if (! $membership->accepted_at) {
                 return response()->json(['message' => 'This person never accepted their invitation. Resend the invitation instead.'], 422);
             }
+        }
+        // Access engine on: Super Admins only by the owner or a Super Admin, never the last one; giving access back
+        // (activate, re-invite) follows the rules for giving their roles
+        if ($data['status'] !== 'active' && ($refusal = \App\Modules\Access\TeamSeams::touchRefusal($user, $teamMember))) {
+            return $refusal;
+        }
+        if ($data['status'] !== 'revoked' && ($refusal = \App\Modules\Access\TeamSeams::restoreRefusal($user, $teamMember))) {
+            return $refusal;
         }
 
         try {
@@ -551,6 +578,11 @@ class UserController extends Controller
             // A deactivated member must not stay signed in on a device they already used
             if ($membership->status === 'revoked') {
                 $teamMember->tokens()->delete();
+            }
+            // Access engine on: their open browser signs out (deactivated) or reloads its permissions
+            \App\Modules\Access\TeamSeams::changed($user, $teamMember, $membership->status === 'revoked');
+            if ($membership->status !== 'revoked') {
+                \App\Modules\Access\TeamSeams::restored((int) $user->organization_id, (int) $teamMember->id);
             }
 
             TeamMemberNotifier::notify(

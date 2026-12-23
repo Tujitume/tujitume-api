@@ -168,15 +168,21 @@ class RoundReviewerController extends Controller
         }
     }
 
-    public function destroy(ProgramRound $round, User $user)
+    public function destroy(ProgramRound $round, $reviewer)
     {
-        $userId = auth()->id();
-
         if (!\App\Service\Program\ProgramAccess::owns($round->program)) {
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
-        $round->reviewers()->detach($user->id);
+        // S-04: the route names the coach {reviewer} (their user id). The old `User $user` parameter never matched it, so
+        // Laravel passed an empty User and detach(null) removed EVERY coach of the round. Remove only the one asked for.
+        $coachId = ctype_digit((string) $reviewer) ? (int) $reviewer : 0;
+        $onRound = $coachId > 0 && RoundReviewer::where('round_id', $round->id)->where('user_id', $coachId)->exists();
+        if (! $onRound) {
+            return response()->json(['message' => 'This Business Coach is not on this round.'], 404);
+        }
+
+        $round->reviewers()->detach($coachId);
 
         return response()->json(['message' => 'Business Coach removed successfully']);
     }

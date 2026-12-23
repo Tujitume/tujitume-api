@@ -11,6 +11,13 @@ use App\Models\Communication\Meeting;
 use App\Models\Communication\Schedule;
 use App\Models\Programs\ProgramApplication;
 use App\Models\Services\ServiceBooking;
+use App\Modules\Meetings\Exceptions\MeetingException;
+use App\Modules\Meetings\Services\MeetingNotifier;
+use App\Modules\Meetings\Services\MeetingService;
+use App\Modules\Meetings\Support\Linkables;
+use App\Modules\Meetings\Support\MeetingAccess;
+use App\Modules\Meetings\Support\MeetingPayload;
+use App\Modules\Meetings\Support\MeetingsModule;
 use App\Service\Misc\ErrorLogService;
 use App\Support\ApiContract;
 use App\Support\CollectionList;
@@ -38,6 +45,8 @@ class ScheduleMeetingController extends Controller
     {
         try{
             $host = Auth::user();
+            // Phase 10B (meetings switch on): length, place, a linked deal room and the organization it is booked for
+            $extended = MeetingsModule::active();
 
             $request->validate([
                 'client_id'    => 'required_without:client_ids|integer|exists:users,id',
@@ -49,8 +58,17 @@ class ScheduleMeetingController extends Controller
                 'timezone'    => 'nullable|string|timezone:all',
                 'title'       => 'required|string|max:255',
                 'description' => 'nullable|string|max:1000',
-                'link'        => 'required|url|max:200',
-            ]);
+                'link'        => $extended ? 'required_unless:place_type,in_person|nullable|url|max:200' : 'required|url|max:200',
+            ] + ($extended ? [
+                'duration_minutes' => 'nullable|integer|in:30,60,90,120',
+                'place_type'       => 'nullable|in:online,in_person',
+                'location_address' => 'nullable|string|max:500',
+                'location_lat'     => 'nullable|numeric|between:-90,90|required_with:location_lng',
+                'location_lng'     => 'nullable|numeric|between:-180,180|required_with:location_lat',
+                'linkable_type'    => 'nullable|in:deal_room',
+                'linkable_id'      => 'nullable|required_with:linkable_type|integer',
+                'organization_id'  => 'nullable|integer',
+            ] : []));
 
             $ids = collect($request->input('client_ids', [$request->client_id]))
                 ->map(fn ($id) => (int) $id)
@@ -61,56 +79,24 @@ class ScheduleMeetingController extends Controller
                 return response()->json(['message' => 'Choose at least one person other than yourself to invite.'], 422);
             }
 
-            // The date and time are the host's clock in their zone; starts_at is that exact moment (UTC) for everyone else
-            $zone = UserDateFormatter::zone($request->input('timezone') ?: $this->zoneOf($host));
-            $startsAt = Carbon::parse($request->date . ' ' . $request->time, $zone)->utc();
-
-            // Every row of one meeting is created together, so they share the same created_at (that is how they are grouped)
-            $createdAt = now();
-            $hostName = trim($host->first_name.' '.$host->last_name);
-            $meetings = collect();
-
-            foreach (User::whereIn('id', $ids)->get() as $client) {
-                $meeting = new Meeting([
-                    'host_id'      => $host->id,
-                    'client_id'    => $client->id,
-                    'host_name'    => $hostName,
-                    'client_name'  => trim($client->first_name.' '.$client->last_name),
-                    'date'         => $request->date,
-                    'time'         => $request->time,
-                    'timezone'     => $zone,
-                    'starts_at'    => $startsAt,
-                    'title'        => $request->title,
-                    'description'  => $request->description,
-                    'link'         => $request->link,
-                    'status'       => 'pending',
-                ]);
-                $meeting->created_at = $createdAt;
-                $meeting->updated_at = $createdAt;
-                $meeting->save();
-                $meetings->push($meeting);
-
-                // Tell each person in the app and by email (best effort)
-                $when = $this->meetingWhen($meeting, $client);
-                try {
-                    $this->notification->create($client->id, $host->id,
-                        "New meeting invitation\n{$hostName} invited you to \"{$meeting->title}\" on {$when}. Accept or decline it in Meetings.",
-                        'meeting', 'meeting');
-                } catch (\Throwable $e) {
-                    ErrorLogService::report($e, ['meeting_id' => $meeting->id]);
-                }
-                $this->emailMeetingUpdate($meeting, $client, $host, 'invited');
+            $data = [
+                'host' => $host,
+                'invitees' => User::whereIn('id', $ids)->get()->all(),
+                'booked_by' => $host,
+                'date' => $request->date,
+                'time' => $request->time,
+                // The date and time are the host's clock in their zone; starts_at is that exact moment (UTC) for everyone else
+                'timezone' => $request->input('timezone') ?: $this->zoneOf($host),
+                'title' => $request->title,
+                'description' => $request->description,
+                'link' => $request->link,
+                'status' => 'pending',
+            ];
+            if ($extended) {
+                $data += $this->extendedBooking($request, $host);
             }
 
-            // And a note for the host that the invitations went out
-            try {
-                $count = $meetings->count();
-                $this->notification->create($host->id, $host->id,
-                    "Meeting scheduled\n\"{$request->title}\" was sent to {$count} " . ($count === 1 ? 'person' : 'people') . '. You will be told when they respond.',
-                    'meeting', 'meeting');
-            } catch (\Throwable $e) {
-                ErrorLogService::report($e, ['host_id' => $host->id]);
-            }
+            $meetings = app(MeetingService::class)->book($data);
 
             return response()->json([
                 'message' => $meetings->count() === 1
@@ -118,6 +104,9 @@ class ScheduleMeetingController extends Controller
                     : 'Meeting scheduled. ' . $meetings->count() . ' people have been invited by email and in the app.',
                 'data' => $meetings->first(),
             ], 201);
+        }
+        catch (MeetingException $e) {
+            return response()->json(['message' => $e->getMessage(), 'errors' => ['code' => $e->reason()]], $e->status);
         }
         catch (\Illuminate\Validation\ValidationException $e) {
             return response()->json(['message' => $e->validator->errors()->first(), 'errors' => $e->errors()], 422);
@@ -133,22 +122,53 @@ class ScheduleMeetingController extends Controller
         }
     }
 
+    /**
+     * Phase 10B: what the meetings switch adds to a booking (length, place, a linked deal room, the organization it is
+     * booked for) and the checks that go with it: the deal room must be one the host can see, in an organization with
+     * the module on; a team member of the organization needs the meetings.create level (MeetingAccess).
+     */
+    private function extendedBooking(Request $request, User $host): array
+    {
+        $data = [
+            'duration_minutes' => (int) ($request->input('duration_minutes') ?: 30),
+            'place_type' => $request->input('place_type') ?: 'online',
+            'location_address' => $request->input('location_address'),
+            'location_lat' => $request->input('location_lat'),
+            'location_lng' => $request->input('location_lng'),
+        ];
+        $organizationId = null;
+        $programId = null;
+        if ($request->filled('linkable_type')) {
+            $type = (string) $request->input('linkable_type');
+            $id = (int) $request->input('linkable_id');
+            $anchors = Linkables::anchors($type, $id);
+            if (! $anchors || ! MeetingsModule::onFor($anchors['organization_id']) || ! Linkables::canView($host, $type, $id)) {
+                throw new MeetingException('not_found', 'The record this meeting is for was not found.', 404);
+            }
+            $data['linkable_type'] = $type;
+            $data['linkable_id'] = $id;
+            $organizationId = $anchors['organization_id'];
+            $programId = $anchors['program_id'];
+        } elseif ($request->filled('organization_id') && MeetingAccess::onTeam($host, (int) $request->input('organization_id'))) {
+            // Booked from the organization's dashboard: it is the organization's meeting (its audit, its team levels)
+            $organizationId = (int) $request->input('organization_id');
+            $data['organization_id'] = $organizationId;
+        }
+        MeetingAccess::checkTeamLevel($host, $organizationId, 'meetings.create', $programId);
+
+        return $data;
+    }
+
     /** Old rows were saved as "active"; that means the invitation has not been answered yet */
     private function responseOf(Meeting $meeting): string
     {
         return in_array($meeting->status, ['accepted', 'declined', 'cancelled'], true) ? $meeting->status : 'pending';
     }
 
-    /** All the rows of one meeting (one per invited person) */
+    /** All the rows of one meeting (one per invited person): by group_key, or today's grouping for older rows */
     private function groupOf(Meeting $meeting)
     {
-        return Meeting::where('host_id', $meeting->host_id)
-            ->where('title', $meeting->title)
-            ->where('link', $meeting->link)
-            ->where('date', $meeting->getRawOriginal('date'))
-            ->where('time', $meeting->getRawOriginal('time'))
-            ->where('created_at', $meeting->getRawOriginal('created_at'))
-            ->get();
+        return app(MeetingService::class)->rowsOf($meeting);
     }
 
     public function meetings(Request $request)
@@ -186,9 +206,14 @@ class ScheduleMeetingController extends Controller
         }
     }
 
-    /** The key that ties together the rows of one meeting (one row per invited person) */
+    /** The key that ties together the rows of one meeting (one row per invited person): group_key, else today's grouping */
     private function groupKey(Meeting $meeting): string
     {
+        $key = $meeting->getRawOriginal('group_key');
+        if ($key) {
+            return 'g:' . $key;
+        }
+
         return implode('|', [$meeting->host_id, $meeting->title, $meeting->link, $meeting->getRawOriginal('date'), $meeting->getRawOriginal('time'), $meeting->getRawOriginal('created_at')]);
     }
 
@@ -200,9 +225,17 @@ class ScheduleMeetingController extends Controller
     private function meetingRows(int $user_id)
     {
         $rows = Meeting::where('host_id', $user_id)->orWhere('client_id', $user_id)->latest()->get();
+        $extended = MeetingsModule::active();
+        $viewer = $extended ? User::find($user_id) : null;
 
-        $groups = $rows->isEmpty() ? collect() : Meeting::whereIn('host_id', $rows->pluck('host_id')->unique()->values())
-            ->whereIn('created_at', $rows->map(fn (Meeting $m) => $m->getRawOriginal('created_at'))->unique()->values())
+        $groups = $rows->isEmpty() ? collect() : Meeting::where(function ($q) use ($rows) {
+            $q->whereIn('host_id', $rows->pluck('host_id')->unique()->values())
+                ->whereIn('created_at', $rows->map(fn (Meeting $m) => $m->getRawOriginal('created_at'))->unique()->values());
+            $keys = $rows->map(fn (Meeting $m) => $m->getRawOriginal('group_key'))->filter()->unique()->values();
+            if ($keys->isNotEmpty()) {
+                $q->orWhereIn('group_key', $keys);
+            }
+        })
             ->get()
             ->groupBy(fn (Meeting $m) => $this->groupKey($m));
 
@@ -233,10 +266,23 @@ class ScheduleMeetingController extends Controller
                 $attendees->prepend(['user_id' => $meeting->host_id, 'name' => $meeting->host_name, 'response' => 'host', 'is_me' => false]);
             }
 
-            $entry = $meeting->toArray();
+            // The Phase 10B columns are shown only while the meetings switch is on (today's answer is unchanged when off)
+            $entry = $extended ? $meeting->toArray() : \Illuminate\Support\Arr::except($meeting->toArray(), MeetingsModule::COLUMNS);
             $entry['is_host'] = $isHost;
             $entry['attendees'] = $attendees->all();
             $entry['my_response'] = $isHost ? null : $this->responseOf($meeting);
+            if ($extended && $viewer) {
+                $full = MeetingPayload::for($group->sortBy('id')->values(), $viewer);
+                $byUser = collect($full['attendees'])->keyBy('user_id');
+                $entry['attendees'] = collect($entry['attendees'])->map(fn ($a) => $a + [
+                    'row_id' => $byUser[$a['user_id']]['row_id'] ?? null,
+                    'attendance' => $byUser[$a['user_id']]['attendance'] ?? null,
+                    'attendance_note' => $byUser[$a['user_id']]['attendance_note'] ?? null,
+                ])->all();
+                foreach (['ends_at', 'duration_minutes', 'place_type', 'location_address', 'location_lat', 'location_lng', 'map_url', 'linked', 'my_attendance', 'cancel_reason', 'actions'] as $field) {
+                    $entry[$field] = $full[$field];
+                }
+            }
 
             if ($isHost) {
                 $responses = $group->map(fn (Meeting $row) => $this->responseOf($row));
@@ -349,58 +395,10 @@ class ScheduleMeetingController extends Controller
         return response()->json(['success' => true, 'message' => 'Meetings retrieved', 'data' => $data], 200, [], JSON_UNESCAPED_SLASHES);
     }
 
-    /**
-     * "Monday, 12 October 2026 at 12:30 EAT": when a meeting starts, in the reader's own time zone (Settings > Timezone),
-     * so a 07:00 Nairobi meeting reads "at 23:00 EST" (the day before) for someone in New York.
-     */
-    private function meetingWhen(Meeting $meeting, ?User $reader = null): string
-    {
-        try {
-            $at = $this->startsAt($meeting);
-            if (! $at) {
-                return trim($meeting->date . ' ' . $meeting->time);
-            }
-
-            return $at->copy()->setTimezone($this->zoneOf($reader))->format('l, j F Y \a\t H:i T');
-        } catch (\Throwable $e) {
-            return trim($meeting->date . ' ' . $meeting->time);
-        }
-    }
-
-    /**
-     * Emails a person about a meeting. Best effort, it never fails the action.
-     * @param string $kind invited | cancelled | accepted | declined
-     */
+    /** Emails a person about a meeting (MeetingNotifier: today's email while the switch is off). Best effort. */
     private function emailMeetingUpdate(Meeting $meeting, ?User $recipient, User $actor, string $kind): void
     {
-        try {
-            if (! $recipient || ! $recipient->email) {
-                return;
-            }
-
-            $actorName = trim($actor->first_name . ' ' . $actor->last_name) ?: 'Someone';
-            [$title, $body] = match ($kind) {
-                'cancelled' => ["{$actorName} cancelled your meeting", "{$actorName} has cancelled the meeting below."],
-                'accepted' => ["{$actorName} accepted your meeting", "{$actorName} accepted your invitation to the meeting below."],
-                'declined' => ["{$actorName} declined your meeting", "{$actorName} cannot join the meeting below. You can message them to agree a new time."],
-                default => ["{$actorName} scheduled a meeting with you", "{$actorName} invited you to the meeting below. Please accept or decline it in Meetings."],
-            };
-
-            (new \App\Service\Notification\EmailService())->send($title, 'meeting_update', [
-                'title' => $title,
-                'body' => $body,
-                'recipientName' => $recipient->first_name ?: ($recipient->display_name ?: 'there'),
-                'meeting_title' => $meeting->title,
-                'when' => $this->meetingWhen($meeting, $recipient),
-                'otherName' => $actorName,
-                'description' => $meeting->description,
-                'kind' => $kind,
-                'cancelled' => $kind === 'cancelled',
-                'joinUrl' => $meeting->link,
-            ], $recipient->email);
-        } catch (\Throwable $e) {
-            ErrorLogService::report($e, ['meeting_id' => $meeting->id]);
-        }
+        app(MeetingNotifier::class)->email($meeting, $recipient, $actor, $kind);
     }
 
     /**
@@ -494,32 +492,27 @@ class ScheduleMeetingController extends Controller
                 return response()->json(['message' => 'This meeting is already cancelled.'], 422);
             }
 
-            foreach ($rows as $row) {
-                $declined = $row->status === 'declined';
-                $row->status = 'cancelled';
-                $row->save();
-
-                // Someone who already declined does not need to hear about it again
-                if ($declined) {
-                    continue;
-                }
-                $other = User::find($row->client_id);
-                if ($other) {
-                    $myName = trim($me->first_name . ' ' . $me->last_name);
-                    try {
-                        $this->notification->create($other->id, $me->id,
-                            "Meeting cancelled\n{$myName} cancelled \"{$row->title}\" on " . $this->meetingWhen($row, $other) . '.',
-                            'meeting', 'meeting');
-                    } catch (\Throwable $e) {
-                        ErrorLogService::report($e, ['meeting_id' => $row->id]);
-                    }
-                    $this->emailMeetingUpdate($row, $other, $me, 'cancelled');
-                }
+            // Phase 10B (switch on): an organization's meeting needs the meetings.edit level; a reason can be given
+            $reason = null;
+            if (MeetingsModule::active()) {
+                $request->validate(['reason' => 'nullable|string|max:500']);
+                $reason = $request->input('reason');
+                $attributes = $meeting->getAttributes();
+                MeetingAccess::checkTeamLevel($me, isset($attributes['organization_id']) ? (int) $attributes['organization_id'] : null, 'meetings.edit', isset($attributes['program_id']) ? (int) $attributes['program_id'] : null);
             }
+
+            // Everyone is told (someone who already declined does not hear about it again)
+            app(MeetingService::class)->cancel($meeting, $me, $reason);
 
             $count = $rows->count();
 
             return response()->json(['message' => 'Meeting cancelled. ' . ($count === 1 ? $rows->first()->client_name . ' has' : $count . ' people have') . ' been notified by email and in the app.'], 200);
+        }
+        catch (MeetingException $e) {
+            return response()->json(['message' => $e->getMessage(), 'errors' => ['code' => $e->reason()]], $e->status);
+        }
+        catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json(['message' => $e->validator->errors()->first(), 'errors' => $e->errors()], 422);
         }
         catch (\Exception $e) {
             ErrorLogService::report($e, [
@@ -575,18 +568,10 @@ class ScheduleMeetingController extends Controller
         $meeting->status = $response;
         $meeting->save();
 
+        // The host is told in the app and by email
         $host = User::find($meeting->host_id);
         if ($host) {
-            $myName = trim($me->first_name . ' ' . $me->last_name);
-            $verb = $response === 'accepted' ? 'accepted' : 'declined';
-            try {
-                $this->notification->create($host->id, $me->id,
-                    "Meeting {$verb}\n{$myName} {$verb} \"{$meeting->title}\" on " . $this->meetingWhen($meeting, $host) . '.',
-                    'meeting', 'meeting');
-            } catch (\Throwable $e) {
-                ErrorLogService::report($e, ['meeting_id' => $meeting->id]);
-            }
-            $this->emailMeetingUpdate($meeting, $host, $me, $response);
+            app(MeetingNotifier::class)->answered($meeting, $me, $response);
         }
 
         return response()->json([
@@ -679,6 +664,15 @@ class ScheduleMeetingController extends Controller
                 'start_hour'  => 'required|array|max:200',
                 'end_hour'    => 'required|array|max:200',
             ]);
+            // Phase 10B (meetings switch on): the default meeting link for sessions booked in these hours
+            $extra = [];
+            if (MeetingsModule::active() && MeetingsModule::schedulesReady() && $request->exists('meeting_link')) {
+                $check = \Illuminate\Support\Facades\Validator::make($request->only('meeting_link'), ['meeting_link' => 'nullable|url|max:200']);
+                if ($check->fails()) {
+                    return response()->json(['message' => $check->errors()->first(), 'errors' => $check->errors()], 422);
+                }
+                $extra['meeting_link'] = $request->input('meeting_link') ?: null;
+            }
             if($hasSchedule)
             {
                 $hasSchedule->update([
@@ -686,7 +680,7 @@ class ScheduleMeetingController extends Controller
                     'day'         => json_encode($request->day),
                     'start_hour'  => json_encode($request->start_hour),
                     'end_hour'    => json_encode($request->end_hour),
-                ]);
+                ] + $extra);
                 return response()->json(['message' => 'Schedule updated successfully.'], 200);
             }
             $schedule = Schedule::create([
@@ -695,7 +689,7 @@ class ScheduleMeetingController extends Controller
                 'day'         => json_encode($request->day),
                 'start_hour'  => json_encode($request->start_hour),
                 'end_hour'    => json_encode($request->end_hour),
-            ]);
+            ] + $extra);
             return response()->json(['message' => 'Schedule created successfully.'], 200);
         }
         catch (\Exception $e) {
@@ -723,6 +717,10 @@ class ScheduleMeetingController extends Controller
                 }
             }
             $schedules = Schedule::where('user_id',$user_id)->latest()->get();
+            // The default meeting link (Phase 10B) is shown only while the meetings switch is on
+            if (! MeetingsModule::active()) {
+                $schedules->each(fn (Schedule $s) => $s->makeHidden('meeting_link'));
+            }
 
 //            $flattened = [];
 //            foreach ($schedules as $schedule) {
@@ -783,6 +781,8 @@ class ScheduleMeetingController extends Controller
             $user = Auth::user();
             $type = $user->user_type_id;
             $schedules = Schedule::where('user_id',$client_id)->latest()->first();
+            // Someone's default meeting link (Phase 10B) is theirs: other people read only the hours
+            $schedules?->makeHidden('meeting_link');
             if($schedules)
                 return response()->json(['schedules' => $schedules], 200, [], JSON_UNESCAPED_SLASHES);
             else

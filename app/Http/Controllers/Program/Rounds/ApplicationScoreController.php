@@ -59,8 +59,13 @@ class ApplicationScoreController extends Controller
             ], 422);
         }
 
-        $isProgramOwner = $round->program->user_id === $userId;
-        $isReviewer = $round->reviewers()->where('user_id', $userId)->exists() || $isProgramOwner;
+        $isProgramOwner = \App\Service\Program\ProgramAccess::actsAsCreator($userId, $round->program);
+        // Access engine on for the program's organization (Q-14 b): a Business Coach scores only what was given to them,
+        // after accepting the round
+        $isReviewer = (\App\Service\Program\ProgramAccess::engineFor($round->program)
+                ? \App\Modules\Access\Anchors::isAssigned($application, auth()->user())
+                : $round->reviewers()->where('user_id', $userId)->exists())
+            || $isProgramOwner;
 
         if (!$isReviewer) {
             return response()->json(['error' => 'Unauthorized'], 403);

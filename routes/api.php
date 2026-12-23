@@ -62,7 +62,9 @@ use Illuminate\Support\Facades\Route;
 
     // PROTECTED ROUTES (Auth Required)
     // =============================================================
-    Route::middleware(['auth:sanctum', 'extend-token', 'throttle:api', 'format.dates'])->group(function () {
+    // access.gate: while the access engine is on for the person's organization, each route needs its permission
+    // (config/access_routes.php); off, it does nothing
+    Route::middleware(['auth:sanctum', 'extend-token', 'throttle:api', 'format.dates', 'access.gate'])->group(function () {
 
         // Account & Security
         require __DIR__.'/api/v1/account.php';
@@ -117,13 +119,8 @@ Route::get('policy', function () {
 
 // UTILITY ROUTES
 // =============================================================
-Route::get('/clear', function () {
-    \Artisan::call('config:cache');
-    \Artisan::call('view:clear');
-    \Artisan::call('route:clear');
-    \Artisan::call('cache:clear');
-    dd('Cache is cleared');
-});
+// S-15: the open GET /api/clear (anyone could rebuild the config cache and wipe the app cache) is gone.
+// Deploys clear caches with `php artisan optimize:clear` (scripts/after-install.sh).
 
 // CATCH-ALL ROUTE  (Must be last)
 // =============================================================

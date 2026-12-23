@@ -215,7 +215,7 @@ class ProgramSupplierController extends Controller
             $application = $milestone->application;
             $userId = auth()->id();
 
-            $isProgramOwner = $application->program->user_id === $userId;
+            $isProgramOwner = \App\Service\Program\ProgramAccess::actsAsCreator($userId, $application->program);
             $isPermittedApplicant = $application->user_id === $userId
                 && $milestone->canApplicantEdit('can_add_budget_items');
 

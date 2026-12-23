@@ -25,7 +25,9 @@ All routes below are under `/api/v1/programs` and require Sanctum authentication
 | `expected_outcomes` | No | string |
 | `purpose_type` | No | `capex`, `opex`, `services`, `mixed` |
 | `sequence_order` | No | integer >= 1; auto-assigned when omitted |
-| `target_completion_date` | No | date |
+| `start_date` | No | date: the start of the milestone's period (Phase 10C); the end date cannot be before it |
+| `target_completion_date` | No | date: the end of the period |
+| `milestone_type` | No | `funding` (default) or `mentorship`: see [Mentorship](../mentorship/README.md) |
 | `mprv_required`, `mid_milestone_required`, `final_approval_required` | No | boolean; default false |
 | `mprv_notes`, `mid_milestone_notes`, `final_approval_notes` | No | string; may contain step configuration JSON described in [Verifications](verifications.md) |
 | `verification_questions` | No | array of `{type, questions}`; legacy question format described in [Verifications](verifications.md) |
@@ -46,7 +48,7 @@ All routes below are under `/api/v1/programs` and require Sanctum authentication
 
 ### Editing and plan state
 
-Applicant edits use `PATCH` and may contain only fields in the template's `allowed_edits`; applicant edits are accepted only in hybrid mode while awaiting revision. Owners can edit the plan until activation. An applicant who is not permitted to edit receives `403`; edits after activation also receive `403`.
+Editing accepts the end date as `target_completion_date` or `estimated_completion_date`, and `start_date`. Applicant edits use `PATCH` and may contain only fields in the template's `allowed_edits` (with `estimated_completion_date` allowed, `start_date` too); applicant edits are accepted only in hybrid mode while awaiting revision. Owners can edit the plan until activation. An applicant who is not permitted to edit receives `403`; edits after activation also receive `403`.
 
 `POST .../submit-plan` has no required body. The owner sends the plan to the applicant (`awaiting_applicant_revision`); the applicant returns a hybrid plan to the owner (`awaiting_owner_review`). Applicant submission requires each required pre-agreement to have status `submitted` or `agreed`; verification evidence is submitted later through the verification endpoint. An empty plan returns `422` for an applicant submission. Completed setup returns `409`.
 

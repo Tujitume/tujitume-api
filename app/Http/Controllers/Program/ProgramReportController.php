@@ -213,7 +213,7 @@ class ProgramReportController extends Controller
                     'key' => 'coach-'.$o->id,
                     'kind' => 'business_coach',
                     'at' => self::iso($o->paid_at ?? $o->approved_at ?? $o->created_at),
-                    'label' => $o->order_type === 'site_visit' ? 'Site visit' : 'Round '.($o->round?->round_number ?? '').' review',
+                    'label' => $o->order_type === 'site_visit' ? 'Site visit' : ($o->order_type === 'mentorship' ? 'Mentorship sessions' : 'Round '.($o->round?->round_number ?? '').' review'),
                     'recipient' => self::person($o->reviewer),
                     'amount' => (float) $o->fee_amount,
                     'fee' => 0.0,

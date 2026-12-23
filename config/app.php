@@ -203,6 +203,20 @@ return [
         App\Providers\AiListingServiceProvider::class,
         // Commercial module (pricing, proposals, credits, metering, invoices); behind config('commercial.enabled'). Remove this line with the module.
         App\Modules\Commercial\CommercialServiceProvider::class,
+        App\Modules\Access\AccessServiceProvider::class, // program expansion: roles, permissions and team structure (behind ACCESS_ENGINE_ENABLED)
+        App\Modules\Approvals\ApprovalsServiceProvider::class, // program expansion Phase 2: approval templates engine (behind APPROVALS_MODULE_ENABLED)
+        App\Modules\Cohorts\CohortsServiceProvider::class, // program expansion Phase 3: Cohort Management (behind COHORTS_MODULE_ENABLED)
+        App\Modules\Calendar\CalendarServiceProvider::class, // program expansion Phase 4: round activities, calendar and attendance (behind CALENDAR_MODULE_ENABLED)
+        App\Modules\SecureFiles\SecureFilesServiceProvider::class, // program expansion: scanned, quarantined uploads (FILE_SCANNER)
+        App\Modules\Groups\GroupsServiceProvider::class, // program expansion Phase 7: group messaging and files (behind GROUPS_MODULE_ENABLED)
+        App\Modules\Trainers\TrainersServiceProvider::class, // program expansion Phase 5: trainers and facilitators (behind TRAINERS_MODULE_ENABLED)
+        App\Modules\Library\LibraryServiceProvider::class, // program expansion Phase 6: Program Library (behind LIBRARY_MODULE_ENABLED)
+        App\Modules\Surveys\SurveysServiceProvider::class, // program expansion Phase 8: program surveys (behind SURVEYS_MODULE_ENABLED)
+        App\Modules\Delegation\DelegationServiceProvider::class, // program expansion Phase 9: delegation and handover (behind DELEGATION_MODULE_ENABLED)
+        App\Modules\Governance\GovernanceServiceProvider::class, // program expansion Phase 9: audit and governance (behind GOVERNANCE_MODULE_ENABLED)
+        App\Modules\Meetings\MeetingsServiceProvider::class, // program expansion Phase 10B: shared meetings (behind MEETINGS_MODULE_ENABLED)
+        App\Providers\SiteVisitMeetingsServiceProvider::class, // program expansion Phase 10D: online site visits (behind MEETINGS_MODULE_ENABLED)
+        App\Modules\Mentorship\MentorshipServiceProvider::class, // program expansion Phase 10C: mentorship milestones (behind MENTORSHIP_MODULE_ENABLED)
         App\Modules\AvenzaPayments\AvenzaPaymentsServiceProvider::class, // temporary: Avenza invoice payments
         //ConsoleTVs\Profanity\ProfanityServiceProvider::class,
     ])->toArray(),

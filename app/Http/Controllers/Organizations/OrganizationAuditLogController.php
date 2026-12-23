@@ -27,6 +27,24 @@ class OrganizationAuditLogController extends Controller
 {
     public const ACTIONS = ['created', 'updated', 'deleted', 'signed_in', 'signed_out'];
 
+    /** The events to filter by: the access engine's own (roles, offboarding, ownership...) while it is on */
+    private function actions(User $user): array
+    {
+        return \App\Modules\Access\Access::on($user) ? array_merge(self::ACTIONS, \App\Modules\Access\AccessAudit::actions()) : self::ACTIONS;
+    }
+
+    private function actionLabels(User $user): array
+    {
+        $labels = ['created' => 'app:auditCreated', 'updated' => 'app:auditUpdated', 'deleted' => 'app:auditDeleted', 'signed_in' => 'app:auditSignedIn', 'signed_out' => 'app:auditSignedOut'];
+        if (\App\Modules\Access\Access::on($user)) {
+            foreach (\App\Modules\Access\AccessAudit::actions() as $action) {
+                $labels[$action] = 'app:auditLog.actions.'.$action; // the app's own audit words (en, sw)
+            }
+        }
+
+        return $labels;
+    }
+
     public function index(Request $request): JsonResponse
     {
         /** @var User $user */
@@ -34,7 +52,8 @@ class OrganizationAuditLogController extends Controller
         if (! $user->organization_id) {
             return response()->json(['success' => false, 'code' => 'forbidden', 'message' => 'The audit log is for organizations.'], 403);
         }
-        if (! OrganizationAudit::canRead($user)) {
+        // Access engine on (A3): audit.view, and audit.export to download it
+        if (! \App\Modules\Access\TeamSeams::allows($user, (int) $user->organization_id, $request->boolean('export') ? 'audit.export' : 'audit.view', fn () => OrganizationAudit::canRead($user))) {
             return response()->json(['success' => false, 'code' => 'forbidden', 'message' => 'Only the organization owner and super admins can see the audit log.'], 403);
         }
 
@@ -56,12 +75,16 @@ class OrganizationAuditLogController extends Controller
             // In the order people look: who, what kind of record, what happened, when
             ->entity('actor', 'actor_user_id', fn (array $ids) => $this->names($ids), label: 'app:auditWho', fallback: 'User')
             ->options('subject', 'subject_type', label: 'app:auditRecord', searchable: true, fallback: 'Subject type')
-            ->options('action', 'action', label: 'app:auditAction', values: self::ACTIONS,
-                optionLabels: ['created' => 'app:auditCreated', 'updated' => 'app:auditUpdated', 'deleted' => 'app:auditDeleted', 'signed_in' => 'app:auditSignedIn', 'signed_out' => 'app:auditSignedOut'], fallback: 'Event')
+            ->options('action', 'action', label: 'app:auditAction', values: $this->actions($user),
+                optionLabels: $this->actionLabels($user), fallback: 'Event')
             ->dateRange('when', 'created_at', label: 'app:auditWhen', fallback: 'Date')
             ->sortable(['when' => 'created_at', 'who' => 'actor_name', 'record' => 'subject_type'], default: '-when'); // newest first
+        // Governance module on (Phase 9): module and acting-for filters, more fields per row, audited exports
+        \App\Modules\Governance\Support\AuditReport::extend($list, $user);
 
         [$rows, $page] = $list->fetch();
+        $governance = \App\Modules\Governance\Support\AuditReport::rows($rows, $user);
+        \App\Modules\Governance\Support\AuditReport::exported($user, $request, $page ? (int) $page->total() : $rows->count());
         $readable = (new AuditReadable)->describe($rows);
         $this->images($rows->pluck('actor_user_id')->filter()->unique()->values()->all());
 
@@ -86,7 +109,7 @@ class OrganizationAuditLogController extends Controller
                 'changes' => $log->changes ?? (object) [],
                 'changed_fields' => count($log->changes ?? []),
                 'ip' => $log->ip,
-            ])->values(),
+            ] + ($governance[$log->id] ?? []))->values(),
             'filter_schema' => $list->filterSchema(),
             'stats' => $this->stats((int) $user->organization_id),
             'export_truncated' => $list->wantsExport() ? $list->exportTruncated() : false,

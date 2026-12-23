@@ -88,6 +88,9 @@ class ProgramImportRunner
     /** Start at monitoring & evaluation: the scheduled site visits made (kept for "Tell site visit officers") */
     public array $siteVisitIds = [];
 
+    /** Phase 10C: mentorship milestones made, milestone id => [coach email, where], linked to their coach once the coaches exist */
+    private array $mentorshipCoaches = [];
+
     public function __construct(private RoundMatchScore $matchScore, private KnockoutEvaluator $knockout, private RubricCalculator $rubric, private ScoreAverager $averager)
     {
     }
@@ -106,6 +109,7 @@ class ProgramImportRunner
         $this->supplierLinkIds = [];
         $this->newSupplierIds = [];
         $this->siteVisitIds = [];
+        $this->mentorshipCoaches = [];
 
         return DB::transaction(function () use ($import, $item) {
             if ($import->mode === 'existing') {
@@ -117,6 +121,7 @@ class ProgramImportRunner
                 if (ExistingProgramState::addsFunding($import->stage)) {
                     $this->useAwardeesOf($program, $item['milestones'] ?? []);
                     if (! empty($item['milestones'])) $this->addMilestones($import, $program, $item['milestones']);
+                    $this->linkMentorshipCoaches($program);
                     if (! empty($item['checkpoints'])) $this->addCheckpoints($import, $program, $item['checkpoints']);
 
                     return $program->id;
@@ -142,6 +147,8 @@ class ProgramImportRunner
             // Start at disbursement: each awardee's funding is set up, as activating the plan in the deal room leaves it
             if (! empty($item['milestones'])) $this->addMilestones($import, $program, $item['milestones']);
             $this->addCoaches($import, $program, $created);
+            // Phase 10C: mentorship milestones name a Business Coach of the program's rounds (added just above)
+            $this->linkMentorshipCoaches($program);
             $this->addScores($program, $created);
             // Start at monitoring & evaluation: each awardee's checkpoints, with the reports received and site visits
             if (! empty($item['checkpoints'])) $this->addCheckpoints($import, $program, $item['checkpoints']);
@@ -343,6 +350,12 @@ class ProgramImportRunner
             // Monitoring & evaluation: every milestone before this one is completed (so this one may be under way)
             $allDone = true;
             foreach ($list->sortBy(fn ($m) => (int) ($m['order'] ?? 0))->values() as $index => $m) {
+                // Phase 10C: a mentorship milestone (sessions with a coach, no money)
+                if (($m['type'] ?? 'funding') === 'mentorship') {
+                    $allDone = $this->addMentorshipMilestone($program, $application, $m, $index, $allDone, "{$email}, milestone ".($index + 1));
+                    $first = false;
+                    continue;
+                }
                 $amount = round(max(0, (float) ($m['amount'] ?? 0)), 2);
                 if ($amount <= 0) throw new RuntimeException("{$email}, milestone ".($index + 1).': the amount must be above 0.');
                 $mprv = ! empty($m['mprv']);
@@ -410,6 +423,69 @@ class ProgramImportRunner
                 'funding_setup_status' => 'completed',
             ])->save();
         }
+    }
+
+    /**
+     * Phase 10C: a mentorship milestone of an awardee, as activating the plan leaves it: the coach (a Business Coach of
+     * the program's rounds, by email: linked once the coaches exist), the number of sessions, their length and format;
+     * no amount, supplier or budget. With progress "completed" it is approved (Start at monitoring & evaluation);
+     * otherwise it is still to do and the milestones after it wait for it.
+     * @return bool whether every milestone so far is completed
+     */
+    private function addMentorshipMilestone(Program $program, ProgramApplication $application, array $m, int $index, bool $allDone, string $where): bool
+    {
+        $organizationId = $program->organizationId();
+        if (! $organizationId || ! \App\Modules\Access\Modules::on('mentorship', $organizationId)) {
+            throw new RuntimeException("{$where}: mentorship milestones are not switched on for your organization.");
+        }
+        $coach = strtolower(trim((string) ($m['coach'] ?? '')));
+        if ($coach === '' || ! filter_var($coach, FILTER_VALIDATE_EMAIL)) throw new RuntimeException("{$where}: a mentorship milestone needs its coach's email.");
+        $sessions = (int) ($m['sessions'] ?? 0);
+        if ($sessions < 1 || $sessions > 50) throw new RuntimeException("{$where}: the number of sessions must be from 1 to 50.");
+        $minutes = (int) ($m['session_minutes'] ?? 60);
+        if (! in_array($minutes, [30, 60, 90, 120], true)) throw new RuntimeException("{$where}: a session lasts 30, 60, 90 or 120 minutes.");
+        $format = in_array($m['format'] ?? null, ['one_to_one', 'group'], true) ? $m['format'] : 'one_to_one';
+        $done = ($m['progress'] ?? null) === 'completed';
+        if ($done && ! $allDone) throw new RuntimeException("{$where}: milestones are done in order, and an earlier one is not completed yet.");
+        $when = now();
+
+        $milestone = \App\Models\Programs\ProgramMilestone::create([
+            'app_id' => $application->id,
+            'milestone_type' => \App\Models\Programs\ProgramMilestone::TYPE_MENTORSHIP,
+            'sequence_order' => $index + 1,
+            'title' => $this->clip($m['title'] ?? null, 255) ?? 'Mentorship '.($index + 1),
+            'description' => $this->clip($m['description'] ?? null, 1000) ?? '',
+            'amount' => 0,
+            'expected_outcomes' => $m['outcomes'] ?? null,
+            'estimated_completion_date' => ! empty($m['target_date']) ? $this->date($m['target_date'])->toDateString() : null,
+            'sessions_required' => $sessions,
+            'session_minutes' => $minutes,
+            'session_format' => $format,
+            'session_place' => 'online',
+            'status' => $done ? 'completion_approved' : 'pending',
+            'fund_release_status' => 'locked',
+            'is_template' => false,
+            'created_by_role' => 'program_owner',
+            'mprv_required' => false,
+            'mid_milestone_required' => false,
+            'final_approval_required' => false,
+        ] + ($done ? ['completed_at' => $when, 'completion_approved_by' => (int) $program->user_id, 'completion_approved_at' => $when] : []));
+        $this->mentorshipCoaches[$milestone->id] = [$coach, $where];
+
+        return $allDone && $done;
+    }
+
+    /** Phase 10C: each imported mentorship milestone gets its coach: a Business Coach placed on one of the program's rounds */
+    private function linkMentorshipCoaches(Program $program): void
+    {
+        foreach ($this->mentorshipCoaches as $milestoneId => [$email, $where]) {
+            $user = \App\Models\Auth\User::whereRaw('LOWER(email) = ?', [$email])->first();
+            $placed = $user && (int) $user->user_type_id !== 3 && RoundReviewer::whereIn('round_id', \App\Models\Programs\Rounds\ProgramRound::where('program_id', $program->id)->select('id'))
+                ->where('user_id', $user->id)->where(fn ($q) => $q->whereNull('acceptance_status')->orWhere('acceptance_status', '!=', 'declined'))->exists();
+            if (! $placed) throw new RuntimeException("{$where}: the coach {$email} must be a Business Coach of one of the program's rounds (not a service provider).");
+            \App\Models\Programs\ProgramMilestone::whereKey($milestoneId)->update(['coach_user_id' => $user->id]);
+        }
+        $this->mentorshipCoaches = [];
     }
 
     /**

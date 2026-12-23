@@ -27,8 +27,12 @@ class OrganizationProviderController extends Controller
         return $user?->organization_id ? Organization::find($user->organization_id) : null;
     }
 
-    private function canManage(User $user, Organization $organization): bool
+    private function canManage(User $user, Organization $organization, string $permission = 'providers.create'): bool
     {
+        // Access engine on (A3): providers.create to add, providers.delete to remove, in this organization only
+        if (\App\Modules\Access\Features::onFor($user)) {
+            return \App\Modules\Access\TeamSeams::allows($user, (int) $organization->id, $permission, fn () => false);
+        }
         if ((int) $organization->owner_user_id === (int) $user->id) {
             return true;
         }
@@ -113,7 +117,7 @@ class OrganizationProviderController extends Controller
         $user = $request->user();
         $organization = $this->organizationOf($request);
 
-        if (! $organization || (int) $user->user_type_id !== 4 || ! $this->canManage($user, $organization)) {
+        if (! $organization || (int) $user->user_type_id !== 4 || ! $this->canManage($user, $organization, 'providers.delete')) {
             return response()->json(['message' => 'Only an organization super admin can remove third-party providers.'], 403);
         }
         if (! OrganizationProvider::available()) {

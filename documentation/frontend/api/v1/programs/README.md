@@ -16,6 +16,20 @@ Unless a route explicitly permits public access, authenticate with Sanctum. Prog
 | Full create/apply/score walkthrough | [How program application match score works](how-program-application-matchScore-works.md) |
 | Round setup and review | [Rounds](rounds/rounds.md), [Questions and answers](rounds/questions-answers.md) |
 | Wallet and payments | [Wallet](wallet.md), [Payments](../payments/README.md) |
+| Roles, permissions, team structure, offboarding, ownership transfer | [Access](access/README.md) |
+| Approval templates, approval requests and decisions, funding release approval | [Approvals](approvals/README.md) |
+| Uploads, virus scan statuses, signed file links (Library, Group messaging) | [Secure files](files/README.md) |
+| Cohort Management: cohorts, participants, cohort staff, a participant's cohorts | [Cohorts](cohorts/README.md) |
+| Round activities and calendar: activity types, sessions, conflicts, invitations (.ics), reminders, QR and guest check-in, attendance, reports, completion | [Calendar](calendar/README.md) |
+| Trainers and facilitators: internal and external trainers, assignments, availability, materials, deliverables, contracts, ratings, the trainer's own side | [Trainers](trainers/README.md) |
+| Program Library: documents, videos, links, FAQs; folders, versions, audiences, required reading, acknowledgements, analytics, every dashboard's Library page | [Library](library/README.md) |
+| Group messaging: private groups, program and cohort channels, threads, mentions, pins, read receipts, files, retention | [Groups](groups/README.md) |
+| Program surveys: templates, question bank, triggers and follow-ups, audiences, anonymity, reminders, results, comparisons, export, My surveys | [Surveys](surveys/README.md) |
+| Delegation and handover: temporary delegation, permanent transfer, accept, reclaim | [Delegation](delegation/README.md) |
+| Audit and governance: acting for, sessions, audit report and export, retention, coverage | [Governance](governance/README.md) |
+| Mentorship milestones: coach sessions instead of money, the awardee's choice, booking, completion answers, coach payment | [Mentorship](mentorship/README.md) |
+| Shared meetings: length, place, deal room link, change, attendance, calendar file, chat card, reminders, team levels | [Meetings](meetings/README.md) |
+| Site visits in person or online: visit type, time, the visit's meeting, reschedule, cancel, the officer's meeting link | [Site visits in person or online](site-visits/README.md) |
 
 ## Match-score architecture
 

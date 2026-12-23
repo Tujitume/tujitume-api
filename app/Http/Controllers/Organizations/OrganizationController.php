@@ -388,11 +388,12 @@ class OrganizationController extends Controller
     {
         $user = $request->user();
 
-        $isOrganizationMember = OrganizationUserRole::query()
+        // Access engine on (A3): team.view in this organization; off: a Super Admin membership (role 10001), as before
+        $isOrganizationMember = \App\Modules\Access\TeamSeams::allows($user, (int) $organization->id, 'team.view', fn () => OrganizationUserRole::query()
             ->where('organization_id', $organization->id)
             ->where('user_id', $user->id)
-            ->where('role_id', 10001) // Assuming 10001 is the role ID for reviewers
-            ->exists();
+            ->where('role_id', 10001)
+            ->exists());
 
         if (! $isOrganizationMember) {
             return response()->json(['message' => 'You do not have access to this organization.'], 403);

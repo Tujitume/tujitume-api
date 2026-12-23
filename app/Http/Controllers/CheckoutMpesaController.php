@@ -300,8 +300,13 @@ class CheckoutMpesaController extends Controller
             $amount = $milestone->amount;
             $callbackUrl = \App\Service\LiprMpesa\LiprCallback::url('/lipr-callback/disbursement-direct'); // immeadiate
 
-            if ($milestone->application->program_owner_id !== auth()->id()) {
+            if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner(auth()->user(), $milestone->application)) {
                 throw new \Exception('Unauthorized', 403);
+            }
+
+            // Phase 10C: a mentorship milestone moves no money
+            if ($milestone->isMentorship()) {
+                throw new \Exception('A mentorship milestone has no money to release.', 422);
             }
 
             if ($milestone->fund_release_status !== 'approved') {
@@ -323,12 +328,18 @@ class CheckoutMpesaController extends Controller
             }
             $callbackUrl = \App\Service\LiprMpesa\LiprCallback::url('/lipr-callback/disbursement-escrow');
 
-            if ($milestone->application->program_owner_id !== auth()->id()) {
+            if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner(auth()->user(), $milestone->application)) {
                 throw new \Exception('Unauthorized', 403);
+            }
+
+            // Phase 10C: a plan of mentorship milestones only (or where the awardee chose mentorship) has nothing to hold
+            if (! ProgramMilestone::where('app_id', $milestone->app_id)->where('milestone_type', '!=', ProgramMilestone::TYPE_MENTORSHIP)->exists()) {
+                throw new \Exception('This plan has no funding milestones: there is nothing to pay into escrow.', 422);
             }
         } elseif ($request->purpose === 'program_milestone_bulk') {
             $pitchIds = $request->listing_id;
             $amount = ProgramMilestone::whereIn('app_id', $pitchIds)->where('fund_release_status', '!=', 'released')
+                ->where(fn ($q) => ProgramMilestone::withoutFinishedMentorship($q))
                 ->orderBy('id')->get()->groupBy('app_id')
                 ->map(fn($group) => $group->first()->amount)
                 ->sum();
@@ -360,7 +371,7 @@ class CheckoutMpesaController extends Controller
                 ->with(['reviewer', 'program'])
                 ->firstOrFail();
 
-            if ($order->program->user_id !== Auth::id()) {
+            if (! \App\Service\Program\ProgramAccess::actsAsCreator(Auth::user(), $order->program)) {
                 throw new \Exception('Unauthorized', 403);
             }
 
@@ -499,6 +510,7 @@ class CheckoutMpesaController extends Controller
     {
         $pitch = ProgramApplication::with('program')->find($pitchId);
         $milestone = ProgramMilestone::where('app_id', $pitchId)->where('fund_release_status', '!=', 'released')
+            ->where(fn ($q) => ProgramMilestone::withoutFinishedMentorship($q))
             ->orderBy('id', 'asc')
             ->lockForUpdate()
             ->first();
@@ -507,7 +519,12 @@ class CheckoutMpesaController extends Controller
             return;
         }
 
-        if ($pitch->program_owner_id !== $user->id) {
+        // Phase 10C: the next milestone is a mentorship milestone: no money moves and the funding after it waits for it
+        if ($milestone->isMentorship()) {
+            return;
+        }
+
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner($user, $pitch)) {
             throw new \Exception('Unauthorized action.', 403);
         }
 

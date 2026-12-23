@@ -164,8 +164,18 @@ class Program extends Model
         $members = \App\Models\Auth\User::where('organization_id', $orgId)->pluck('id')
             ->push(\App\Models\Organizations\Organization::whereKey($orgId)->value('owner_user_id'))->filter()->unique()->values();
 
-        return $query->where(fn ($q) => $q->where('programs.organization_id', $orgId)
+        $query->where(fn ($q) => $q->where('programs.organization_id', $orgId)
             ->orWhere(fn ($n) => $n->whereNull('programs.organization_id')->whereIn('programs.user_id', $members)));
+
+        // Access engine on: someone whose roles reach only some programs sees only those (PHASE1_DESIGN.md section 4)
+        if ($user instanceof User && \App\Modules\Access\Access::on($user)) {
+            $ids = \App\Modules\Access\AccessEngine::teamProgramIds($user);
+            if ($ids !== null) {
+                $query->whereIn('programs.id', $ids ?: [0]);
+            }
+        }
+
+        return $query;
     }
 
     /** The organization a program belongs to (its own column, else its creator's organization). */

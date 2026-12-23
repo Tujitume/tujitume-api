@@ -54,3 +54,33 @@ it('a wrong code gives no token', function () {
     $this->postJson('/api/v1/verifyEmailOtp', ['email' => 'owner@example.com', 'code' => '9999'])
         ->assertStatus(422)->assertJsonMissingPath('reset_token');
 });
+
+it('a reset activates an invited team member, never a deactivated or declined one (S-16)', function () {
+    $owner = User::factory()->create(['user_type_id' => 4]);
+    $organization = \App\Models\Organizations\Organization::factory()->create(['owner_user_id' => $owner->id]);
+    $role = \App\Models\Auth\Role::find(10002) ?? \App\Models\Auth\Role::forceCreate(['id' => 10002, 'name' => 'editor', 'access_types' => '[]']);
+    $member = function (string $email, string $status) use ($organization, $role) {
+        $person = User::factory()->create(['user_type_id' => 4, 'organization_id' => $organization->id, 'email' => $email]);
+        \App\Models\Auth\OrganizationUserRole::create(['organization_id' => $organization->id, 'user_id' => $person->id, 'role_id' => $role->id, 'status' => $status, 'invited_at' => now()]);
+
+        return $person;
+    };
+    $reset = function (string $email) {
+        emailCode($email);
+        $token = $this->postJson('/api/v1/verifyEmailOtp', ['email' => $email, 'code' => '1234'])->json('reset_token');
+        $this->postJson('/api/v1/resetPassword', ['email' => $email, 'password' => 'new-password-1', 'reset_token' => $token])->assertOk();
+    };
+
+    $invited = $member('invited@example.com', 'pending');
+    $removed = $member('removed@example.com', 'revoked');
+    $declined = $member('declined@example.com', 'declined');
+    $reset('invited@example.com');
+    $reset('removed@example.com');
+    $reset('declined@example.com');
+
+    $status = fn (User $u) => \App\Models\Auth\OrganizationUserRole::where('user_id', $u->id)->value('status');
+    expect($status($invited))->toBe('active')
+        ->and($status($removed))->toBe('revoked')
+        ->and($status($declined))->toBe('declined');
+    expect(Hash::check('new-password-1', $removed->fresh()->password))->toBeTrue(); // the password itself still changes
+});

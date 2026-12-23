@@ -450,6 +450,13 @@ class ProgramController extends Controller
 
     public function store_watchlist($pitch_id)
     {
+        // S-07: only applications of the person's own programs can be bookmarked (any id used to be accepted, and the
+        // bookmark list then returned that application, even from another organization). Others answer like a missing one.
+        $application = ctype_digit((string) $pitch_id) ? ProgramApplication::with('program')->find((int) $pitch_id) : null;
+        if (! $application || ! $application->program || ! ProgramAccess::owns($application->program)) {
+            return response()->json(['message' => 'Application not found.'], 404);
+        }
+
         try {
             $program_owner_id = Auth::id(); // renamed
             $exist = ProgramWatchlist::where('pitch_id', $pitch_id)
@@ -485,12 +492,17 @@ class ProgramController extends Controller
     {
         try {
             $program_owner_id = Auth::id(); // renamed
-            $watchlists = ProgramWatchlist::with('pitch')
+            $watchlists = ProgramWatchlist::with('pitch.program')
                 ->where('program_owner_id', $program_owner_id)
                 ->latest()
                 ->get();
 
-            $pitches = $watchlists->pluck('pitch')->filter()->values();
+            // S-07: only applications the person may still see as the program's team (bookmarks made before the fix, or
+            // before they left the team, are skipped). The program is loaded only for this check and not returned.
+            $pitches = $watchlists->pluck('pitch')
+                ->filter(fn ($pitch) => $pitch && $pitch->program && ProgramAccess::owns($pitch->program))
+                ->each(fn ($pitch) => $pitch->unsetRelation('program'))
+                ->values();
 
             return response()->json(['pitches' => $pitches], 200);
         } catch (\Exception $e) {
@@ -847,7 +859,7 @@ class ProgramController extends Controller
             if (! $me || ! $me->organization_id || (int) $me->organization_id !== (int) $user->organization_id) {
                 return response()->json(['message' => 'You can only update members of your own organization.'], 403);
             }
-            if (! \App\Service\Organization\OrganizationPermission::isAdmin($me)) {
+            if (! \App\Modules\Access\TeamSeams::allows($me, (int) $me->organization_id, 'team.assign', fn () => \App\Service\Organization\OrganizationPermission::isAdmin($me))) {
                 return \App\Service\Organization\OrganizationPermission::denied('Only the organization owner or a super admin can change team members.');
             }
             // Nobody changes their own role, and the owner's access is never changed here
@@ -858,6 +870,10 @@ class ProgramController extends Controller
             if (! in_array((int) $request->role_id, [10001, 10002, 10003, 10004], true)) {
                 return response()->json(['message' => 'Choose a team role.', 'errors' => ['role_id' => ['Choose a team role.']]], 422);
             }
+            // Access engine on: no self-escalation, Super Admin only by the owner or a Super Admin, never the last one
+            if ($refusal = \App\Modules\Access\TeamSeams::baseRoleRefusal($me, $user, (int) $request->role_id)) {
+                return $refusal;
+            }
 
             // Only the name can be edited here (never type, email, organization or other account fields)
             $data = $request->only(['first_name', 'last_name']);
@@ -866,6 +882,7 @@ class ProgramController extends Controller
             }
             $previousRoleId = $user->organizationRole?->role_id;
             $user->organizationRole()->update(['role_id' => $request->role_id]);
+            \App\Modules\Access\TeamSeams::changed($me, $user, false);
 
             if ((int) $previousRoleId !== (int) $request->role_id && (int) $user->user_type_id === 4) {
                 $newRole = \App\Models\Auth\Role::find($request->role_id);
@@ -956,12 +973,15 @@ class ProgramController extends Controller
         if (! $user || ! $me || ! $me->organization_id || (int) $user->organization_id !== (int) $me->organization_id) {
             return response()->json(['message' => 'Team member not found in your organization.'], 404);
         }
-        if (! \App\Service\Organization\OrganizationPermission::isAdmin($me)) {
+        if (! \App\Modules\Access\TeamSeams::allows($me, (int) $me->organization_id, 'team.delete', fn () => \App\Service\Organization\OrganizationPermission::isAdmin($me))) {
             return \App\Service\Organization\OrganizationPermission::denied('Only the organization owner or a super admin can remove team members.');
         }
         $ownerId = \App\Models\Organizations\Organization::whereKey($user->organization_id)->value('owner_user_id');
         if ((int) $user->id === (int) $me->id || (int) $user->id === (int) $ownerId) {
             return response()->json(['message' => "You can't remove yourself or the organization owner."], 422);
+        }
+        if ($refusal = \App\Modules\Access\TeamSeams::touchRefusal($me, $user)) {
+            return $refusal;
         }
 
         return null;
@@ -986,6 +1006,10 @@ class ProgramController extends Controller
                 CapitalProfile::where('user_id',$request->id)->delete();
 
             DB::commit();
+            if ((int) $user->user_type_id === 4) {
+                \App\Modules\Access\TeamSeams::changed(Auth::user(), $user, true);
+                \App\Modules\Access\TeamSeams::forget((int) $user->organization_id, (int) $user->id);
+            }
 
             // Email only: the account is gone, so there is no inbox for an in-app notification
             if ((int) $user->user_type_id === 4) {
@@ -1097,9 +1121,45 @@ class ProgramController extends Controller
 
     public function release_fst_milestone(Request $request)
     {
+        // S-01: this bulk release had no permission check, so any signed-in user could charge a card, mark milestones
+        // released and lower program balances of any organization. Same rule as the single release (releaseFunds): only
+        // the program's creator, for every application asked for. The whole request is refused before anything is charged.
+        $request->validate([
+            'pitch_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'pitch_ids.*' => ['required', 'integer', 'distinct'],
+            'stripeToken' => ['required', 'string'],
+        ]);
+        $requestedIds = array_map('intval', $request->input('pitch_ids'));
+        $applications = ProgramApplication::with('program')->whereIn('id', $requestedIds)->get();
+        if ($applications->count() !== count($requestedIds)) {
+            return response()->json(['message' => 'Application not found.'], 404);
+        }
+        foreach ($applications as $application) {
+            // Another organization's application answers like a missing one
+            if (! $application->program || ! \App\Service\Program\ProgramAccess::owns($application->program)) {
+                return response()->json(['message' => 'Application not found.'], 404);
+            }
+            if (! \App\Service\Program\ProgramAccess::actsAsCreator(Auth::user(), $application->program)) {
+                return response()->json(['message' => 'Only the program owner can release funds.'], 403);
+            }
+            if (! ProgramMilestone::where('app_id', $application->id)->exists()) {
+                return response()->json(['message' => 'An application in this request has no milestone to release.'], 422);
+            }
+            // Program expansion Phase 2 (Q-04): a card charge cannot wait for approvers, so it is refused while an
+            // approval template covers one of these releases (module off or no template: null, as before)
+            $first = ProgramMilestone::where('app_id', $application->id)->orderBy('id')->first();
+            // Phase 10C: a mentorship milestone moves no money (the funding after it waits for it)
+            if ($first->isMentorship()) {
+                return response()->json(['message' => 'The first milestone of an application in this request is a mentorship milestone: it has no money to release.'], 422);
+            }
+            if ($held = \App\Modules\Approvals\Adapters\FundingRelease::holdCardRelease(Auth::user(), $first, (float) $first->amount)) {
+                return $held;
+            }
+        }
+
         try{
             //$sme_emails = array(); $program_owner_emails = array();
-            $pitch_ids = $request->pitch_ids;
+            $pitch_ids = $requestedIds;
             $total_amount_db = 0; $curr='USD';
             $total_amount_db = ProgramMilestone::whereIn('app_id', $pitch_ids)
                 ->orderBy('id')->get()->groupBy('app_id')

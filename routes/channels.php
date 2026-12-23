@@ -36,3 +36,11 @@ Broadcast::channel('step-agreement.{milestoneId}', function ($user, $milestoneId
 
     return $application && app(\App\Service\Program\ProgramAccess::class)->canViewApplication($user, $application);
 });
+
+// Program expansion Phase 7: a group's conversation, live (new message, edit, removal, pin, read, typing). Only its live
+// members (App\Modules\Groups\Support\GroupAccess::liveMembership: module on, still in the group and still entitled).
+Broadcast::channel('group.{groupId}', function ($user, $groupId) {
+    $group = class_exists(\App\Modules\Groups\Models\MessageGroup::class) ? \App\Modules\Groups\Models\MessageGroup::find((int) $groupId) : null;
+
+    return $group !== null && \App\Modules\Groups\Support\GroupAccess::liveMembership($group, $user) !== null;
+});

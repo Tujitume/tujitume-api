@@ -17,6 +17,7 @@ class SupplierDirectory extends Model
     protected $fillable = [
         'user_id',
         'added_by',
+        'organization_id', // Q-24: the organization whose directory it is
 
         // Basic Identity
         'legal_name',

@@ -32,7 +32,7 @@ class MEController extends Controller
     public function indexCheckpoints(ProgramApplication $app)
     {
         $userId = auth()->id();
-        $isProgramOwner = $app->program->user_id === $userId;
+        $isProgramOwner = \App\Service\Program\ProgramAccess::actsAsCreator($userId, $app->program);
         $isApplicant  = $app->user_id === $userId;
         $assignedCheckpointIds = MECheckpoint::where('app_id', $app->id)
             ->where('respondent', 'organization')
@@ -214,8 +214,11 @@ class MEController extends Controller
             if ($checkpoint->respondent === 'applicant') {
                 $this->programNotification->send('applicant.checkpoint_sent', [$application->user], $data);
             }
-            if ($checkpoint->require_site_visit && $checkpoint->should_notify_applicant) {
-                $this->programNotification->send('applicant.site_visit_planned', [$application->user], $data);
+            // Phase 10D (meetings module on): a visit with a time gets its meeting now, and the applicant's email says
+            // when, and the link or the address (an online visit is always told: the applicant has to join it)
+            $visitDetails = $this->siteVisitMeetingOnSend($checkpoint);
+            if ($checkpoint->require_site_visit && ($checkpoint->should_notify_applicant || ($visitDetails['visit_type'] ?? null) === 'online')) {
+                $this->programNotification->send('applicant.site_visit_planned', [$application->user], $data + $visitDetails);
             }
             // An officer assigned while the checkpoint was still set-up is told now, not before
             $visit = $checkpoint->siteVisit;
@@ -254,7 +257,7 @@ class MEController extends Controller
         $userId = (int) auth()->id();
         $isApplicant = $checkpoint->respondent === 'applicant' && (int) $application->user_id === $userId;
         $isOrganizationSubmitter = $checkpoint->respondent === 'organization'
-            && ((int) $application->program->user_id === $userId || (int) $checkpoint->assigned_to === $userId);
+            && (\App\Service\Program\ProgramAccess::actsAsCreator($userId, $application->program) || (int) $checkpoint->assigned_to === $userId);
 
         if (!$isApplicant && !$isOrganizationSubmitter) {
             return response()->json(['error' => 'Unauthorized'], 403);
@@ -350,9 +353,41 @@ class MEController extends Controller
         }
 
         $checkpointId = $checkpoint->id;
+        // Phase 10D: the meeting of the checkpoint's site visit goes with it
+        $visit = $checkpoint->siteVisit;
+        if ($visit && \App\Service\Program\SiteVisitMeetings::on($visit)) {
+            try {
+                app(\App\Service\Program\SiteVisitMeetings::class)->cancelMeeting($visit, auth()->user(), 'The checkpoint was deleted.');
+            } catch (\Throwable $e) {
+                ErrorLogService::report($e, ['site_visit_id' => $visit->id]);
+            }
+        }
         $checkpoint->delete();
 
         return new ApiResponseResource('Checkpoint deleted successfully', ['checkpoint_id' => $checkpointId], 200);
+    }
+
+    /**
+     * Phase 10D: when the checkpoint is sent and the meetings module is on, its site visit (with a time) gets its
+     * meeting and the applicant's email gets the visit's details. Never fails the send; off or no visit: [].
+     */
+    private function siteVisitMeetingOnSend(MECheckpoint $checkpoint): array
+    {
+        $visit = $checkpoint->siteVisit;
+        if (! $visit || ! \App\Service\Program\SiteVisitMeetings::on($visit)) {
+            return [];
+        }
+        $meetings = app(\App\Service\Program\SiteVisitMeetings::class);
+        try {
+            $meetings->sync($visit->fresh(), auth()->user());
+        } catch (\App\Modules\Meetings\Exceptions\MeetingException $e) {
+            // A clash or a time already gone: the visit is still sent, without a meeting; the owner can move it
+        } catch (\Throwable $e) {
+            ErrorLogService::report($e, ['site_visit_id' => $visit->id]);
+        }
+        $visit = $visit->fresh();
+
+        return $meetings->wantsMeeting($visit) ? $meetings->details($visit) : [];
     }
 
     // ─── SUBMISSIONS ─────────────────────────────────────────────────────
@@ -366,7 +401,7 @@ class MEController extends Controller
         $isApplicantSubmission = $checkpoint->respondent === 'applicant'
             && (int) $application->user_id === (int) $userId;
         $isOrganizationSubmission = $checkpoint->respondent === 'organization'
-            && ((int) $application->program->user_id === (int) $userId
+            && (\App\Service\Program\ProgramAccess::actsAsCreator((int) $userId, $application->program)
                 || (int) $checkpoint->assigned_to === (int) $userId);
 
         if (!$isApplicantSubmission && !$isOrganizationSubmission) {

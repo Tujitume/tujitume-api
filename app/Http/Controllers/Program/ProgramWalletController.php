@@ -73,7 +73,7 @@ class ProgramWalletController extends Controller
         }
 
         $organization = \App\Service\Program\OrganizationMainWallet::organizationOf($wallet->program);
-        if (! $organization || ! \App\Service\Program\OrganizationMainWallet::canManage(Auth::user(), $organization)) {
+        if (! $organization || ! \App\Service\Program\OrganizationMainWallet::canManage(Auth::user(), $organization, 'wallet.transfer')) {
             return response()->json(['message' => 'Only a Super Admin can move organization money to a program.'], 403);
         }
 
@@ -111,7 +111,7 @@ class ProgramWalletController extends Controller
         }
 
         $user = Auth::user(); //User::find(1);
-        if($wallet->program->user_id !== $user->id){
+        if (! \App\Service\Program\ProgramAccess::actsAsCreator($user, $wallet->program)) {
             return response()->json(['message' => 'Unauthorized.'], 403);
         }
 

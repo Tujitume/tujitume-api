@@ -138,6 +138,9 @@ class MessageController extends Controller
             return $msg;
         })->values();
 
+        // Meeting cards (Phase 10B): what the card shows, for a reader who is in the meeting; hidden while the switch is off
+        $messages = \App\Modules\Meetings\Support\MeetingCards::present($messages, $viewerId);
+
         return ['messages' => $messages, 'has_more' => $hasMore];
     }
 
@@ -261,6 +264,11 @@ class MessageController extends Controller
      */
     public function store(Request $request, SpamWordChecker $spam)
     {
+        // A meeting card (Phase 10B, meetings switch on): {type: meeting, meeting_id, to_id}
+        if ($request->input('type') === \App\Modules\Meetings\Support\MeetingCards::TYPE && \App\Modules\Meetings\Support\MeetingsModule::active()) {
+            return $this->storeMeetingCard($request);
+        }
+
         try{
             $validated = $request->validate([
                 'msg' => 'required|string|max:2000',
@@ -303,11 +311,7 @@ class MessageController extends Controller
             $hadUnreadFromSender = Messages::where('from_id', $from_id)->where('to_id', $to_id)->where('is_new', 1)->exists();
 
             $message = Messages::create([
-                'msg' => $spam->censorText(preg_replace(
-                    '/(\\+?\\d[\\d().\\s-]{7,}\\d|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})/',
-                    '***',
-                    $validated['msg']
-                )),
+                'msg' => $spam->censorText(\App\Service\Validation\ContactMasker::mask($validated['msg'])),
                 'to_id' => $to_id,
                 'from_id' => $from_id,
             ] + (
@@ -375,6 +379,38 @@ class MessageController extends Controller
                 'message' => 'Something went wrong, please try again later.'
             ], 500);
         }
+    }
+
+    /**
+     * POST messages {type: meeting, meeting_id, to_id}: shares a meeting as a card. Only someone in the meeting can share
+     * it, and only with another person in it (MeetingCards). The card keeps the meeting id; its text is a short fallback.
+     */
+    private function storeMeetingCard(Request $request)
+    {
+        $validated = $request->validate([
+            'meeting_id' => 'required|integer',
+            'to_id' => 'required|integer|exists:users,id',
+        ]);
+        $meeting = \App\Models\Communication\Meeting::find((int) $validated['meeting_id']);
+        if (! $meeting) {
+            return response()->json(['message' => 'Meeting not found.', 'errors' => ['code' => 'not_found']], 404);
+        }
+        try {
+            $message = \App\Modules\Meetings\Support\MeetingCards::post(Auth::user(), $meeting, (int) $validated['to_id']);
+        } catch (\App\Modules\Meetings\Exceptions\MeetingException $e) {
+            return response()->json(['message' => $e->getMessage(), 'errors' => ['code' => $e->reason()]], $e->status);
+        }
+
+        return response()->json([
+            'message' => 'Message Sent!',
+            'text' => $message->msg,
+            'data' => [
+                'id' => (int) $message->id,
+                'type' => $message->type,
+                'meeting_id' => (int) $message->meeting_id,
+                'to_id' => (int) $message->to_id,
+            ],
+        ], 200);
     }
 
     /**

@@ -68,7 +68,8 @@ class ReviewerPaymentService
                 if ($lockedOrder->payment_status === 'pending') {
                     return ['error' => "{$name}'s payment is already being processed."];
                 }
-                if (!in_array($lockedOrder->order_type, ['round_review', 'site_visit'], true)
+                // Phase 10C: a coach's mentorship sessions are paid like coach review fees
+                if (!in_array($lockedOrder->order_type, ['round_review', 'site_visit', 'mentorship'], true)
                     || $lockedOrder->work_status !== 'approved') {
                     return ['error' => "{$name}'s work is not approved for payment."];
                 }

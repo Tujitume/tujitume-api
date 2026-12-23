@@ -6,7 +6,13 @@
         <p>Hi {{ $recipientName ?? 'there' }},</p>
 
         <p>A site visit has been planned for <strong>{{ $checkpoint_name ?? 'your checkpoint' }}</strong> under <strong>{{ $program_title }}</strong>.</p>
+        @if (!empty($visit_date))
+        {{-- Phase 10D (meetings module): the visit has a time: say when, and the link (online) or the address --}}
+        <p>{{ ($visit_type ?? '') === 'online' ? 'The visit is an online meeting with the site visit officer.' : 'The site visit officer will visit you at this address.' }} It is also in Meetings and your calendar.</p>
+        @include('programs.partials.site_visit_details')
+        @else
         <p>Someone from the program team or a site visit officer will visit. Open the checkpoint to see the details and to prepare.</p>
+        @endif
 
         @include('programs.partials.brand_button', ['label' => 'View Checkpoint'])
 

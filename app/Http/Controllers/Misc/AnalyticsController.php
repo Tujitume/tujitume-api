@@ -434,7 +434,9 @@ class AnalyticsController extends Controller
 
             $milestoneBase = fn () => DB::table('program_milestones as m')
                 ->whereIn('m.app_id', $appIds())
-                ->where('m.is_template', false);
+                ->where('m.is_template', false)
+                // Phase 10C: milestones the awardee did not choose (funding or mentorship) are set aside
+                ->whereNull('m.not_chosen_at');
             $milestoneStatuses = $milestoneBase()->groupBy('m.status')
                 ->selectRaw('m.status, COUNT(*) as total')->get();
             $releaseStatuses = $milestoneBase()->groupBy('m.fund_release_status')

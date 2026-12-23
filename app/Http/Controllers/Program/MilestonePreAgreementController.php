@@ -454,7 +454,7 @@ class MilestonePreAgreementController extends Controller
         $application = $milestone->application;
 
         $isApplicant  = $application->user_id === $userId;
-        $isProgramOwner = $application->program->user_id === $userId;
+        $isProgramOwner = \App\Service\Program\ProgramAccess::actsAsCreator($userId, $application->program);
 
         if (!$isApplicant && !$isProgramOwner) {
             return response()->json(['error' => 'Unauthorized'], 403);

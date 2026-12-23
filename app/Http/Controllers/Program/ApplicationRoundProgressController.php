@@ -277,7 +277,7 @@ class ApplicationRoundProgressController extends Controller
             return response()->json(['message' => 'Unauthorized.'], 403);
         }
 
-        if($userId !== $round->program->user_id) {
+        if (! \App\Service\Program\ProgramAccess::actsAsCreator($userId, $round->program)) {
             return response()->json(['message' => 'Only the program owner can publish this round.'], 403);
         }
 
@@ -524,6 +524,11 @@ class ApplicationRoundProgressController extends Controller
     // extra - auto score apps
     public function autoScoreApplications(Request $request, ProgramRound $round)
     {
+        // S-05: this writes random scores, so it is a test tool: only while Test Mode is on (Admin › Test Mode), like the
+        // test application generator. It used to run on any server.
+        if (! \App\Service\TestMode\TestMode::enabled()) {
+            return response()->json(['message' => 'Test Mode is off. An admin can switch it on in Admin › Test Mode.'], 403);
+        }
 
         if (!\App\Service\Program\ProgramAccess::owns($round->program)) {
             return response()->json(['message' => 'Unauthorized.'], 403);

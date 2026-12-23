@@ -909,10 +909,22 @@ class CheckoutStripeController extends Controller
                 return response()->json(['message' => 'Payment already completed!'], 409);
             }
 
+            // Phase 10C: a mentorship milestone moves no money
+            if ($milestone->isMentorship()) {
+                return response()->json(['message' => 'A mentorship milestone has no money to release.'], 422);
+            }
+
             $pitch = ProgramApplication::with('program')->where('id',$milestone->app_id)->first();
 
-            if ($pitch->program_owner_id !== $user->id) {
+            if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner($user, $pitch)) {
                 return response()->json(['message' => 'Forbidden!'], 403);
+            }
+
+            // Program expansion Phase 2 (Q-04): a card charge cannot wait for approvers, so it is refused while an
+            // approval template covers this release (module off or no template: null, as before)
+            $releaseAmount = (float) ($request->percent == 100 ? $pitch->total_amount_requested : $milestone->amount);
+            if ($held = \App\Modules\Approvals\Adapters\FundingRelease::holdCardRelease($user, $milestone, $releaseAmount)) {
+                return $held;
             }
 
             $emails = User::whereIn('id', [$pitch->user_id, $pitch->program_owner_id])

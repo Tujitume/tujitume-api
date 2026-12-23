@@ -47,6 +47,15 @@ class ProgramApplication extends Model
                 $application->uid = $uid;
             }
         });
+
+        // Phase 10C (mentorship): the award option shows only once it is in use, so every other application answers
+        // exactly as before
+        static::retrieved(function (self $application) {
+            $attributes = $application->getAttributes();
+            if (array_key_exists('award_option', $attributes) && ($attributes['award_option'] ?? 'all') === 'all' && empty($attributes['award_choice'])) {
+                $application->makeHidden(['award_option', 'award_choice']);
+            }
+        });
     }
 
     /**

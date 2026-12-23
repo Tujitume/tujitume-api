@@ -80,7 +80,7 @@ class OwnerOrderList
             $sitePrograms = array_values(array_intersect($sitePrograms, [$programId]));
         }
 
-        $type = in_array($request->query('order_type'), ['round_review', 'site_visit'], true) ? $request->query('order_type') : null;
+        $type = in_array($request->query('order_type'), ['round_review', 'site_visit', 'mentorship'], true) ? $request->query('order_type') : null;
         $scope = fn () => $this->scope($roundPrograms, $sitePrograms, $type);
 
         $searched = $scope()->with([
@@ -125,7 +125,7 @@ class OwnerOrderList
             $list->filter('type', 'order_type')->filter('round', 'round_id');
             $this->siteVisitFilters($list);
         } else {
-            $list->options('type', 'order_type', label: 'app:listFilterOrderType', optionLabels: ['round_review' => 'app:roundReview', 'site_visit' => 'app:siteVisit'])
+            $list->options('type', 'order_type', label: 'app:listFilterOrderType', optionLabels: ['round_review' => 'app:roundReview', 'site_visit' => 'app:siteVisit', 'mentorship' => 'app:mentorshipOrder'])
                 ->entity('round', 'round_id', fn (array $ids) => self::roundNames($ids), label: 'app:round2');
         }
         $list->entity('coach', 'reviewer_id', fn (array $ids) => self::coachNames($ids), label: 'app:reviewer', fallback: 'Business Coach')
@@ -176,11 +176,15 @@ class OwnerOrderList
     private function scope(array $roundPrograms, array $sitePrograms, ?string $type): Builder
     {
         return ReviewerOrder::query()->where(function (Builder $q) use ($roundPrograms, $sitePrograms, $type) {
-            if ($type !== 'site_visit') {
+            if ($type === null || $type === 'round_review') {
                 $q->orWhere(fn (Builder $r) => $r->where('reviewer_orders.order_type', 'round_review')->whereIn('reviewer_orders.program_id', $roundPrograms ?: [0]));
             }
-            if ($type !== 'round_review') {
+            if ($type === null || $type === 'site_visit') {
                 $q->orWhere(fn (Builder $s) => $s->where('reviewer_orders.order_type', 'site_visit')->whereNotNull('reviewer_orders.site_visit_id')->whereIn('reviewer_orders.program_id', $sitePrograms ?: [0]));
+            }
+            // Phase 10C: a coach's mentorship sessions, paid like coach review fees (the program team sees them)
+            if ($type === null || $type === 'mentorship') {
+                $q->orWhere(fn (Builder $m) => $m->where('reviewer_orders.order_type', 'mentorship')->whereIn('reviewer_orders.program_id', $roundPrograms ?: [0]));
             }
         });
     }
@@ -314,7 +318,7 @@ class OwnerOrderList
                 'program_type' => $order->program?->program_type,
                 'round_name' => $isSiteVisit
                     ? ($checkpoint?->checkpoint_name ?: 'Site visit '.$order->site_visit_id)
-                    : ($order->round?->round_name ?: 'Round '.($order->round?->round_number ?? '')),
+                    : ($order->order_type === 'mentorship' ? 'Mentorship' : ($order->round?->round_name ?: 'Round '.($order->round?->round_number ?? ''))),
                 'business_name' => $checkpoint?->application?->startup_name,
                 'application_id' => $checkpoint?->app_id,
                 'reviewer_name' => self::person($order->reviewer),

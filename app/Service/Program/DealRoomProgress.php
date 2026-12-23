@@ -73,8 +73,12 @@ class DealRoomProgress
         $status = (string) $application->funding_setup_status;
         $hasMilestones = $milestones->isNotEmpty();
         $remaining = round($approved - $allocated, 2);
-        $allocationDone = $hasMilestones && abs($remaining) < 0.01;
-        $detailsDone = $hasMilestones && $milestones->every(fn ($m) => $m->relationLoaded('budgetItems') ? $m->budgetItems->isNotEmpty() : true);
+        // Phase 10C: a mentorship milestone moves no money, so a plan of mentorship milestones only has nothing to
+        // allocate, and only funding milestones need budget items
+        $funding = $milestones->reject(fn ($m) => method_exists($m, 'isMentorship') && $m->isMentorship());
+        $moneyFree = $hasMilestones && $funding->isEmpty();
+        $allocationDone = $moneyFree || ($hasMilestones && abs($remaining) < 0.01);
+        $detailsDone = $moneyFree || ($hasMilestones && $funding->every(fn ($m) => $m->relationLoaded('budgetItems') ? $m->budgetItems->isNotEmpty() : true));
         $completed = $status === 'completed';
 
         $steps = [

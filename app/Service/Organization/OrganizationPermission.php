@@ -59,6 +59,7 @@ class OrganizationPermission
         'monitoring/site-visits/{visit}/propose-fee',
         'monitoring/site-visits/{visit}/decline',
         'monitoring/site-visits/{visit}/submit',
+        'monitoring/site-visits/{visit}/meeting-link',
     ];
 
     /** DELETE endpoints that are edits, not deletions (Editors may do them): unassigning a Business Coach, removing round questions */
@@ -221,6 +222,14 @@ class OrganizationPermission
     /** null when the request may go ahead, else the 403 to send */
     public static function check(Request $request, ?string $prefix = null): ?JsonResponse
     {
+        // Access engine on for the person's organization (A1): the route's permission decides (config/access_routes.php),
+        // the same answer as access.gate. A route missing from the map keeps the check below.
+        if (\App\Modules\Access\Features::onFor($request->user()) && \App\Modules\Access\RouteMap::entryFor($request) !== null) {
+            $verdict = \App\Modules\Access\Http\Middleware\AccessGate::verdict($request);
+
+            return $verdict instanceof JsonResponse ? $verdict : ($verdict === null ? null : self::denied());
+        }
+
         $role = self::roleOf($request->user());
         if ($role === null) {
             return null;

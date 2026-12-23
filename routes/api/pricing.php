@@ -56,7 +56,7 @@ Route::middleware(['api', 'commercial.enabled'])->prefix('api/v1/public/commerci
 });
 
 // ── Organization: Billing & AI usage ────────────────────────────────────────────────────────────
-Route::middleware(['api', 'commercial.enabled', 'auth:sanctum', 'throttle:api', 'commercial.org'])->prefix('api/v1/commercial/org')->group(function () {
+Route::middleware(['api', 'commercial.enabled', 'auth:sanctum', 'throttle:api', 'commercial.org', 'access.gate'])->prefix('api/v1/commercial/org')->group(function () {
     Route::get('billing/overview', [BillingController::class, 'overview']);
     Route::get('credits', [BillingController::class, 'credits']);
     Route::get('usage', [BillingController::class, 'usage']);

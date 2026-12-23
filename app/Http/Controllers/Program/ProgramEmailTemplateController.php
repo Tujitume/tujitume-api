@@ -153,7 +153,7 @@ class ProgramEmailTemplateController extends Controller
 
     private function authorizeProgramOwner(Program $program): void
     {
-        abort_unless(auth()->id() === $program->user_id, 403);
+        abort_unless(\App\Service\Program\ProgramAccess::actsAsCreator(auth()->user(), $program), 403);
     }
 
     private function assertEvent(string $event): void

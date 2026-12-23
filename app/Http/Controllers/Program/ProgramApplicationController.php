@@ -670,7 +670,7 @@ class ProgramApplicationController extends Controller
     //Accept / Reject Pitch
     public function accept(Request $request, ProgramApplication $pitch)
     {
-        if($pitch->program_owner_id !== Auth::id()) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner(Auth::user(), $pitch)) {
             return response()->json(['message' => 'Unauthorized.'], 403);
         }
 
@@ -769,7 +769,7 @@ class ProgramApplicationController extends Controller
 
     public function reject(Request $request, ProgramApplication $pitch)
     {
-        if($pitch->program_owner_id !== Auth::id()) {
+        if (! \App\Service\Program\ProgramAccess::actsAsProgramOwner(Auth::user(), $pitch)) {
             return response()->json(['message' => 'Unauthorized.'], 403);
         }
 
