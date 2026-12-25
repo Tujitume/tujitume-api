@@ -126,6 +126,25 @@ class AssignmentApiTest extends AccessTestCase
         $this->assertContains($other->id, $all);
     }
 
+    public function test_a_role_for_some_programs_acts_only_there_even_over_a_viewer_base_role(): void
+    {
+        $other = $this->secondProgram();
+        $otherRound = \App\Models\Programs\Rounds\ProgramRound::factory()->create(['program_id' => $other->id, 'round_number' => 1, 'status' => 'published', 'advancement_mode' => 'manual']);
+        $otherApplication = \App\Models\Programs\ProgramApplication::factory()->create(['program_id' => $other->id, 'user_id' => $this->applicantUser->id,
+            'program_owner_id' => $this->orgUser->id, 'current_round_id' => $otherRound->id, 'status' => 'pending', 'round_status' => 'submitted']);
+        // A Viewer reads every program; the extra role adds rejecting, for the first program only (D-120)
+        $person = $this->member('viewer');
+        $this->give($person, $this->customRole(['programs.view' => 'assignment', 'applications.view' => 'assignment', 'applications.reject' => 'assignment']), 'programs', [$this->program->id]);
+
+        $this->as($person)->postJson("/api/v1/programs/applications/{$otherApplication->id}/reject")->assertForbidden();
+        $this->assertSame('submitted', $otherApplication->fresh()->round_status);
+        $this->as($person)->postJson("/api/v1/programs/applications/{$this->application->id}/reject")->assertOk();
+        $this->assertSame('not_selected', $this->application->fresh()->round_status);
+
+        // Reading stays as wide as the base role: the Viewer still reads the other program's applications
+        $this->as($person)->getJson("/api/v1/programs/{$other->id}/applications")->assertOk();
+    }
+
     public function test_changing_the_scope_and_taking_the_role(): void
     {
         $other = $this->secondProgram();
